@@ -1,37 +1,99 @@
-#ifndef TAURIEL_SYSTEM_INF0_HPP
-#define TAURIEL_SYSTEM_INF0_HPP
+#ifndef TAURIEL_SYSTEM_INFO_HPP
+#define TAURIEL_SYSTEM_INFO_HPP
 
+#include <chrono>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace tauriel {
 
-struct Usage {
-  double percent;
-  std::string detail;
+struct MemoryUsage {
+  double used_percent = 0;
+  double cached_percent = 0;
+  double free_percent = 0;
+  double buffers_percent = 0;
+  double swap_percent = 0;
+  double total_gb = 0;
+};
+
+struct DiskUsage {
+  double used_percent = 0;
+  double free_percent = 0;
+  double system_percent = 0;
+};
+
+struct IoRate {
+  double read_mb_s = 0;
+  double write_mb_s = 0;
+  double util_percent = 0;
+  std::string device;
+};
+
+struct NetRate {
+  double rx_mb_s = 0;
+  double tx_mb_s = 0;
+  std::string interface;
+};
+
+struct LoadAverage {
+  double m1 = 0;
+  double m5 = 0;
+  double m15 = 0;
 };
 
 class SystemInfo {
-public:
+ public:
   SystemInfo() = default;
   ~SystemInfo() = default;
-  SystemInfo(const SystemInfo &) = delete;
-  SystemInfo &operator=(const SystemInfo &) = delete;
-  SystemInfo(SystemInfo &&) = delete;
-  SystemInfo &operator=(SystemInfo &&) = delete;
-  Usage GetCpuUsage();
-  Usage GetMemoryUsage();
-  Usage GetDiskUsage(const std::string &path = "/");
+  SystemInfo(const SystemInfo&) = delete;
+  SystemInfo& operator=(const SystemInfo&) = delete;
+  SystemInfo(SystemInfo&&) = delete;
+  SystemInfo& operator=(SystemInfo&&) = delete;
 
-private:
+  double GetCpuUsage();
+  std::vector<double> GetPerCoreUsage();
+  IoRate GetDiskIo();
+  NetRate GetNetworkIo();
+
+  // Stateless readers: no sampling baseline, so they hold no instance state.
+  static MemoryUsage GetMemoryUsage();
+  static DiskUsage GetDiskUsage(const std::string& path = "/");
+  static LoadAverage GetLoad();
+  static std::string GetUptime();
+  static std::string GetKernel();
+
+ private:
   struct CpuJiffies {
-    std::uint64_t total;
-    std::uint64_t idle;
+    std::uint64_t total = 0;
+    std::uint64_t idle = 0;
   };
 
-  CpuJiffies previous_{0, 0};
+  struct IoPrev {
+    std::uint64_t sectors_read = 0;
+    std::uint64_t sectors_written = 0;
+    std::uint64_t ms_io = 0;
+    std::chrono::steady_clock::time_point time;
+  };
+
+  struct NetPrev {
+    std::uint64_t rx_bytes = 0;
+    std::uint64_t tx_bytes = 0;
+    std::chrono::steady_clock::time_point time;
+  };
+
+  static CpuJiffies ParseCpuLine(const std::string& line);
+
+  CpuJiffies previous_{};
+  std::vector<CpuJiffies> previous_cores_;
+  IoPrev disk_prev_{};
+  NetPrev net_prev_{};
+  bool disk_primed_ = false;
+  bool net_primed_ = false;
+  std::string disk_name_;
+  std::string net_iface_;
 };
 
-} // namespace tauriel
+}  // namespace tauriel
 
-#endif // !TAURIEL_SYSTEM_INF0_HPP
+#endif  // TAURIEL_SYSTEM_INFO_HPP

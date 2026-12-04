@@ -16,11 +16,44 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
+option(TAURIEL_STRICT "Treat all warnings as errors" ON)
+
 add_compile_options(
-  $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-Wall>
-  $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-Wextra>
-  $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-Wpedantic>
+  -Wall
+  -Wextra
+  -Wpedantic
+  -Wcast-align
+  -Wconversion
+  -Wdouble-promotion
+  -Wformat=2
+  -Wimplicit-fallthrough
+  -Wmisleading-indentation
+  -Wnon-virtual-dtor
+  -Wnull-dereference
+  -Wold-style-cast
+  -Woverloaded-virtual
+  -Wshadow
+  -Wsign-conversion
+  -Wundef
+  -Wunused
+  -Wzero-as-null-pointer-constant
 )
+
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  add_compile_options(
+    -Wdangling-pointer
+    -Wduplicated-branches
+    -Wduplicated-cond
+    -Wlogical-op
+    -Wuseless-cast
+  )
+endif()
+
+if(TAURIEL_STRICT)
+  add_compile_options(-Werror)
+endif()
+
+add_compile_definitions(_GLIBCXX_ASSERTIONS)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
@@ -28,6 +61,8 @@ add_executable(tauriel
   src/main.cpp
   src/dashboard/dashboard.cpp
   src/dashboard/system_info.cpp
+  src/dashboard/chart.cpp
+  resources/theme.qrc
 )
 
 target_include_directories(tauriel PRIVATE include)

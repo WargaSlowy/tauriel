@@ -1,94 +1,383 @@
 #include "system_info.hpp"
 
+#include <sys/statvfs.h>
+#include <sys/utsname.h>
+
+#include <algorithm>
 #include <fstream>
 #include <sstream>
-
-#include <sys/statvfs.h>
 
 namespace tauriel {
 
 namespace {
 
 constexpr double kBytesPerGiB = 1024.0 * 1024.0 * 1024.0;
-constexpr double kBytesPerMiB = 1024.0 * 1024.0;
+constexpr double kBytesPerMb = 1024.0 * 1024.0;
+constexpr double kSectorBytes = 512.0;
 
-} // namespace
+// Whole-disk names: sda, vda, nvme0n1, mmcblk0. Partitions (sda1, nvme0n1p1)
+// and pseudo devices (loop, ram, dm-, zram) are rejected.
+bool IsWholeDisk(const std::string& name) {
+  if (name.starts_with("loop") || name.starts_with("ram") ||
+      name.starts_with("dm-") || name.starts_with("zram")) {
+    return false;
+  }
+  if (name.starts_with("nvme") || name.starts_with("mmcblk")) {
+    return name.find('p') == std::string::npos;
+  }
+  return !name.empty() &&
+         (std::isalpha(static_cast<unsigned char>(name.back())) != 0);
+}
 
-Usage SystemInfo::GetCpuUsage() {
+double ElapsedSeconds(std::chrono::steady_clock::time_point then) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - then)
+      .count();
+}
+
+// Name part of a /proc/net/dev line, i.e. "  eth0: ..." -> "eth0".
+std::string NetInterfaceName(const std::string& line, std::size_t colon) {
+  const auto kFirst = line.find_first_not_of(' ');
+  if (kFirst == std::string::npos || kFirst >= colon) {
+    return {};
+  }
+  return line.substr(kFirst, colon - kFirst);
+}
+
+// First non-loopback interface listed in /proc/net/dev, or empty.
+std::string FindNetInterface() {
+  std::ifstream netdev("/proc/net/dev");
+  std::string line;
+  std::getline(netdev, line);  // column header
+  std::getline(netdev, line);  // column header
+  while (std::getline(netdev, line)) {
+    const auto kColon = line.find(':');
+    if (kColon == std::string::npos) {
+      continue;
+    }
+    const std::string kName = NetInterfaceName(line, kColon);
+    if (!kName.empty() && kName != "lo") {
+      return kName;
+    }
+  }
+  return {};
+}
+
+// The 16 rx/tx counters of one interface, or an empty vector if the
+// interface is not listed.
+std::vector<std::uint64_t> ReadNetCounters(const std::string& iface) {
+  std::ifstream netdev("/proc/net/dev");
+  std::string line;
+  while (std::getline(netdev, line)) {
+    const auto kColon = line.find(':');
+    if (kColon == std::string::npos) {
+      continue;
+    }
+    if (NetInterfaceName(line, kColon) != iface) {
+      continue;
+    }
+    std::istringstream ss(line.substr(kColon + 1));
+    // rx: bytes packets errs drop fifo frame compressed multicast
+    // tx: bytes packets errs drop fifo colls carrier compressed
+    std::vector<std::uint64_t> fields(16, 0);
+    for (auto& field : fields) {
+      ss >> field;
+    }
+    return fields;
+  }
+  return {};
+}
+
+}  // namespace
+
+SystemInfo::CpuJiffies SystemInfo::ParseCpuLine(const std::string& line) {
+  std::istringstream ss(line);
+  std::string label;
+  ss >> label;
+
+  std::uint64_t user = 0;
+  std::uint64_t nice = 0;
+  std::uint64_t system = 0;
+  std::uint64_t idle = 0;
+  std::uint64_t iowait = 0;
+  std::uint64_t irq = 0;
+  std::uint64_t softirq = 0;
+  std::uint64_t steal = 0;
+  ss >> user >> nice >> system >> idle >> iowait >> irq >> softirq >> steal;
+
+  CpuJiffies current;
+  current.idle = idle + iowait;
+  current.total = user + nice + system + idle + iowait + irq + softirq + steal;
+  return current;
+}
+
+double SystemInfo::GetCpuUsage() {
   std::ifstream stat("/proc/stat");
   std::string line;
   std::getline(stat, line);
 
-  std::istringstream ss(line);
-  std::string cpu;
-  ss >> cpu;
-
-  CpuJiffies current{0, 0};
-  std::uint64_t user = 0, nice = 0, system = 0, idle = 0, iowait = 0;
-  ss >> user >> nice >> system >> idle >> iowait;
-
-  current.idle = idle + iowait;
-  current.total = user + nice + system + current.idle;
-
-  const std::uint64_t total_delta = current.total - previous_.total;
-  const std::uint64_t idle_delta = current.idle - previous_.idle;
-  previous_ = current;
-
-  double percent = 0.0;
-  if (total_delta > 0) {
-    percent = 100.0 * static_cast<double>(total_delta - idle_delta) /
-              static_cast<double>(total_delta);
+  const CpuJiffies kCurrent = ParseCpuLine(line);
+  if (previous_.total == 0) {
+    // First sample has no baseline; prime instead of reporting a
+    // since-boot average as if it were a 1s delta.
+    previous_ = kCurrent;
+    return 0.0;
   }
+  const std::uint64_t kTotalDelta = kCurrent.total - previous_.total;
+  const std::uint64_t kIdleDelta = kCurrent.idle - previous_.idle;
+  previous_ = kCurrent;
 
-  return {percent, ""};
+  if (kTotalDelta == 0) {
+    return 0.0;
+  }
+  return 100.0 * static_cast<double>(kTotalDelta - kIdleDelta) /
+         static_cast<double>(kTotalDelta);
 }
 
-Usage SystemInfo::GetMemoryUsage() {
+std::vector<double> SystemInfo::GetPerCoreUsage() {
+  std::ifstream stat("/proc/stat");
+  std::string line;
+
+  std::vector<CpuJiffies> current;
+  while (std::getline(stat, line)) {
+    if (line.size() > 3 && line.starts_with("cpu") &&
+        (std::isdigit(static_cast<unsigned char>(line[3])) != 0)) {
+      current.push_back(ParseCpuLine(line));
+    }
+  }
+
+  if (previous_cores_.size() != current.size()) {
+    // No baseline yet for this core set; prime and report zeros so the
+    // heatmap's first column is not a fake since-boot average.
+    previous_cores_ = current;
+    return std::vector<double>(current.size(), 0.0);
+  }
+
+  std::vector<double> out(current.size(), 0.0);
+  for (std::size_t i = 0; i < current.size(); ++i) {
+    const std::uint64_t kTotalDelta =
+        current[i].total - previous_cores_[i].total;
+    const std::uint64_t kIdleDelta = current[i].idle - previous_cores_[i].idle;
+    if (kTotalDelta > 0) {
+      out[i] = 100.0 * static_cast<double>(kTotalDelta - kIdleDelta) /
+               static_cast<double>(kTotalDelta);
+    }
+  }
+  previous_cores_ = std::move(current);
+  return out;
+}
+
+MemoryUsage SystemInfo::GetMemoryUsage() {
   std::ifstream meminfo("/proc/meminfo");
   std::string line;
-  std::uint64_t total_kb = 0, available_kb = 0;
+
+  std::uint64_t total = 0;
+  std::uint64_t avail = 0;
+  std::uint64_t free = 0;
+  std::uint64_t buffers = 0;
+  std::uint64_t swap_total = 0;
+  std::uint64_t swap_free = 0;
 
   while (std::getline(meminfo, line)) {
     std::istringstream ls(line);
     std::string key;
     std::uint64_t value = 0;
-    std::string unit;
     if (!(ls >> key >> value)) {
       continue;
     }
     if (key == "MemTotal:") {
-      total_kb = value;
+      total = value;
     } else if (key == "MemAvailable:") {
-      available_kb = value;
+      avail = value;
+    } else if (key == "MemFree:") {
+      free = value;
+    } else if (key == "Buffers:") {
+      buffers = value;
+    } else if (key == "SwapTotal:") {
+      swap_total = value;
+    } else if (key == "SwapFree:") {
+      swap_free = value;
     }
   }
 
-  const double percent =
-      total_kb > 0 ? 100.0 * static_cast<double>(total_kb - available_kb) /
-                         static_cast<double>(total_kb)
-                   : 0.0;
-
-  std::ostringstream detail;
-  detail << ((total_kb - available_kb) / 1024) << " / " << (total_kb / 1024)
-         << " MB";
-  return {percent, detail.str()};
+  MemoryUsage usage;
+  if (total == 0) {
+    return usage;
+  }
+  const auto kPct = [total](std::uint64_t kb) {
+    return 100.0 * static_cast<double>(kb) / static_cast<double>(total);
+  };
+  usage.used_percent = 100.0 - kPct(avail);
+  usage.free_percent = kPct(free);
+  usage.cached_percent = 100.0 - usage.used_percent - usage.free_percent;
+  usage.cached_percent = std::max<double>(usage.cached_percent, 0);
+  usage.buffers_percent = kPct(buffers);
+  usage.swap_percent =
+      swap_total > 0 ? 100.0 * static_cast<double>(swap_total - swap_free) /
+                           static_cast<double>(swap_total)
+                     : 0.0;
+  usage.total_gb = static_cast<double>(total) / 1024.0 / 1024.0;
+  return usage;
 }
 
-Usage SystemInfo::GetDiskUsage(const std::string &path) {
-  struct statvfs fs {};
+DiskUsage SystemInfo::GetDiskUsage(const std::string& path) {
+  struct statvfs fs{};
   if (statvfs(path.c_str(), &fs) != 0 || fs.f_blocks == 0) {
-    return {0.0, ""};
+    return {};
   }
 
-  const double total = static_cast<double>(fs.f_blocks) * fs.f_frsize;
-  const double free = static_cast<double>(fs.f_bfree) * fs.f_frsize;
-  const double used = total - free;
+  const auto kBlocks = static_cast<double>(fs.f_blocks);
+  const double kUsed = kBlocks - static_cast<double>(fs.f_bfree);
+  const auto kUserFree = static_cast<double>(fs.f_bavail);
+  const double kReserved = static_cast<double>(fs.f_bfree) - kUserFree;
 
-  std::ostringstream detail;
-  detail << static_cast<std::uint64_t>(used / kBytesPerGiB) << " / "
-         << static_cast<std::uint64_t>(total / kBytesPerGiB) << " GB";
-  (void)kBytesPerMiB;
-  return {100.0 * used / total, detail.str()};
+  DiskUsage usage;
+  usage.used_percent = 100.0 * kUsed / kBlocks;
+  usage.free_percent = 100.0 * kUserFree / kBlocks;
+  usage.system_percent = 100.0 * kReserved / kBlocks;
+  return usage;
 }
 
-} // namespace tauriel
+IoRate SystemInfo::GetDiskIo() {
+  IoRate rate;
+  if (disk_name_.empty()) {
+    std::ifstream diskstats("/proc/diskstats");
+    std::string line;
+    while (std::getline(diskstats, line)) {
+      std::istringstream ss(line);
+      std::string major;
+      std::string minor;
+      std::string name;
+      ss >> major >> minor >> name;
+      if (IsWholeDisk(name)) {
+        disk_name_ = name;
+        break;
+      }
+    }
+    if (disk_name_.empty()) {
+      return rate;
+    }
+  }
+  rate.device = disk_name_;
+
+  std::ifstream diskstats("/proc/diskstats");
+  std::string line;
+  while (std::getline(diskstats, line)) {
+    std::istringstream ss(line);
+    std::string major;
+    std::string minor;
+    std::string name;
+    ss >> major >> minor >> name;
+    if (name != disk_name_) {
+      continue;
+    }
+    // Fields after the name: reads completed, reads merged, sectors read,
+    // ms reading, writes completed, writes merged, sectors written, ms
+    // writing, ios in flight, ms doing io.
+    std::uint64_t skip = 0;
+    std::uint64_t sectors_read = 0;
+    std::uint64_t sectors_written = 0;
+    std::uint64_t ms_io = 0;
+    ss >> skip >> skip >> sectors_read >> skip;
+    ss >> skip >> skip >> sectors_written >> skip >> skip >> ms_io;
+
+    const auto kNow = std::chrono::steady_clock::now();
+    if (disk_primed_) {
+      const double kElapsed = ElapsedSeconds(disk_prev_.time);
+      if (kElapsed > 0 && sectors_read >= disk_prev_.sectors_read &&
+          sectors_written >= disk_prev_.sectors_written) {
+        rate.read_mb_s =
+            static_cast<double>(sectors_read - disk_prev_.sectors_read) *
+            kSectorBytes / kElapsed / kBytesPerMb;
+        rate.write_mb_s =
+            static_cast<double>(sectors_written - disk_prev_.sectors_written) *
+            kSectorBytes / kElapsed / kBytesPerMb;
+        const auto kBusyMs = static_cast<double>(ms_io - disk_prev_.ms_io);
+        rate.util_percent = 100.0 * kBusyMs / (kElapsed * 1000.0);
+        rate.util_percent = std::max<double>(rate.util_percent, 0);
+        rate.util_percent = std::min<double>(rate.util_percent, 100);
+      }
+    }
+    disk_prev_ = {
+        .sectors_read = sectors_read,
+        .sectors_written = sectors_written,
+        .ms_io = ms_io,
+        .time = kNow,
+    };
+    disk_primed_ = true;
+    break;
+  }
+  return rate;
+}
+
+NetRate SystemInfo::GetNetworkIo() {
+  NetRate rate;
+  if (net_iface_.empty()) {
+    net_iface_ = FindNetInterface();
+    if (net_iface_.empty()) {
+      return rate;
+    }
+  }
+  rate.interface = net_iface_;
+
+  const auto kCounters = ReadNetCounters(net_iface_);
+  if (kCounters.empty()) {
+    return rate;
+  }
+
+  const auto kNow = std::chrono::steady_clock::now();
+  if (net_primed_) {
+    const double kElapsed = ElapsedSeconds(net_prev_.time);
+    if (kElapsed > 0 && kCounters[0] >= net_prev_.rx_bytes &&
+        kCounters[8] >= net_prev_.tx_bytes) {
+      rate.rx_mb_s = static_cast<double>(kCounters[0] - net_prev_.rx_bytes) /
+                     kElapsed / kBytesPerMb;
+      rate.tx_mb_s = static_cast<double>(kCounters[8] - net_prev_.tx_bytes) /
+                     kElapsed / kBytesPerMb;
+    }
+  }
+  net_prev_ = {
+      .rx_bytes = kCounters[0],
+      .tx_bytes = kCounters[8],
+      .time = kNow,
+  };
+  net_primed_ = true;
+  return rate;
+}
+
+LoadAverage SystemInfo::GetLoad() {
+  std::ifstream loadavg("/proc/loadavg");
+  LoadAverage load;
+  loadavg >> load.m1 >> load.m5 >> load.m15;
+  return load;
+}
+
+std::string SystemInfo::GetUptime() {
+  std::ifstream uptime("/proc/uptime");
+  double seconds = 0;
+  uptime >> seconds;
+
+  const auto kTotal = static_cast<int64_t>(seconds);
+  const int64_t kDays = kTotal / 86400;
+  const int64_t kHours = (kTotal % 86400) / 3600;
+  const int64_t kMinutes = (kTotal % 3600) / 60;
+
+  std::ostringstream out;
+  if (kDays > 0) {
+    out << kDays << "d " << kHours << "h";
+  } else if (kHours > 0) {
+    out << kHours << "h " << kMinutes << "m";
+  } else {
+    out << kMinutes << "m";
+  }
+  return out.str();
+}
+
+std::string SystemInfo::GetKernel() {
+  struct utsname info{};
+  if (uname(&info) != 0) {
+    return {};
+  }
+  return info.release;
+}
+
+}  // namespace tauriel

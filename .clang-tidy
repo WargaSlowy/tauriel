@@ -15,8 +15,8 @@ Checks: >
   -readability-identifier-length,
   -google-readability-todo
 
-WarningsAsErrors: ''
-HeaderFilterRegex: '.*'
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/tauriel/(src|include)/'
 FormatStyle: google
 
 CheckOptions:

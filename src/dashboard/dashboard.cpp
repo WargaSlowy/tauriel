@@ -1,67 +1,442 @@
 #include "dashboard.hpp"
 
+#include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
-#include <QProgressBar>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
-
+#include <deque>
 #include <vector>
 
+#include "chart.hpp"
 #include "system_info.hpp"
 
 namespace tauriel {
 
+namespace {
+
+constexpr std::size_t kHistoryLimit = 300;  // 5 minutes at 1 s cadence
+constexpr std::size_t kHeatCols = 24;
+constexpr int kHeatSampleEvery = 10;  // seconds per heatmap column
+
+struct Card {
+  QWidget* widget = nullptr;
+  QVBoxLayout* body = nullptr;
+  QLabel* subtitle = nullptr;
+};
+
+Card MakeCard(const QString& title, const QString& subtitle, QWidget* parent) {
+  auto* widget = new QWidget(parent);
+  widget->setObjectName("card");
+
+  auto* body = new QVBoxLayout(widget);
+  body->setContentsMargins(16, 14, 16, 16);
+  body->setSpacing(12);
+
+  auto* header = new QHBoxLayout;
+  auto* titles = new QVBoxLayout;
+  titles->setSpacing(2);
+
+  auto* title_label = new QLabel(title);
+  title_label->setObjectName("cardTitle");
+  titles->addWidget(title_label);
+
+  auto* sub_label = new QLabel(subtitle);
+  sub_label->setObjectName("cardSub");
+  titles->addWidget(sub_label);
+
+  header->addLayout(titles);
+  header->addStretch(1);
+  body->addLayout(header);
+
+  return Card{.widget = widget, .body = body, .subtitle = sub_label};
+}
+
+QHBoxLayout* AddAxis(QVBoxLayout* body, const QStringList& labels) {
+  auto* row = new QHBoxLayout;
+  row->setSpacing(0);
+  for (int i = 0; i < labels.size(); ++i) {
+    auto* label = new QLabel(labels[i]);
+    label->setObjectName("axis");
+    row->addWidget(label);
+    if (i + 1 < labels.size()) {
+      row->addStretch(1);
+    }
+  }
+  body->addLayout(row);
+  return row;
+}
+
+QLabel* AddStat(QHBoxLayout* row, const QString& key) {
+  auto* column = new QVBoxLayout;
+  column->setSpacing(2);
+
+  auto* label = new QLabel(key);
+  label->setObjectName("statKey");
+  column->addWidget(label);
+
+  auto* value = new QLabel(QStringLiteral("0%"));
+  value->setObjectName("statValue");
+  column->addWidget(value);
+
+  row->addLayout(column);
+  return value;
+}
+
+QLabel* AddLegendValue(QHBoxLayout* row, const QString& name) {
+  auto* label = new QLabel(name);
+  label->setObjectName("legend");
+  row->addWidget(label);
+
+  auto* value = new QLabel(QStringLiteral("0"));
+  value->setObjectName("legendValue");
+  row->addWidget(value);
+  row->addSpacing(12);
+  return value;
+}
+
+void PushClamped(std::deque<double>& history, double value) {
+  history.push_back(value);
+  if (history.size() > kHistoryLimit) {
+    history.pop_front();
+  }
+}
+
+std::vector<double> ToVector(const std::deque<double>& history) {
+  return {history.begin(), history.end()};
+}
+
+}  // namespace
+
 class Dashboard : public QWidget {
-public:
-  explicit Dashboard(QWidget *parent = nullptr) : QWidget(parent) {
+ public:
+  explicit Dashboard(QWidget* parent = nullptr) : QWidget(parent) {
     setWindowTitle("Tauriel");
+    setObjectName("root");
+    setMinimumSize(960, 700);
+    resize(1180, 860);
 
-    auto *layout = new QVBoxLayout(this);
-    cpu_bar_ = AddRow(layout, "CPU");
-    mem_bar_ = AddRow(layout, "Memory");
-    disk_bar_ = AddRow(layout, "Disk");
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(20, 16, 20, 20);
+    root->setSpacing(14);
 
-    auto *timer = new QTimer(this);
+    root->addLayout(BuildHeader());
+    root->addLayout(BuildTopRow());
+    root->addLayout(BuildMiddleRow());
+    root->addLayout(BuildBottomRow());
+
+    auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &Dashboard::Refresh);
     timer->start(1000);
     Refresh();
   }
 
-private:
-  QProgressBar *AddRow(QVBoxLayout *layout, const QString &name) {
-    layout->addWidget(new QLabel(name));
-    auto *bar = new QProgressBar;
-    bar->setRange(0, 100);
-    layout->addWidget(bar);
-    detail_labels_.push_back(new QLabel);
-    layout->addWidget(detail_labels_.back());
-    return bar;
+ private:
+  QHBoxLayout* BuildHeader() {
+    auto* header = new QHBoxLayout;
+    header->setSpacing(28);
+
+    auto* brand = new QHBoxLayout;
+    brand->setSpacing(8);
+    auto* name = new QLabel(QStringLiteral("Tauriel"));
+    name->setObjectName("brand");
+    brand->addWidget(name);
+    header->addLayout(brand);
+
+    auto* nav = new QHBoxLayout;
+    nav->setSpacing(22);
+    auto* item = new QLabel(QStringLiteral("Dashboard"));
+    item->setObjectName("navOn");
+    nav->addWidget(item);
+    header->addLayout(nav);
+    header->addStretch(1);
+
+    meta_ = new QLabel;
+    meta_->setObjectName("meta");
+    meta_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    header->addWidget(meta_);
+
+    return header;
+  }
+
+  QGridLayout* BuildTopRow() {
+    auto* row = new QGridLayout;
+    row->setHorizontalSpacing(14);
+    row->setVerticalSpacing(14);
+    row->setColumnStretch(0, 2);
+    row->setColumnStretch(1, 1);
+
+    auto activity = MakeCard("System Activity", "CPU usage over time", this);
+    cpu_chart_ = new AreaChart;
+    activity.body->addWidget(cpu_chart_, 1);
+    AddAxis(activity.body, {"-5m", "-4m", "-3m", "-2m", "-1m", "now"});
+    row->addWidget(activity.widget, 0, 0);
+
+    auto resources = MakeCard("Resources", "live", this);
+    auto* stats = new QHBoxLayout;
+    stats->setSpacing(22);
+    cpu_value_ = AddStat(stats, "CPU");
+    mem_value_ = AddStat(stats, "MEMORY");
+    disk_value_ = AddStat(stats, "DISK");
+    resources.body->addLayout(stats);
+
+    auto* core_caption = new QLabel(QStringLiteral("Per-core activity"));
+    core_caption->setObjectName("cardSub");
+    resources.body->addWidget(core_caption);
+    mini_heat_ = new HeatmapGrid;
+    resources.body->addWidget(mini_heat_);
+
+    auto* load_row = new QHBoxLayout;
+    load_row->setSpacing(12);
+    load1_ = AddLegendValue(load_row, "1m");
+    load5_ = AddLegendValue(load_row, "5m");
+    load15_ = AddLegendValue(load_row, "15m");
+    load_row->addStretch(1);
+    resources.body->addLayout(load_row);
+    row->addWidget(resources.widget, 0, 1);
+
+    return row;
+  }
+
+  QGridLayout* BuildMiddleRow() {
+    auto* row = new QGridLayout;
+    row->setHorizontalSpacing(14);
+    row->setVerticalSpacing(14);
+    for (int column = 0; column < 3; ++column) {
+      row->setColumnStretch(column, 1);
+    }
+
+    auto heatmap = MakeCard("Core Heatmap", "per-core, last 4 min", this);
+    core_heat_ = new HeatmapGrid;
+    heatmap.body->addWidget(core_heat_);
+    AddAxis(heatmap.body, {"-4m", "-3m", "-2m", "-1m", "now"});
+    row->addWidget(heatmap.widget, 0, 0);
+
+    auto memory = MakeCard("Memory", "", this);
+    memory_sub_ = memory.subtitle;
+    auto* split = new QHBoxLayout;
+    split->setSpacing(14);
+    mem_used_ = AddStat(split, "Used");
+    mem_cached_ = AddStat(split, "Cached");
+    mem_free_ = AddStat(split, "Free");
+    memory.body->addLayout(split);
+    hair_ = new HairBar;
+    memory.body->addWidget(hair_);
+    auto* memory_legend = new QHBoxLayout;
+    memory_swap_ = AddLegendValue(memory_legend, "Swap");
+    memory_buffers_ = AddLegendValue(memory_legend, "Buffers");
+    memory_legend->addStretch(1);
+    memory.body->addLayout(memory_legend);
+    row->addWidget(memory.widget, 0, 1);
+
+    auto storage = MakeCard("Storage", "/ · root filesystem", this);
+    donut_ = new DonutChart;
+    donut_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    auto* donut_row = new QHBoxLayout;
+    donut_row->addStretch(1);
+    donut_row->addWidget(donut_);
+    donut_row->addStretch(1);
+    storage.body->addLayout(donut_row);
+    auto* storage_legend = new QHBoxLayout;
+    storage_legend->setSpacing(12);
+    storage_used_ = AddLegendValue(storage_legend, "Used");
+    storage_free_ = AddLegendValue(storage_legend, "Free");
+    storage_system_ = AddLegendValue(storage_legend, "System");
+    storage_legend->addStretch(1);
+    storage.body->addLayout(storage_legend);
+    row->addWidget(storage.widget, 0, 2);
+
+    return row;
+  }
+
+  QGridLayout* BuildBottomRow() {
+    auto* row = new QGridLayout;
+    row->setHorizontalSpacing(14);
+    row->setVerticalSpacing(14);
+    row->setColumnStretch(0, 1);
+    row->setColumnStretch(1, 1);
+
+    auto network = MakeCard("Network I/O", "", this);
+    network_sub_ = network.subtitle;
+    net_chart_ = new AreaChart;
+    network.body->addWidget(net_chart_, 1);
+    AddAxis(network.body, {"-1h", "-45m", "-30m", "-15m", "now"});
+    auto* network_legend = new QHBoxLayout;
+    rx_value_ = AddLegendValue(network_legend, "RX");
+    tx_value_ = AddLegendValue(network_legend, "TX");
+    network_legend->addStretch(1);
+    network.body->addLayout(network_legend);
+    row->addWidget(network.widget, 0, 0);
+
+    auto disk = MakeCard("Disk I/O", "", this);
+    disk_sub_ = disk.subtitle;
+    disk_chart_ = new AreaChart;
+    disk.body->addWidget(disk_chart_, 1);
+    AddAxis(disk.body, {"-1h", "-45m", "-30m", "-15m", "now"});
+    auto* disk_legend = new QHBoxLayout;
+    read_value_ = AddLegendValue(disk_legend, "Read");
+    write_value_ = AddLegendValue(disk_legend, "Write");
+    util_value_ = AddLegendValue(disk_legend, "Util");
+    disk_legend->addStretch(1);
+    disk.body->addLayout(disk_legend);
+    row->addWidget(disk.widget, 0, 1);
+
+    return row;
   }
 
   void Refresh() {
-    const Usage cpu = info_.GetCpuUsage();
-    const Usage mem = info_.GetMemoryUsage();
-    const Usage disk = info_.GetDiskUsage();
+    RefreshCpu();
+    RefreshMemory();
+    RefreshStorage();
+    RefreshNetwork();
+    RefreshDiskIo();
 
-    cpu_bar_->setValue(static_cast<int>(cpu.percent));
-    mem_bar_->setValue(static_cast<int>(mem.percent));
-    disk_bar_->setValue(static_cast<int>(disk.percent));
+    const LoadAverage kLoad = SystemInfo::GetLoad();
+    SetLegend(load1_, kLoad.m1);
+    SetLegend(load5_, kLoad.m5);
+    SetLegend(load15_, kLoad.m15);
 
-    detail_labels_[0]->setText(QString::fromStdString(cpu.detail));
-    detail_labels_[1]->setText(QString::fromStdString(mem.detail));
-    detail_labels_[2]->setText(QString::fromStdString(disk.detail));
+    meta_->setText(QStringLiteral("UP %1\nkernel %2")
+                       .arg(QString::fromStdString(SystemInfo::GetUptime()),
+                            QString::fromStdString(SystemInfo::GetKernel())));
+  }
+
+  void RefreshCpu() {
+    const double kCpu = info_.GetCpuUsage();
+    PushClamped(cpu_history_, kCpu);
+    cpu_chart_->SetSeries(ToVector(cpu_history_));
+    cpu_value_->setText(QStringLiteral("%1%").arg(kCpu, 0, 'f', 0));
+
+    const std::vector<double> kCores = info_.GetPerCoreUsage();
+    if (heat_tick_++ % kHeatSampleEvery == 0) {
+      core_history_.push_back(kCores);
+      if (core_history_.size() > kHeatCols) {
+        core_history_.erase(core_history_.begin());
+      }
+    }
+    const auto kCells = BuildHeatCells(kCores.size());
+    mini_heat_->SetCells(kCells);
+    core_heat_->SetCells(kCells);
+  }
+
+  [[nodiscard]] std::vector<std::vector<double>> BuildHeatCells(
+      std::size_t rows) const {
+    std::vector<std::vector<double>> cells(
+        rows, std::vector<double>(kHeatCols, -1.0));
+    const std::size_t kOffset = kHeatCols - core_history_.size();
+    for (std::size_t col = 0; col < core_history_.size(); ++col) {
+      const auto& sample = core_history_[col];
+      for (std::size_t r = 0; r < rows && r < sample.size(); ++r) {
+        cells[r][kOffset + col] = sample[r] / 100.0;
+      }
+    }
+    return cells;
+  }
+
+  void RefreshMemory() {
+    const MemoryUsage kMem = SystemInfo::GetMemoryUsage();
+    mem_value_->setText(
+        QStringLiteral("%1%").arg(kMem.used_percent, 0, 'f', 0));
+    mem_used_->setText(QStringLiteral("%1%").arg(kMem.used_percent, 0, 'f', 0));
+    mem_cached_->setText(
+        QStringLiteral("%1%").arg(kMem.cached_percent, 0, 'f', 0));
+    mem_free_->setText(QStringLiteral("%1%").arg(kMem.free_percent, 0, 'f', 0));
+    memory_swap_->setText(
+        QStringLiteral("%1%").arg(kMem.swap_percent, 0, 'f', 1));
+    memory_buffers_->setText(
+        QStringLiteral("%1%").arg(kMem.buffers_percent, 0, 'f', 1));
+    memory_sub_->setText(QStringLiteral("%1 GB").arg(kMem.total_gb, 0, 'f', 0));
+    hair_->SetValues(kMem.used_percent / 100.0, kMem.cached_percent / 100.0,
+                     kMem.free_percent / 100.0);
+  }
+
+  void RefreshStorage() {
+    const DiskUsage kDisk = SystemInfo::GetDiskUsage();
+    disk_value_->setText(
+        QStringLiteral("%1%").arg(kDisk.used_percent, 0, 'f', 0));
+    donut_->SetPercent(kDisk.used_percent);
+    storage_used_->setText(
+        QStringLiteral("%1%").arg(kDisk.used_percent, 0, 'f', 1));
+    storage_free_->setText(
+        QStringLiteral("%1%").arg(kDisk.free_percent, 0, 'f', 1));
+    storage_system_->setText(
+        QStringLiteral("%1%").arg(kDisk.system_percent, 0, 'f', 1));
+  }
+
+  void RefreshNetwork() {
+    const NetRate kNet = info_.GetNetworkIo();
+    network_sub_->setText(QString::fromStdString(kNet.interface));
+    PushClamped(net_rx_history_, kNet.rx_mb_s);
+    PushClamped(net_tx_history_, kNet.tx_mb_s);
+    net_chart_->SetSeries(ToVector(net_rx_history_));
+    net_chart_->SetSecondarySeries(ToVector(net_tx_history_));
+    rx_value_->setText(QStringLiteral("%1 MB/s").arg(kNet.rx_mb_s, 0, 'f', 1));
+    tx_value_->setText(QStringLiteral("%1 MB/s").arg(kNet.tx_mb_s, 0, 'f', 1));
+  }
+
+  void RefreshDiskIo() {
+    const IoRate kIo = info_.GetDiskIo();
+    disk_sub_->setText(QString::fromStdString(kIo.device));
+    PushClamped(disk_read_history_, kIo.read_mb_s);
+    PushClamped(disk_write_history_, kIo.write_mb_s);
+    disk_chart_->SetSeries(ToVector(disk_read_history_));
+    disk_chart_->SetSecondarySeries(ToVector(disk_write_history_));
+    read_value_->setText(
+        QStringLiteral("%1 MB/s").arg(kIo.read_mb_s, 0, 'f', 1));
+    write_value_->setText(
+        QStringLiteral("%1 MB/s").arg(kIo.write_mb_s, 0, 'f', 1));
+    util_value_->setText(
+        QStringLiteral("%1%").arg(kIo.util_percent, 0, 'f', 0));
+  }
+
+  static void SetLegend(QLabel* label, double value) {
+    label->setText(QString::number(value, 'f', 2));
   }
 
   SystemInfo info_;
-  QProgressBar *cpu_bar_ = nullptr;
-  QProgressBar *mem_bar_ = nullptr;
-  QProgressBar *disk_bar_ = nullptr;
-  std::vector<QLabel *> detail_labels_;
+
+  std::deque<double> cpu_history_;
+  std::deque<double> net_rx_history_;
+  std::deque<double> net_tx_history_;
+  std::deque<double> disk_read_history_;
+  std::deque<double> disk_write_history_;
+  std::vector<std::vector<double>> core_history_;
+  int heat_tick_ = 0;
+
+  QLabel* meta_ = nullptr;
+  QLabel* cpu_value_ = nullptr;
+  QLabel* mem_value_ = nullptr;
+  QLabel* disk_value_ = nullptr;
+  QLabel* load1_ = nullptr;
+  QLabel* load5_ = nullptr;
+  QLabel* load15_ = nullptr;
+  QLabel* memory_sub_ = nullptr;
+  QLabel* mem_used_ = nullptr;
+  QLabel* mem_cached_ = nullptr;
+  QLabel* mem_free_ = nullptr;
+  QLabel* memory_swap_ = nullptr;
+  QLabel* memory_buffers_ = nullptr;
+  QLabel* storage_used_ = nullptr;
+  QLabel* storage_free_ = nullptr;
+  QLabel* storage_system_ = nullptr;
+  QLabel* network_sub_ = nullptr;
+  QLabel* rx_value_ = nullptr;
+  QLabel* tx_value_ = nullptr;
+  QLabel* disk_sub_ = nullptr;
+  QLabel* read_value_ = nullptr;
+  QLabel* write_value_ = nullptr;
+  QLabel* util_value_ = nullptr;
+
+  AreaChart* cpu_chart_ = nullptr;
+  AreaChart* net_chart_ = nullptr;
+  AreaChart* disk_chart_ = nullptr;
+  HeatmapGrid* mini_heat_ = nullptr;
+  HeatmapGrid* core_heat_ = nullptr;
+  DonutChart* donut_ = nullptr;
+  HairBar* hair_ = nullptr;
 };
 
-QWidget *CreateDashboard(QWidget *parent) {
-  return new Dashboard(parent);
-}
+QWidget* CreateDashboard(QWidget* parent) { return new Dashboard(parent); }
 
-} // namespace tauriel
+}  // namespace tauriel

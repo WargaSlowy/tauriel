@@ -1,0 +1,70 @@
+/* Tauriel theme: cyber brutalism, monochrome + one restrained accent. */
+
+QWidget#root {
+  background: #0b0b0b;
+}
+
+QWidget#card {
+  background: #131313;
+  border: 1px solid #262626;
+  border-radius: 14px;
+}
+
+QLabel {
+  background: transparent;
+  color: #ededed;
+}
+
+QLabel#brand {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+QLabel#navOn {
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+QLabel#meta {
+  color: #7a7a7a;
+  font-size: 11px;
+}
+
+QLabel#cardTitle {
+  color: #ededed;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+QLabel#cardSub {
+  color: #6f6f6f;
+  font-size: 11px;
+}
+
+QLabel#statKey {
+  color: #6f6f6f;
+  font-size: 11px;
+}
+
+QLabel#statValue {
+  color: #ededed;
+  font-size: 23px;
+  font-weight: 650;
+}
+
+QLabel#legend {
+  color: #9a9a9a;
+  font-size: 11px;
+}
+
+QLabel#legendValue {
+  color: #e8e8e8;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+QLabel#axis {
+  color: #5f5f5f;
+  font-size: 10px;
+}

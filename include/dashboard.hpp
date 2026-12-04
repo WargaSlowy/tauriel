@@ -5,8 +5,8 @@ class QWidget;
 
 namespace tauriel {
 
-QWidget *CreateDashboard(QWidget *parent = nullptr);
+QWidget* CreateDashboard(QWidget* parent = nullptr);
 
-} // namespace tauriel
+}  // namespace tauriel
 
-#endif // !TAURIEL_DASHBOARD_HPP
+#endif  // !TAURIEL_DASHBOARD_HPP
