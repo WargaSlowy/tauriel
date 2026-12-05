@@ -2,9 +2,12 @@
 
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QIcon>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPixmap>
+#include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -134,6 +137,7 @@ class Dashboard : public QWidget {
     root->addLayout(BuildTopRow());
     root->addLayout(BuildMiddleRow());
     root->addLayout(BuildBottomRow());
+    root->addLayout(BuildAppsRow());
 
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &Dashboard::Refresh);
@@ -298,6 +302,69 @@ class Dashboard : public QWidget {
     return row;
   }
 
+  QGridLayout* BuildAppsRow() {
+    auto* row = new QGridLayout;
+    row->setHorizontalSpacing(14);
+    row->setVerticalSpacing(14);
+    row->setColumnStretch(0, 1);
+    row->setColumnStretch(1, 1);
+
+    auto packages = MakeCard("Installed Packages", "…", this);
+    pkg_filter_ = new QLineEdit;
+    pkg_filter_->setObjectName("pkgFilter");
+    pkg_filter_->setPlaceholderText(QStringLiteral("filter packages…"));
+    packages.body->addWidget(pkg_filter_);
+
+    pkg_table_ = new QTableWidget;
+    pkg_table_->setObjectName("pkgTable");
+    pkg_table_->setColumnCount(2);
+    pkg_table_->setHorizontalHeaderLabels({QStringLiteral("Name"),
+                                           QStringLiteral("Version")});
+    pkg_table_->verticalHeader()->setVisible(false);
+    pkg_table_->setAlternatingRowColors(true);
+    pkg_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    pkg_table_->horizontalHeader()->setSectionResizeMode(
+        0, QHeaderView::Stretch);
+    pkg_table_->horizontalHeader()->setSectionResizeMode(
+        1, QHeaderView::ResizeToContents);
+    packages.body->addWidget(pkg_table_, 1);
+    row->addWidget(packages.widget, 0, 0);
+
+    packages_ = SystemInfo::GetInstalledPackages();
+    FillPackageTable(QString());
+    if (packages_.empty()) {
+      packages.subtitle->setText(QStringLiteral("no package data"));
+    } else {
+      const tauriel::DistroInfo kDistro = SystemInfo::GetDistro();
+      packages.subtitle->setText(
+          QStringLiteral("%1 packages · %2 · %3")
+              .arg(packages_.size())
+              .arg(QString::fromStdString(kDistro.pretty_name),
+                   QString::fromStdString(kDistro.package_tool)));
+    }
+    connect(pkg_filter_, &QLineEdit::textChanged, this,
+            [this](const QString& text) { FillPackageTable(text); });
+
+    return row;
+  }
+
+  void FillPackageTable(const QString& filter) {
+    pkg_table_->setRowCount(0);
+    int row = 0;
+    for (const auto& package : packages_) {
+      const QString kName = QString::fromStdString(package.name);
+      const QString kVersion = QString::fromStdString(package.version);
+      if (!filter.isEmpty() && !kName.contains(filter, Qt::CaseInsensitive) &&
+          !kVersion.contains(filter, Qt::CaseInsensitive)) {
+        continue;
+      }
+      pkg_table_->insertRow(row);
+      pkg_table_->setItem(row, 0, new QTableWidgetItem(kName));
+      pkg_table_->setItem(row, 1, new QTableWidgetItem(kVersion));
+      ++row;
+    }
+  }
+
   void Refresh() {
     RefreshCpu();
     RefreshMemory();
@@ -440,6 +507,10 @@ class Dashboard : public QWidget {
   QLabel* read_value_ = nullptr;
   QLabel* write_value_ = nullptr;
   QLabel* util_value_ = nullptr;
+
+  QTableWidget* pkg_table_ = nullptr;
+  QLineEdit* pkg_filter_ = nullptr;
+  std::vector<tauriel::PackageInfo> packages_;
 
   AreaChart* cpu_chart_ = nullptr;
   AreaChart* net_chart_ = nullptr;

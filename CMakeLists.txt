@@ -75,4 +75,14 @@ add_executable(system_info_test tests/system_info_test.cpp
 target_include_directories(system_info_test PRIVATE include)
 add_test(NAME system_info_test COMMAND system_info_test)
 
+add_executable(dashboard_probe
+  tests/dashboard_probe.cpp
+  src/dashboard/dashboard.cpp
+  src/dashboard/chart.cpp
+  src/dashboard/system_info.cpp
+  resources/theme.qrc
+)
+target_include_directories(dashboard_probe PRIVATE include)
+target_link_libraries(dashboard_probe PRIVATE Qt6::Widgets)
+
 
