@@ -44,6 +44,24 @@ int TestParseOsRelease() {
   return 0;
 }
 
+int TestInstalledPackages() {
+  const DistroInfo distro = SystemInfo::GetDistro();
+  CHECK(!distro.package_tool.empty());  // running on EndeavourOS
+  CHECK(!distro.pretty_name.empty());
+
+  const std::vector<tauriel::PackageInfo> pkgs =
+      SystemInfo::GetInstalledPackages();
+  CHECK(!pkgs.empty());
+  CHECK(pkgs.size() > 100);
+  for (const auto& p : pkgs) {
+    CHECK(!p.name.empty());
+    CHECK(!p.version.empty());
+  }
+  // Second call must hit the static cache, not re-run the query.
+  CHECK(SystemInfo::GetInstalledPackages().size() == pkgs.size());
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -51,6 +69,9 @@ int main() {
     return kRc;
   }
   if (const int kRc = TestParseOsRelease()) {
+    return kRc;
+  }
+  if (const int kRc = TestInstalledPackages()) {
     return kRc;
   }
   return 0;

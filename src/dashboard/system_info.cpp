@@ -4,6 +4,7 @@
 #include <sys/utsname.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <fstream>
 #include <sstream>
 
@@ -443,6 +444,65 @@ std::string SystemInfo::SelectPackageManager(const std::string& id,
     return "rpm";
   }
   return "";
+}
+
+// Query command for each tool. Single quotes keep the shell from expanding
+// the format strings.
+std::string PackageQueryCommand(const std::string& tool) {
+  if (tool == "pacman") {
+    return "pacman -Q";
+  }
+  if (tool == "dpkg") {
+    return "dpkg-query -W -f='${Package}\\t${Version}\\n'";
+  }
+  if (tool == "rpm") {
+    return "rpm -qa --qf '%{NAME}\\t%{VERSION}-%{RELEASE}\\n'";
+  }
+  return {};
+}
+
+std::vector<PackageInfo> QueryInstalledPackages(const std::string& tool) {
+  const std::string kCommand = PackageQueryCommand(tool);
+  if (kCommand.empty()) {
+    return {};
+  }
+  FILE* pipe = popen(kCommand.c_str(), "r");
+  if (pipe == nullptr) {
+    return {};
+  }
+  std::vector<PackageInfo> packages;
+  char line[4096];
+  while (std::fgets(line, sizeof(line), pipe) != nullptr) {
+    std::string text(line);
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
+      text.pop_back();
+    }
+    // pacman separates with a space, dpkg/rpm with a tab.
+    const auto kSep = text.find_first_of(" \t");
+    if (kSep == std::string::npos || kSep == 0) {
+      continue;
+    }
+    packages.push_back(PackageInfo{.name = text.substr(0, kSep),
+                                   .version = text.substr(kSep + 1)});
+  }
+  pclose(pipe);
+  return packages;
+}
+
+DistroInfo SystemInfo::GetDistro() {
+  std::ifstream os_release("/etc/os-release");
+  std::ostringstream buffer;
+  buffer << os_release.rdbuf();
+  DistroInfo distro = ParseOsRelease(buffer.str());
+  distro.package_tool = SelectPackageManager(distro.id, distro.id_like);
+  return distro;
+}
+
+std::vector<PackageInfo> SystemInfo::GetInstalledPackages() {
+  // The installed set does not change while the app runs; query once.
+  static const std::vector<PackageInfo> kPackages =
+      QueryInstalledPackages(GetDistro().package_tool);
+  return kPackages;
 }
 
 }  // namespace tauriel

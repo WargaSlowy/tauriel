@@ -49,6 +49,11 @@ struct DistroInfo {
   std::string package_tool;  // "pacman" | "dpkg" | "rpm" | ""
 };
 
+struct PackageInfo {
+  std::string name;
+  std::string version;
+};
+
 class SystemInfo {
  public:
   SystemInfo() = default;
@@ -74,6 +79,12 @@ class SystemInfo {
   static DistroInfo ParseOsRelease(const std::string& content);
   static std::string SelectPackageManager(const std::string& id,
                                           const std::string& id_like);
+
+  // Distro info from /etc/os-release with package_tool filled in.
+  static DistroInfo GetDistro();
+  // All installed packages via the distro's package tool; cached after the
+  // first call, empty when the tool is unknown or the query fails.
+  static std::vector<PackageInfo> GetInstalledPackages();
 
  private:
   struct CpuJiffies {
