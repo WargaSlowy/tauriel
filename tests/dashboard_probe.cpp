@@ -18,7 +18,7 @@
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
   QWidget* dash = tauriel::CreateDashboard();
-  dash->resize(1180, 1180);
+  dash->resize(1180, 1520);
   dash->show();
   app.processEvents();
 

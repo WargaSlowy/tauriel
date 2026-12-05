@@ -127,7 +127,7 @@ class Dashboard : public QWidget {
     setWindowIcon(QIcon(BrandPixmap(256)));
     setObjectName("root");
     setMinimumSize(960, 700);
-    resize(1180, 1180);
+    resize(1180, 1520);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(20, 16, 20, 20);
@@ -327,6 +327,7 @@ class Dashboard : public QWidget {
         0, QHeaderView::Stretch);
     pkg_table_->horizontalHeader()->setSectionResizeMode(
         1, QHeaderView::ResizeToContents);
+    pkg_table_->setMinimumHeight(320);
     packages.body->addWidget(pkg_table_, 1);
     row->addWidget(packages.widget, 0, 0);
 
@@ -362,6 +363,7 @@ class Dashboard : public QWidget {
     }
     proc_table_->horizontalHeader()->setSectionResizeMode(
         4, QHeaderView::Stretch);
+    proc_table_->setMinimumHeight(320);
     processes.body->addWidget(proc_table_, 1);
     row->addWidget(processes.widget, 0, 1);
 
