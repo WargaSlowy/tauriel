@@ -1,7 +1,10 @@
 // Assert-based tests for SystemInfo pure readers. No framework: a CHECK
 // failure prints file:line and returns 1; NDEBUG must not disable checks.
 #include <cstdio>
+#include <set>
 #include <string>
+#include <unistd.h>
+#include <vector>
 
 #include "system_info.hpp"
 
@@ -62,6 +65,41 @@ int TestInstalledPackages() {
   return 0;
 }
 
+int TestProcesses() {
+  tauriel::ProcStat ps{};
+  CHECK(SystemInfo::ParseProcStat(
+      "1234 (web content) S 1 1 1 0 -1 4194304 100 0 0 0 10 20 0 0 20 0 "
+      "1 0 1 1000000 500 0 0 0 0 0 0 0 0 0 0 0 0 0",
+      ps));
+  CHECK(ps.comm == "web content");
+  CHECK(ps.utime == 10);
+  CHECK(ps.stime == 20);
+  CHECK(!SystemInfo::ParseProcStat("garbage", ps));
+
+  std::vector<tauriel::ProcessInfo> first = SystemInfo::GetProcesses();
+  CHECK(!first.empty());
+  // First call primes deltas: every row reports 0, not a since-boot fake.
+  for (const auto& p : first) {
+    CHECK(p.cpu_percent == 0.0);
+  }
+  std::set<int> pids;
+  for (const auto& p : first) {
+    CHECK(pids.insert(p.pid).second);
+    CHECK(!p.name.empty());
+    CHECK(p.mem_percent >= 0.0 && p.mem_percent <= 100.0);
+  }
+  CHECK(pids.count(getpid()) == 1);
+  CHECK(first.size() <= 200);
+
+  usleep(150000);
+  std::vector<tauriel::ProcessInfo> second = SystemInfo::GetProcesses();
+  CHECK(!second.empty());
+  for (const auto& p : second) {
+    CHECK(p.cpu_percent >= 0.0);
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -72,6 +110,9 @@ int main() {
     return kRc;
   }
   if (const int kRc = TestInstalledPackages()) {
+    return kRc;
+  }
+  if (const int kRc = TestProcesses()) {
     return kRc;
   }
   return 0;

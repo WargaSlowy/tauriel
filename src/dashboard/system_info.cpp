@@ -3,10 +3,16 @@
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
 
+#include <dirent.h>
+#include <pwd.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
+#include <unordered_map>
 
 namespace tauriel {
 
@@ -503,6 +509,163 @@ std::vector<PackageInfo> SystemInfo::GetInstalledPackages() {
   static const std::vector<PackageInfo> kPackages =
       QueryInstalledPackages(GetDistro().package_tool);
   return kPackages;
+}
+
+bool SystemInfo::ParseProcStat(const std::string& line, ProcStat& out) {
+  // "pid (comm) state ppid ...": comm may contain spaces and parens, so it
+  // runs from the first '(' to the last ')'.
+  const auto kOpen = line.find('(');
+  const auto kClose = line.rfind(')');
+  if (kOpen == std::string::npos || kClose == std::string::npos ||
+      kClose <= kOpen) {
+    return false;
+  }
+  out.comm = line.substr(kOpen + 1, kClose - kOpen - 1);
+
+  // After ')': state(3) ppid(4) ... cmajflt(13) = 11 tokens, then
+  // utime(14) stime(15).
+  std::istringstream ss(line.substr(kClose + 1));
+  std::string token;
+  for (int i = 0; i < 11; ++i) {
+    if (!(ss >> token)) {
+      return false;
+    }
+  }
+  if (!(ss >> out.utime >> out.stime)) {
+    return false;
+  }
+  return true;
+}
+
+std::vector<ProcessInfo> SystemInfo::GetProcesses() {
+  constexpr std::size_t kProcessLimit = 200;
+  using PrevSample =
+      std::unordered_map<int, std::pair<std::uint64_t,
+                                        std::chrono::steady_clock::time_point>>;
+  // Previous utime+stime per pid, kept across calls for delta CPU%.
+  static PrevSample previous;
+  const auto kNow = std::chrono::steady_clock::now();
+  const double kClockTicks = static_cast<double>(sysconf(_SC_CLK_TCK));
+  const double kPageSize = static_cast<double>(sysconf(_SC_PAGESIZE));
+
+  // MemTotal (kB) from /proc/meminfo.
+  std::uint64_t mem_total_kb = 0;
+  {
+    std::ifstream meminfo("/proc/meminfo");
+    std::string line;
+    while (std::getline(meminfo, line)) {
+      if (line.rfind("MemTotal:", 0) == 0) {
+        std::istringstream ss(line.substr(9));
+        ss >> mem_total_kb;
+        break;
+      }
+    }
+  }
+  const double kMemTotalBytes =
+      static_cast<double>(mem_total_kb) * 1024.0;
+
+  std::vector<ProcessInfo> processes;
+  DIR* proc = opendir("/proc");
+  if (proc == nullptr) {
+    return processes;
+  }
+  for (dirent* entry = readdir(proc); entry != nullptr;
+       entry = readdir(proc)) {
+    const char* kName = entry->d_name;
+    if (kName[0] < '1' || kName[0] > '9') {
+      continue;
+    }
+    char* end = nullptr;
+    const long kPid = std::strtol(kName, &end, 10);
+    if (end == nullptr || *end != '\0' || kPid <= 0) {
+      continue;
+    }
+    const std::string kBase =
+        std::string("/proc/") + kName;
+
+    std::ifstream stat_file(kBase + "/stat");
+    std::string stat_line;
+    if (!std::getline(stat_file, stat_line)) {
+      continue;  // process exited mid-scan
+    }
+    ProcStat proc_stat;
+    if (!ParseProcStat(stat_line, proc_stat)) {
+      continue;
+    }
+
+    ProcessInfo info;
+    info.pid = static_cast<int>(kPid);
+    info.name = proc_stat.comm;
+
+    // User: Uid from /proc/<pid>/status (real uid), resolved via getpwuid.
+    info.user = "?";
+    std::ifstream status_file(kBase + "/status");
+    std::string status_line;
+    while (std::getline(status_file, status_line)) {
+      if (status_line.rfind("Uid:", 0) != 0) {
+        continue;
+      }
+      std::istringstream ss(status_line.substr(4));
+      long uid = 0;
+      if (ss >> uid) {
+        if (const passwd* kPw = getpwuid(static_cast<uid_t>(uid))) {
+          info.user = kPw->pw_name;
+        } else {
+          info.user = std::to_string(uid);
+        }
+      }
+      break;
+    }
+
+    // Resident pages from /proc/<pid>/statm (field 2).
+    std::ifstream statm_file(kBase + "/statm");
+    std::uint64_t total_pages = 0;
+    std::uint64_t resident_pages = 0;
+    statm_file >> total_pages >> resident_pages;
+    if (kMemTotalBytes > 0) {
+      const double kResidentBytes =
+          static_cast<double>(resident_pages) * kPageSize;
+      info.mem_percent = 100.0 * kResidentBytes / kMemTotalBytes;
+      if (info.mem_percent < 0.0) {
+        info.mem_percent = 0.0;
+      }
+      if (info.mem_percent > 100.0) {
+        info.mem_percent = 100.0;
+      }
+    }
+
+    // Delta CPU%: (ticks / clock_ticks) / elapsed * 100.
+    const std::uint64_t kTicks = proc_stat.utime + proc_stat.stime;
+    const auto kPidKey = static_cast<int>(kPid);
+    const auto kPrev = previous.find(kPidKey);
+    if (kPrev != previous.end()) {
+      const double kElapsed =
+          std::chrono::duration<double>(kNow - kPrev->second.second).count();
+      const std::uint64_t kPrevTicks = kPrev->second.first;
+      // kTicks < kPrevTicks means pid reuse: re-prime below, report 0.
+      if (kElapsed > 0 && kTicks >= kPrevTicks && kClockTicks > 0) {
+        const double kDelta =
+            static_cast<double>(kTicks - kPrevTicks) / kClockTicks;
+        info.cpu_percent = 100.0 * kDelta / kElapsed;
+        if (info.cpu_percent < 0.0) {
+          info.cpu_percent = 0.0;
+        }
+      }
+    }
+    previous[kPidKey] = {kTicks, kNow};
+
+    processes.push_back(std::move(info));
+  }
+  closedir(proc);
+
+  std::sort(processes.begin(), processes.end(),
+            [](const ProcessInfo& a, const ProcessInfo& b) {
+              return a.cpu_percent > b.cpu_percent;
+            });
+  if (processes.size() > kProcessLimit) {
+    processes.resize(kProcessLimit);
+  }
+  return processes;
 }
 
 }  // namespace tauriel

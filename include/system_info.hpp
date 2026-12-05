@@ -54,6 +54,20 @@ struct PackageInfo {
   std::string version;
 };
 
+struct ProcStat {
+  std::string comm;
+  std::uint64_t utime = 0;
+  std::uint64_t stime = 0;
+};
+
+struct ProcessInfo {
+  int pid = 0;
+  std::string user;
+  std::string name;
+  double cpu_percent = 0;
+  double mem_percent = 0;
+};
+
 class SystemInfo {
  public:
   SystemInfo() = default;
@@ -85,6 +99,11 @@ class SystemInfo {
   // All installed packages via the distro's package tool; cached after the
   // first call, empty when the tool is unknown or the query fails.
   static std::vector<PackageInfo> GetInstalledPackages();
+
+  // /proc readers. GetProcesses sorts by CPU% desc, caps at 200 rows, and
+  // returns all-zero cpu_percent on the first call (delta baseline primed).
+  static bool ParseProcStat(const std::string& line, ProcStat& out);
+  static std::vector<ProcessInfo> GetProcesses();
 
  private:
   struct CpuJiffies {
