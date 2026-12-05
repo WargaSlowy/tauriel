@@ -43,6 +43,22 @@ std::string NetInterfaceName(const std::string& line, std::size_t colon) {
   return line.substr(kFirst, colon - kFirst);
 }
 
+// Whitespace-separated tokens of an os-release ID_LIKE value.
+std::vector<std::string> Tokenize(const std::string& text) {
+  std::vector<std::string> tokens;
+  std::istringstream ss(text);
+  std::string token;
+  while (ss >> token) {
+    tokens.push_back(token);
+  }
+  return tokens;
+}
+
+bool Contains(const std::vector<std::string>& tokens,
+              const std::string& wanted) {
+  return std::find(tokens.begin(), tokens.end(), wanted) != tokens.end();
+}
+
 // First non-loopback interface listed in /proc/net/dev, or empty.
 std::string FindNetInterface() {
   std::ifstream netdev("/proc/net/dev");
@@ -379,6 +395,54 @@ std::string SystemInfo::GetKernel() {
     return {};
   }
   return info.release;
+}
+
+DistroInfo SystemInfo::ParseOsRelease(const std::string& content) {
+  DistroInfo distro;
+  std::istringstream stream(content);
+  std::string line;
+  while (std::getline(stream, line)) {
+    const auto kEq = line.find('=');
+    if (kEq == std::string::npos) {
+      continue;
+    }
+    const std::string kKey = line.substr(0, kEq);
+    std::string value = line.substr(kEq + 1);
+    // os-release values are optionally double-quoted.
+    if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
+      value = value.substr(1, value.size() - 2);
+    }
+    if (kKey == "ID") {
+      distro.id = value;
+    } else if (kKey == "ID_LIKE") {
+      distro.id_like = value;
+    } else if (kKey == "PRETTY_NAME") {
+      distro.pretty_name = value;
+    }
+  }
+  return distro;
+}
+
+std::string SystemInfo::SelectPackageManager(const std::string& id,
+                                             const std::string& id_like) {
+  const std::vector<std::string> kLike = Tokenize(id_like);
+  // Order matters: derivatives are matched against ID_LIKE before the next
+  // family, so "ubuntu debian" hits dpkg even though it also mentions
+  // nothing arch-like.
+  if (id == "arch" || id == "endeavouros" || id == "manjaro" ||
+      id == "artix" || Contains(kLike, "arch")) {
+    return "pacman";
+  }
+  if (id == "debian" || id == "ubuntu" || id == "linuxmint" || id == "pop" ||
+      Contains(kLike, "debian") || Contains(kLike, "ubuntu")) {
+    return "dpkg";
+  }
+  if (id.rfind("opensuse", 0) == 0 || id == "fedora" || id == "rhel" ||
+      Contains(kLike, "fedora") || Contains(kLike, "rhel") ||
+      Contains(kLike, "suse")) {
+    return "rpm";
+  }
+  return "";
 }
 
 }  // namespace tauriel

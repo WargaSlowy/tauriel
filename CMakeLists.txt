@@ -68,4 +68,11 @@ add_executable(tauriel
 target_include_directories(tauriel PRIVATE include)
 target_link_libraries(tauriel PRIVATE Qt6::Widgets)
 
+enable_testing()
+add_executable(system_info_test tests/system_info_test.cpp
+  src/dashboard/system_info.cpp
+)
+target_include_directories(system_info_test PRIVATE include)
+add_test(NAME system_info_test COMMAND system_info_test)
+
 

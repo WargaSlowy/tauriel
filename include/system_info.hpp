@@ -42,6 +42,13 @@ struct LoadAverage {
   double m15 = 0;
 };
 
+struct DistroInfo {
+  std::string id;
+  std::string id_like;
+  std::string pretty_name;
+  std::string package_tool;  // "pacman" | "dpkg" | "rpm" | ""
+};
+
 class SystemInfo {
  public:
   SystemInfo() = default;
@@ -62,6 +69,11 @@ class SystemInfo {
   static LoadAverage GetLoad();
   static std::string GetUptime();
   static std::string GetKernel();
+
+  // Distro/package-manager detection: pure, no I/O.
+  static DistroInfo ParseOsRelease(const std::string& content);
+  static std::string SelectPackageManager(const std::string& id,
+                                          const std::string& id_like);
 
  private:
   struct CpuJiffies {
