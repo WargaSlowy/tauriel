@@ -215,7 +215,8 @@ MemoryUsage SystemInfo::GetMemoryUsage() {
       swap_total > 0 ? 100.0 * static_cast<double>(swap_total - swap_free) /
                            static_cast<double>(swap_total)
                      : 0.0;
-  usage.total_gb = static_cast<double>(total) / 1024.0 / 1024.0;
+  // MemTotal is reported in kB: kB -> bytes -> GiB.
+  usage.total_gb = static_cast<double>(total) * 1024.0 / kBytesPerGiB;
   return usage;
 }
 

@@ -1,6 +1,7 @@
-# Tauriel
 
-Tauriel is a Linux system optimizer dashboard. Right now it shows your CPU, memory, and disk usage in one window, refreshed every second. More optimizer tools are planned later.
+![banner](.github./banner.png)
+
+Linux system optimizer dashboard. Right now it shows your CPU, memory, and disk usage in one window, refreshed every second. More optimizer tools are planned later.
 
 ## Dependencies
 

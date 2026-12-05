@@ -1,5 +1,9 @@
 <RCC>
   <qresource prefix="/">
     <file>theme.qss</file>
+    <file>fonts/JetBrainsMono-Regular.ttf</file>
+    <file>fonts/JetBrainsMono-SemiBold.ttf</file>
+    <file>fonts/JetBrainsMono-Bold.ttf</file>
+    <file>logo/tauriel_logo.png</file>
   </qresource>
 </RCC>

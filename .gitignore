@@ -10,5 +10,4 @@ cmake-build-*/
 # Clangd
 compile_commands.json
 
-# Brainstorming mockups
-.superpowers/
+build-clang/

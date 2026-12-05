@@ -2,7 +2,9 @@
 
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
+#include <QPixmap>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -107,12 +109,19 @@ std::vector<double> ToVector(const std::deque<double>& history) {
   return {history.begin(), history.end()};
 }
 
+QPixmap BrandPixmap(int size) {
+  QPixmap source(QStringLiteral(":/logo/tauriel_logo.png"));
+  return source.scaled(size, size, Qt::KeepAspectRatio,
+                       Qt::SmoothTransformation);
+}
+
 }  // namespace
 
 class Dashboard : public QWidget {
  public:
   explicit Dashboard(QWidget* parent = nullptr) : QWidget(parent) {
     setWindowTitle("Tauriel");
+    setWindowIcon(QIcon(BrandPixmap(256)));
     setObjectName("root");
     setMinimumSize(960, 700);
     resize(1180, 860);
@@ -139,6 +148,10 @@ class Dashboard : public QWidget {
 
     auto* brand = new QHBoxLayout;
     brand->setSpacing(8);
+    auto* mark = new QLabel;
+    mark->setObjectName("brandMark");
+    mark->setPixmap(BrandPixmap(20));
+    brand->addWidget(mark);
     auto* name = new QLabel(QStringLiteral("Tauriel"));
     name->setObjectName("brand");
     brand->addWidget(name);
