@@ -34,6 +34,12 @@ int main(int argc, char** argv) {
   filter->setText(QString());
   CHECK(pkg->rowCount() > 0);
 
+  auto* proc = dash->findChild<QTableWidget*>(QStringLiteral("procTable"));
+  CHECK(proc != nullptr);
+  CHECK(proc->columnCount() == 5);
+  CHECK(proc->rowCount() > 0);
+  CHECK(proc->rowCount() <= 200);
+
   if (argc > 1) {
     dash->grab().save(QString::fromLocal8Bit(argv[1]));
   }

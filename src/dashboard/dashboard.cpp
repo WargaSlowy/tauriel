@@ -127,7 +127,7 @@ class Dashboard : public QWidget {
     setWindowIcon(QIcon(BrandPixmap(256)));
     setObjectName("root");
     setMinimumSize(960, 700);
-    resize(1180, 860);
+    resize(1180, 1180);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(20, 16, 20, 20);
@@ -345,7 +345,56 @@ class Dashboard : public QWidget {
     connect(pkg_filter_, &QLineEdit::textChanged, this,
             [this](const QString& text) { FillPackageTable(text); });
 
+    auto processes = MakeCard("Running Processes", "live", this);
+    proc_table_ = new QTableWidget;
+    proc_table_->setObjectName("procTable");
+    proc_table_->setColumnCount(5);
+    proc_table_->setHorizontalHeaderLabels(
+        {QStringLiteral("PID"), QStringLiteral("USER"),
+         QStringLiteral("CPU%"), QStringLiteral("MEM%"),
+         QStringLiteral("NAME")});
+    proc_table_->verticalHeader()->setVisible(false);
+    proc_table_->setAlternatingRowColors(true);
+    proc_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    for (int column = 0; column < 4; ++column) {
+      proc_table_->horizontalHeader()->setSectionResizeMode(
+          column, QHeaderView::ResizeToContents);
+    }
+    proc_table_->horizontalHeader()->setSectionResizeMode(
+        4, QHeaderView::Stretch);
+    processes.body->addWidget(proc_table_, 1);
+    row->addWidget(processes.widget, 0, 1);
+
+    RefreshProcesses();
+
     return row;
+  }
+
+  void RefreshProcesses() {
+    // Full rebuild: 200 rows is cheap at 1 Hz; revisit if profiling says
+    // otherwise.
+    const std::vector<tauriel::ProcessInfo> kProcesses =
+        SystemInfo::GetProcesses();
+    proc_table_->setRowCount(0);
+    proc_table_->setRowCount(static_cast<int>(kProcesses.size()));
+    for (int r = 0; r < static_cast<int>(kProcesses.size()); ++r) {
+      const auto& kProcess = kProcesses[static_cast<std::size_t>(r)];
+      auto* pid_item =
+          new QTableWidgetItem(QString::number(kProcess.pid));
+      pid_item->setData(Qt::DisplayRole, kProcess.pid);  // numeric sort key
+      proc_table_->setItem(r, 0, pid_item);
+      proc_table_->setItem(
+          r, 1,
+          new QTableWidgetItem(QString::fromStdString(kProcess.user)));
+      proc_table_->setItem(
+          r, 2,
+          new QTableWidgetItem(QString::number(kProcess.cpu_percent, 'f', 1)));
+      proc_table_->setItem(
+          r, 3,
+          new QTableWidgetItem(QString::number(kProcess.mem_percent, 'f', 1)));
+      proc_table_->setItem(
+          r, 4, new QTableWidgetItem(QString::fromStdString(kProcess.name)));
+    }
   }
 
   void FillPackageTable(const QString& filter) {
@@ -366,6 +415,7 @@ class Dashboard : public QWidget {
   }
 
   void Refresh() {
+    RefreshProcesses();
     RefreshCpu();
     RefreshMemory();
     RefreshStorage();
@@ -511,6 +561,7 @@ class Dashboard : public QWidget {
   QTableWidget* pkg_table_ = nullptr;
   QLineEdit* pkg_filter_ = nullptr;
   std::vector<tauriel::PackageInfo> packages_;
+  QTableWidget* proc_table_ = nullptr;
 
   AreaChart* cpu_chart_ = nullptr;
   AreaChart* net_chart_ = nullptr;
