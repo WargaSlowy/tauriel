@@ -97,6 +97,15 @@ int TestProcesses() {
   for (const auto& p : second) {
     CHECK(p.cpu_percent >= 0.0);
   }
+
+  // Third call immediately after the second: every window is a few
+  // milliseconds, so the floor must report all-zero instead of a
+  // tiny-window explosion.
+  std::vector<tauriel::ProcessInfo> third = SystemInfo::GetProcesses();
+  CHECK(!third.empty());
+  for (const auto& p : third) {
+    CHECK(p.cpu_percent == 0.0);
+  }
   return 0;
 }
 
