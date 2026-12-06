@@ -1,5 +1,6 @@
 #include "dashboard.hpp"
 
+#include <QDialog>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -401,7 +402,103 @@ class Dashboard : public QWidget {
     // layout is built is the first sample, so the first painted frame is
     // the all-zero baseline instead of a delta over a few milliseconds.
 
+    connect(proc_table_, &QTableWidget::cellDoubleClicked, this,
+            [this](int proc_row, int) { ShowProcessDetail(proc_row); });
+
     return row;
+  }
+
+  void ShowProcessDetail(int row) {
+    if (row < 0 ||
+        static_cast<std::size_t>(row) >= last_processes_.size()) {
+      return;
+    }
+    const tauriel::ProcessInfo kInfo =
+        last_processes_[static_cast<std::size_t>(row)];
+    const tauriel::ProcessDetail kDetail =
+        SystemInfo::GetProcessDetail(kInfo.pid);
+    const std::vector<tauriel::ProcessChild> kChildren =
+        SystemInfo::GetChildren(kInfo.pid);
+
+    auto* dialog = new QDialog(this);
+    dialog->setObjectName(QStringLiteral("procDetail"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::ApplicationModal);
+    dialog->resize(640, 500);
+
+    auto* layout = new QVBoxLayout(dialog);
+    auto add_row = [layout](const QString& key, const QString& value) {
+      auto* row_layout = new QHBoxLayout;
+      auto* key_label = new QLabel(key);
+      key_label->setObjectName(QStringLiteral("statKey"));
+      key_label->setFixedWidth(100);
+      auto* value_label = new QLabel(value);
+      value_label->setObjectName(QStringLiteral("statValue"));
+      value_label->setWordWrap(true);
+      row_layout->addWidget(key_label);
+      row_layout->addWidget(value_label, 1);
+      layout->addLayout(row_layout);
+      return value_label;
+    };
+
+    add_row(QStringLiteral("Name"), QString::fromStdString(kInfo.name));
+    add_row(QStringLiteral("PID"), QString::number(kInfo.pid));
+    add_row(QStringLiteral("PPID"), QString::number(kInfo.ppid));
+    add_row(QStringLiteral("User"), QString::fromStdString(kInfo.user));
+    QString state_value;
+    if (!kDetail.exists) {
+      state_value = QStringLiteral("(gone)");
+    } else if (kDetail.state.empty()) {
+      state_value = QStringLiteral("(unreadable)");
+    } else {
+      state_value = QString::fromStdString(kDetail.state);
+    }
+    add_row(QStringLiteral("State"), state_value);
+    add_row(QStringLiteral("CPU%"),
+            QString::number(kInfo.cpu_percent, 'f', 1));
+    add_row(QStringLiteral("MEM%"),
+            QString::number(kInfo.mem_percent, 'f', 1));
+    add_row(QStringLiteral("RSS"),
+            !kDetail.exists
+                ? QStringLiteral("(gone)")
+                : QString::fromStdString(std::to_string(kDetail.vm_rss_kb) +
+                                         " kB"));
+    add_row(QStringLiteral("VSZ"),
+            !kDetail.exists
+                ? QStringLiteral("(gone)")
+                : QString::fromStdString(std::to_string(kDetail.vm_size_kb) +
+                                         " kB"));
+    QString cmd_value;
+    if (!kDetail.exists) {
+      cmd_value = QStringLiteral("(gone)");
+    } else if (!kDetail.cmdline_readable) {
+      cmd_value = QStringLiteral("(unreadable)");
+    } else if (kDetail.cmdline.empty()) {
+      cmd_value =
+          QStringLiteral("[%1]").arg(QString::fromStdString(kInfo.name));
+    } else {
+      cmd_value = QString::fromStdString(kDetail.cmdline);
+    }
+    add_row(QStringLiteral("CMD"), cmd_value);
+
+    QStringList child_lines;
+    for (const tauriel::ProcessChild& child : kChildren) {
+      child_lines.append(
+          QStringLiteral("%1  %2").arg(child.pid)
+              .arg(QString::fromStdString(child.name)));
+    }
+    QLabel* children_label =
+        add_row(QStringLiteral("CHILDREN"),
+                child_lines.isEmpty() ? QStringLiteral("(no child processes)")
+                                      : child_lines.join(QLatin1Char('\n')));
+    children_label->setObjectName(QStringLiteral("procDetailChildren"));
+
+    auto* close_btn = new QPushButton(QStringLiteral("Close"));
+    close_btn->setObjectName(QStringLiteral("procDetailClose"));
+    connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
+    layout->addWidget(close_btn, 0, Qt::AlignHCenter);
+
+    dialog->show();
   }
 
   void RefreshProcesses() {
@@ -432,6 +529,7 @@ class Dashboard : public QWidget {
           new QTableWidgetItem(QString::fromStdString(process.name)));
       ++row;
     }
+    last_processes_ = kProcesses;
   }
 
   void FillPackageTable(const QString& filter) {
@@ -610,6 +708,7 @@ class Dashboard : public QWidget {
   QLineEdit* pkg_filter_ = nullptr;
   std::vector<tauriel::PackageInfo> packages_;
   QTableWidget* proc_table_ = nullptr;
+  std::vector<tauriel::ProcessInfo> last_processes_;
   QStackedWidget* stack_ = nullptr;
   QPushButton* nav_dashboard_ = nullptr;
   QPushButton* nav_apps_ = nullptr;
