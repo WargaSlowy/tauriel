@@ -1,7 +1,12 @@
 
 ![banner](.github./banner.png)
 
-Linux system optimizer dashboard. Right now it shows your CPU, memory, and disk usage in one window, refreshed every second. More optimizer tools are planned later.
+Linux system monitor dashboard in a monochrome black/white UI. Two pages, switched from the header nav:
+
+- **Dashboard** — system activity, resources, core heatmap, memory, storage, and network I/O, refreshed every second.
+- **Apps** — every installed package (distro auto-detected from `/etc/os-release`) and a btop-style live process list (PID, user, CPU%, memory%, name).
+
+More optimizer tools are planned later.
 
 ## Dependencies
 
@@ -28,3 +33,12 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
 ./build/tauriel
 ```
+
+## Tests
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+Runs the assert-based unit tests plus an offscreen UI probe that builds the
+dashboard, checks both pages, and switches between them.
