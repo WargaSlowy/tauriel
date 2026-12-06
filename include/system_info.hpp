@@ -123,6 +123,7 @@ class SystemInfo {
   static std::vector<ProcessInfo> GetProcesses();
   static ProcessDetail GetProcessDetail(int pid);
   static std::vector<ProcessChild> GetChildren(int ppid);
+  static std::string_view KillProcess(int pid, int sig);
 
  private:
   struct CpuJiffies {

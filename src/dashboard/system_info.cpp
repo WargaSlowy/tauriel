@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -768,6 +770,23 @@ std::vector<ProcessChild> SystemInfo::GetChildren(int ppid) {
   }
   closedir(proc);
   return children;
+}
+
+std::string_view SystemInfo::KillProcess(int pid, int sig) {
+  if (pid <= 0) {
+    return "pid invalid";
+  }
+  if (::kill(pid, sig) == 0) {
+    return "";
+  }
+  switch (errno) {
+    case EPERM:
+      return "permission denied";
+    case ESRCH:
+      return "process gone";
+    default:
+      return "unknown error";
+  }
 }
 
 }  // namespace tauriel
