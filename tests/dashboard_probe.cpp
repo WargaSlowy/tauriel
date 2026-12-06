@@ -5,6 +5,7 @@
 #include <QFontDatabase>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QStackedWidget>
 #include <QTableWidget>
 
 #include "dashboard.hpp"
@@ -92,13 +93,31 @@ int main(int argc, char** argv) {
   }
 
   // --- page navigation ---
-  auto* nav_dash =
-      dash->findChild<QPushButton*>(QStringLiteral("navDashboard"));
-  auto* nav_apps =
-      dash->findChild<QPushButton*>(QStringLiteral("navApps"));
+  auto* nav_dash = dash->findChild<QPushButton*>(QStringLiteral("navOn"));
+  auto* nav_apps = dash->findChild<QPushButton*>(QStringLiteral("navOff"));
   CHECK(nav_dash != nullptr);
   CHECK(nav_apps != nullptr);
   CHECK(dash->height() == 860);  // ctor default
+  std::fprintf(stderr, "DBG minH=%d\n", dash->minimumSizeHint().height());
+  auto* dbg_stack = dash->findChild<QStackedWidget*>();
+  std::fprintf(stderr, "DBG stack minH=%d\n",
+               dbg_stack->minimumSizeHint().height());
+  for (int i = 0; i < dbg_stack->count(); ++i) {
+    QWidget* page = dbg_stack->widget(i);
+    std::fprintf(stderr, "DBG page%d minH=%d\n", i,
+                 page->minimumSizeHint().height());
+    for (QWidget* w : page->findChildren<QWidget*>(
+             QString(), Qt::FindDirectChildrenOnly)) {
+      std::fprintf(stderr, "DBG page%d child %s minH=%d\n", i,
+                   qPrintable(w->objectName()), w->minimumSizeHint().height());
+    }
+  }
+  for (QWidget* w : dash->findChildren<QWidget*>()) {
+    if (w->minimumSizeHint().height() > 100) {
+      std::fprintf(stderr, "DBG big %s minH=%d\n",
+                   qPrintable(w->objectName()), w->minimumSizeHint().height());
+    }
+  }
   CHECK(dash->minimumSizeHint().height() <= 860);  // dashboard page fits
   CHECK(!proc->isVisible());  // apps page starts hidden
   CHECK(nav_dash->objectName() == QStringLiteral("navOn"));

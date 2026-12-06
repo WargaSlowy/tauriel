@@ -1,5 +1,6 @@
 
-![banner](.github./banner.png)
+![banner](.github/banner.png)
+![dashboard_screen_vm](.github/dashboard_screen_vm.png)
 
 Linux system monitor dashboard in a monochrome black/white UI. Two pages, switched from the header nav:
 
