@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace tauriel {
@@ -91,8 +92,8 @@ class SystemInfo {
 
   // Distro/package-manager detection: pure, no I/O.
   static DistroInfo ParseOsRelease(const std::string& content);
-  static std::string SelectPackageManager(const std::string& id,
-                                          const std::string& id_like);
+  static std::string_view SelectPackageManager(std::string_view id,
+                                               std::string_view id_like);
 
   // Distro info from /etc/os-release with package_tool filled in.
   static DistroInfo GetDistro();

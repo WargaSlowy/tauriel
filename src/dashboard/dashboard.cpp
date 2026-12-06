@@ -319,7 +319,7 @@ class Dashboard : public QWidget {
     pkg_table_->setObjectName("pkgTable");
     pkg_table_->setColumnCount(2);
     pkg_table_->setHorizontalHeaderLabels({QStringLiteral("Name"),
-                                           QStringLiteral("Version")});
+                                           QStringLiteral("Version"),});
     pkg_table_->verticalHeader()->setVisible(false);
     pkg_table_->setAlternatingRowColors(true);
     pkg_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -353,7 +353,7 @@ class Dashboard : public QWidget {
     proc_table_->setHorizontalHeaderLabels(
         {QStringLiteral("PID"), QStringLiteral("USER"),
          QStringLiteral("CPU%"), QStringLiteral("MEM%"),
-         QStringLiteral("NAME")});
+         QStringLiteral("NAME"),});
     proc_table_->verticalHeader()->setVisible(false);
     proc_table_->setAlternatingRowColors(true);
     proc_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -379,23 +379,26 @@ class Dashboard : public QWidget {
         SystemInfo::GetProcesses();
     proc_table_->setRowCount(0);
     proc_table_->setRowCount(static_cast<int>(kProcesses.size()));
-    for (int r = 0; r < static_cast<int>(kProcesses.size()); ++r) {
-      const auto& kProcess = kProcesses[static_cast<std::size_t>(r)];
-      auto* pid_item =
-          new QTableWidgetItem(QString::number(kProcess.pid));
-      pid_item->setData(Qt::DisplayRole, kProcess.pid);  // numeric sort key
-      proc_table_->setItem(r, 0, pid_item);
+    int row = 0;
+    for (const auto& process : kProcesses) {
+      auto* pid_item = new QTableWidgetItem(QString::number(process.pid));
+      pid_item->setData(Qt::DisplayRole, process.pid);  // numeric sort key
+      proc_table_->setItem(row, 0, pid_item);
       proc_table_->setItem(
-          r, 1,
-          new QTableWidgetItem(QString::fromStdString(kProcess.user)));
+          row, 1,
+          new QTableWidgetItem(QString::fromStdString(process.user)));
       proc_table_->setItem(
-          r, 2,
-          new QTableWidgetItem(QString::number(kProcess.cpu_percent, 'f', 1)));
+          row, 2,
+          new QTableWidgetItem(
+              QString::number(process.cpu_percent, 'f', 1)));
       proc_table_->setItem(
-          r, 3,
-          new QTableWidgetItem(QString::number(kProcess.mem_percent, 'f', 1)));
+          row, 3,
+          new QTableWidgetItem(
+              QString::number(process.mem_percent, 'f', 1)));
       proc_table_->setItem(
-          r, 4, new QTableWidgetItem(QString::fromStdString(kProcess.name)));
+          row, 4,
+          new QTableWidgetItem(QString::fromStdString(process.name)));
+      ++row;
     }
   }
 

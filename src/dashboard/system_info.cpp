@@ -8,8 +8,10 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <unordered_map>
@@ -51,9 +53,9 @@ std::string NetInterfaceName(const std::string& line, std::size_t colon) {
 }
 
 // Whitespace-separated tokens of an os-release ID_LIKE value.
-std::vector<std::string> Tokenize(const std::string& text) {
+std::vector<std::string> Tokenize(std::string_view text) {
   std::vector<std::string> tokens;
-  std::istringstream ss(text);
+  std::istringstream ss{std::string(text)};
   std::string token;
   while (ss >> token) {
     tokens.push_back(token);
@@ -63,7 +65,7 @@ std::vector<std::string> Tokenize(const std::string& text) {
 
 bool Contains(const std::vector<std::string>& tokens,
               const std::string& wanted) {
-  return std::find(tokens.begin(), tokens.end(), wanted) != tokens.end();
+  return std::ranges::find(tokens, wanted) != tokens.end();
 }
 
 // First non-loopback interface listed in /proc/net/dev, or empty.
@@ -430,8 +432,8 @@ DistroInfo SystemInfo::ParseOsRelease(const std::string& content) {
   return distro;
 }
 
-std::string SystemInfo::SelectPackageManager(const std::string& id,
-                                             const std::string& id_like) {
+std::string_view SystemInfo::SelectPackageManager(std::string_view id,
+                                                  std::string_view id_like) {
   const std::vector<std::string> kLike = Tokenize(id_like);
   // Order matters: derivatives are matched against ID_LIKE before the next
   // family, so "ubuntu debian" hits dpkg even though it also mentions
@@ -444,7 +446,7 @@ std::string SystemInfo::SelectPackageManager(const std::string& id,
       Contains(kLike, "debian") || Contains(kLike, "ubuntu")) {
     return "dpkg";
   }
-  if (id.rfind("opensuse", 0) == 0 || id == "fedora" || id == "rhel" ||
+  if (id.starts_with("opensuse") || id == "fedora" || id == "rhel" ||
       Contains(kLike, "fedora") || Contains(kLike, "rhel") ||
       Contains(kLike, "suse")) {
     return "rpm";
@@ -454,7 +456,7 @@ std::string SystemInfo::SelectPackageManager(const std::string& id,
 
 // Query command for each tool. Single quotes keep the shell from expanding
 // the format strings.
-std::string PackageQueryCommand(const std::string& tool) {
+std::string_view PackageQueryCommand(std::string_view tool) {
   if (tool == "pacman") {
     return "pacman -Q";
   }
@@ -468,18 +470,20 @@ std::string PackageQueryCommand(const std::string& tool) {
 }
 
 std::vector<PackageInfo> QueryInstalledPackages(const std::string& tool) {
-  const std::string kCommand = PackageQueryCommand(tool);
+  const std::string kCommand{PackageQueryCommand(tool)};
   if (kCommand.empty()) {
     return {};
   }
-  FILE* pipe = popen(kCommand.c_str(), "r");
+  // Command is a fixed string from PackageQueryCommand; no input reaches
+  // the shell.
+  FILE* pipe = popen(kCommand.c_str(), "r");  // NOLINT(bugprone-command-processor,cert-env33-c)
   if (pipe == nullptr) {
     return {};
   }
   std::vector<PackageInfo> packages;
-  char line[4096];
-  while (std::fgets(line, sizeof(line), pipe) != nullptr) {
-    std::string text(line);
+  std::array<char, 4096> line{};
+  while (std::fgets(line.data(), line.size(), pipe) != nullptr) {
+    std::string text(line.data());
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
       text.pop_back();
     }
@@ -489,7 +493,7 @@ std::vector<PackageInfo> QueryInstalledPackages(const std::string& tool) {
       continue;
     }
     packages.push_back(PackageInfo{.name = text.substr(0, kSep),
-                                   .version = text.substr(kSep + 1)});
+                                   .version = text.substr(kSep + 1),});
   }
   pclose(pipe);
   return packages;
@@ -531,38 +535,84 @@ bool SystemInfo::ParseProcStat(const std::string& line, ProcStat& out) {
       return false;
     }
   }
-  if (!(ss >> out.utime >> out.stime)) {
-    return false;
+  return static_cast<bool>(ss >> out.utime >> out.stime);
+}
+
+// MemTotal in bytes from /proc/meminfo; 0 when unreadable.
+double MemTotalBytes() {
+  std::ifstream meminfo("/proc/meminfo");
+  std::string line;
+  while (std::getline(meminfo, line)) {
+    if (line.starts_with("MemTotal:")) {
+      std::uint64_t kb = 0;
+      std::istringstream ss(line.substr(9));
+      ss >> kb;
+      return static_cast<double>(kb) * 1024.0;
+    }
   }
-  return true;
+  return 0.0;
+}
+
+// Login name for /proc/<pid> via the Uid line in status, "?" when unknown.
+std::string ProcessUser(const std::string& base) {
+  std::ifstream status(base + "/status");
+  std::string line;
+  while (std::getline(status, line)) {
+    if (!line.starts_with("Uid:")) {
+      continue;
+    }
+    std::istringstream ss(line.substr(4));
+    std::int64_t uid = 0;
+    if (ss >> uid) {
+      if (const passwd* pw = getpwuid(static_cast<uid_t>(uid))) {
+        return pw->pw_name;
+      }
+      return std::to_string(uid);
+    }
+    break;
+  }
+  return "?";
+}
+
+// Resident share of RAM for /proc/<pid>/statm (field 2), clamped 0-100.
+double ProcessMemPercent(const std::string& base, double total_bytes) {
+  if (total_bytes <= 0) {
+    return 0.0;
+  }
+  std::ifstream statm(base + "/statm");
+  std::string total_pages;
+  std::uint64_t resident_pages = 0;
+  statm >> total_pages >> resident_pages;
+  const auto kPageBytes = static_cast<double>(sysconf(_SC_PAGESIZE));
+  const auto kPercent =
+      100.0 * static_cast<double>(resident_pages) * kPageBytes / total_bytes;
+  return std::clamp(kPercent, 0.0, 100.0);
+}
+
+// CPU% between two samples of one pid; 0 when not comparable (first
+// sighting, pid reuse, clock anomaly).
+double DeltaCpuPercent(std::uint64_t prev_ticks,
+                       std::chrono::steady_clock::time_point prev_time,
+                       std::uint64_t ticks,
+                       std::chrono::steady_clock::time_point now) {
+  const auto kElapsed =
+      std::chrono::duration<double>(now - prev_time).count();
+  const auto kClockTicks = static_cast<double>(sysconf(_SC_CLK_TCK));
+  if (kElapsed <= 0 || ticks < prev_ticks || kClockTicks <= 0) {
+    return 0.0;
+  }
+  return 100.0 * static_cast<double>(ticks - prev_ticks) / kClockTicks /
+         kElapsed;
 }
 
 std::vector<ProcessInfo> SystemInfo::GetProcesses() {
   constexpr std::size_t kProcessLimit = 200;
-  using PrevSample =
-      std::unordered_map<int, std::pair<std::uint64_t,
-                                        std::chrono::steady_clock::time_point>>;
+  using PrevSample = std::unordered_map<
+      int, std::pair<std::uint64_t, std::chrono::steady_clock::time_point>>;
   // Previous utime+stime per pid, kept across calls for delta CPU%.
   static PrevSample previous;
   const auto kNow = std::chrono::steady_clock::now();
-  const double kClockTicks = static_cast<double>(sysconf(_SC_CLK_TCK));
-  const double kPageSize = static_cast<double>(sysconf(_SC_PAGESIZE));
-
-  // MemTotal (kB) from /proc/meminfo.
-  std::uint64_t mem_total_kb = 0;
-  {
-    std::ifstream meminfo("/proc/meminfo");
-    std::string line;
-    while (std::getline(meminfo, line)) {
-      if (line.rfind("MemTotal:", 0) == 0) {
-        std::istringstream ss(line.substr(9));
-        ss >> mem_total_kb;
-        break;
-      }
-    }
-  }
-  const double kMemTotalBytes =
-      static_cast<double>(mem_total_kb) * 1024.0;
+  const double kMemTotal = MemTotalBytes();
 
   std::vector<ProcessInfo> processes;
   DIR* proc = opendir("/proc");
@@ -571,17 +621,16 @@ std::vector<ProcessInfo> SystemInfo::GetProcesses() {
   }
   for (dirent* entry = readdir(proc); entry != nullptr;
        entry = readdir(proc)) {
-    const char* kName = entry->d_name;
-    if (kName[0] < '1' || kName[0] > '9') {
+    const char* entry_name = entry->d_name;
+    if (entry_name[0] < '1' || entry_name[0] > '9') {
       continue;
     }
     char* end = nullptr;
-    const long kPid = std::strtol(kName, &end, 10);
+    const auto kPid = std::strtol(entry_name, &end, 10);
     if (end == nullptr || *end != '\0' || kPid <= 0) {
       continue;
     }
-    const std::string kBase =
-        std::string("/proc/") + kName;
+    const std::string kBase = std::string("/proc/") + entry_name;
 
     std::ifstream stat_file(kBase + "/stat");
     std::string stat_line;
@@ -596,61 +645,15 @@ std::vector<ProcessInfo> SystemInfo::GetProcesses() {
     ProcessInfo info;
     info.pid = static_cast<int>(kPid);
     info.name = proc_stat.comm;
+    info.user = ProcessUser(kBase);
+    info.mem_percent = ProcessMemPercent(kBase, kMemTotal);
 
-    // User: Uid from /proc/<pid>/status (real uid), resolved via getpwuid.
-    info.user = "?";
-    std::ifstream status_file(kBase + "/status");
-    std::string status_line;
-    while (std::getline(status_file, status_line)) {
-      if (status_line.rfind("Uid:", 0) != 0) {
-        continue;
-      }
-      std::istringstream ss(status_line.substr(4));
-      long uid = 0;
-      if (ss >> uid) {
-        if (const passwd* kPw = getpwuid(static_cast<uid_t>(uid))) {
-          info.user = kPw->pw_name;
-        } else {
-          info.user = std::to_string(uid);
-        }
-      }
-      break;
-    }
-
-    // Resident pages from /proc/<pid>/statm (field 2).
-    std::ifstream statm_file(kBase + "/statm");
-    std::uint64_t total_pages = 0;
-    std::uint64_t resident_pages = 0;
-    statm_file >> total_pages >> resident_pages;
-    if (kMemTotalBytes > 0) {
-      const double kResidentBytes =
-          static_cast<double>(resident_pages) * kPageSize;
-      info.mem_percent = 100.0 * kResidentBytes / kMemTotalBytes;
-      if (info.mem_percent < 0.0) {
-        info.mem_percent = 0.0;
-      }
-      if (info.mem_percent > 100.0) {
-        info.mem_percent = 100.0;
-      }
-    }
-
-    // Delta CPU%: (ticks / clock_ticks) / elapsed * 100.
     const std::uint64_t kTicks = proc_stat.utime + proc_stat.stime;
     const auto kPidKey = static_cast<int>(kPid);
     const auto kPrev = previous.find(kPidKey);
     if (kPrev != previous.end()) {
-      const double kElapsed =
-          std::chrono::duration<double>(kNow - kPrev->second.second).count();
-      const std::uint64_t kPrevTicks = kPrev->second.first;
-      // kTicks < kPrevTicks means pid reuse: re-prime below, report 0.
-      if (kElapsed > 0 && kTicks >= kPrevTicks && kClockTicks > 0) {
-        const double kDelta =
-            static_cast<double>(kTicks - kPrevTicks) / kClockTicks;
-        info.cpu_percent = 100.0 * kDelta / kElapsed;
-        if (info.cpu_percent < 0.0) {
-          info.cpu_percent = 0.0;
-        }
-      }
+      info.cpu_percent = DeltaCpuPercent(
+          kPrev->second.first, kPrev->second.second, kTicks, kNow);
     }
     previous[kPidKey] = {kTicks, kNow};
 
@@ -658,10 +661,10 @@ std::vector<ProcessInfo> SystemInfo::GetProcesses() {
   }
   closedir(proc);
 
-  std::sort(processes.begin(), processes.end(),
-            [](const ProcessInfo& a, const ProcessInfo& b) {
-              return a.cpu_percent > b.cpu_percent;
-            });
+  std::ranges::sort(
+      processes, [](const ProcessInfo& a, const ProcessInfo& b) {
+        return a.cpu_percent > b.cpu_percent;
+      });
   if (processes.size() > kProcessLimit) {
     processes.resize(kProcessLimit);
   }
