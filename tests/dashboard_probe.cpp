@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QFile>
 #include <QFontDatabase>
+#include <QLayout>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QStackedWidget>
@@ -99,6 +100,14 @@ int main(int argc, char** argv) {
   CHECK(nav_apps != nullptr);
   CHECK(dash->height() == 860);  // ctor default
   std::fprintf(stderr, "DBG minH=%d\n", dash->minimumSizeHint().height());
+  QLayout* dbg_root = dash->layout();
+  std::fprintf(stderr, "DBG root layout minH=%d\n",
+               dbg_root->minimumSize().height());
+  for (int i = 0; i < dbg_root->count(); ++i) {
+    QLayoutItem* it = dbg_root->itemAt(i);
+    std::fprintf(stderr, "DBG root item %d minH=%d\n", i,
+                 it->minimumSize().height());
+  }
   auto* dbg_stack = dash->findChild<QStackedWidget*>();
   std::fprintf(stderr, "DBG stack minH=%d\n",
                dbg_stack->minimumSizeHint().height());
@@ -106,16 +115,10 @@ int main(int argc, char** argv) {
     QWidget* page = dbg_stack->widget(i);
     std::fprintf(stderr, "DBG page%d minH=%d\n", i,
                  page->minimumSizeHint().height());
-    for (QWidget* w : page->findChildren<QWidget*>(
-             QString(), Qt::FindDirectChildrenOnly)) {
-      std::fprintf(stderr, "DBG page%d child %s minH=%d\n", i,
-                   qPrintable(w->objectName()), w->minimumSizeHint().height());
-    }
-  }
-  for (QWidget* w : dash->findChildren<QWidget*>()) {
-    if (w->minimumSizeHint().height() > 100) {
-      std::fprintf(stderr, "DBG big %s minH=%d\n",
-                   qPrintable(w->objectName()), w->minimumSizeHint().height());
+    QLayout* pl = page->layout();
+    for (int j = 0; pl && j < pl->count(); ++j) {
+      std::fprintf(stderr, "DBG page%d item %d minH=%d\n", i, j,
+                   pl->itemAt(j)->minimumSize().height());
     }
   }
   CHECK(dash->minimumSizeHint().height() <= 860);  // dashboard page fits

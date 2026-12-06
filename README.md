@@ -2,12 +2,12 @@
 ![banner](.github/banner.png)
 ![dashboard_screen_vm](.github/dashboard_screen_vm.png)
 
-Linux system monitor dashboard in a monochrome black/white UI. Two pages, switched from the header nav:
+A Linux system monitor dashboard, all black and white so it fits any desktop. It's split into two pages you can switch from the header:
 
-- **Dashboard** — system activity, resources, core heatmap, memory, storage, and network I/O, refreshed every second.
-- **Apps** — every installed package (distro auto-detected from `/etc/os-release`) and a btop-style live process list (PID, user, CPU%, memory%, name).
+- **Dashboard**: system activity, resources, core heatmap, memory, storage, and network I/O, refreshed every second.
+- **Apps**: every package you've got installed (distro auto-detected from `/etc/os-release`) plus a btop-style process list (PID, user, CPU%, memory%, name).
 
-More optimizer tools are planned later.
+More optimizer tools are coming later.
 
 ## Dependencies
 

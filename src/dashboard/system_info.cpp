@@ -590,7 +590,7 @@ double ProcessMemPercent(const std::string& base, double total_bytes) {
 }
 
 // CPU% between two samples of one pid; 0 when not comparable (first
-// sighting, pid reuse, clock anomaly). Windows below 50 ms report 0 — a
+// sighting, pid reuse, clock anomaly). Windows below 50 ms report 0 - a
 // sub-jiffy window would otherwise explode into a huge percentage.
 double DeltaCpuPercent(std::uint64_t prev_ticks,
                        std::chrono::steady_clock::time_point prev_time,
