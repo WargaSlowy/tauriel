@@ -7,6 +7,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPixmap>
+#include <QPushButton>
+#include <QStackedWidget>
+#include <QStyle>
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -127,17 +130,31 @@ class Dashboard : public QWidget {
     setWindowIcon(QIcon(BrandPixmap(256)));
     setObjectName("root");
     setMinimumSize(960, 700);
-    resize(1180, 1520);
+    resize(1180, 860);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(20, 16, 20, 20);
     root->setSpacing(14);
 
     root->addLayout(BuildHeader());
-    root->addLayout(BuildTopRow());
-    root->addLayout(BuildMiddleRow());
-    root->addLayout(BuildBottomRow());
-    root->addLayout(BuildAppsRow());
+
+    stack_ = new QStackedWidget(this);
+    auto* dash_page = new QWidget;
+    auto* dash_layout = new QVBoxLayout(dash_page);
+    dash_layout->setContentsMargins(0, 0, 0, 0);
+    dash_layout->setSpacing(14);
+    dash_layout->addLayout(BuildTopRow());
+    dash_layout->addLayout(BuildMiddleRow());
+    dash_layout->addLayout(BuildBottomRow());
+    stack_->addWidget(dash_page);
+
+    auto* apps_page = new QWidget;
+    auto* apps_layout = BuildAppsRow();
+    apps_layout->setContentsMargins(0, 0, 0, 0);
+    apps_page->setLayout(apps_layout);
+    stack_->addWidget(apps_page);
+
+    root->addWidget(stack_, 1);
 
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &Dashboard::Refresh);
@@ -163,9 +180,20 @@ class Dashboard : public QWidget {
 
     auto* nav = new QHBoxLayout;
     nav->setSpacing(22);
-    auto* item = new QLabel(QStringLiteral("Dashboard"));
-    item->setObjectName("navOn");
-    nav->addWidget(item);
+    nav_dashboard_ = new QPushButton(QStringLiteral("Dashboard"));
+    nav_dashboard_->setObjectName("navOn");
+    nav_apps_ = new QPushButton(QStringLiteral("Apps"));
+    nav_apps_->setObjectName("navOff");
+    for (QPushButton* nav_button : {nav_dashboard_, nav_apps_}) {
+      nav_button->setCursor(Qt::PointingHandCursor);
+      nav_button->setFocusPolicy(Qt::NoFocus);
+      nav->addWidget(nav_button);
+    }
+    connect(nav_dashboard_, &QPushButton::clicked, this,
+            [this] { SwitchPage(0); });
+    connect(nav_apps_, &QPushButton::clicked, this, [this] {
+      SwitchPage(1);
+    });
     header->addLayout(nav);
     header->addStretch(1);
 
@@ -423,6 +451,17 @@ class Dashboard : public QWidget {
     }
   }
 
+  void SwitchPage(int index) {
+    stack_->setCurrentIndex(index);
+    nav_dashboard_->setObjectName(index == 0 ? "navOn" : "navOff");
+    nav_apps_->setObjectName(index == 1 ? "navOn" : "navOff");
+    // QSS objectName rules resolve at polish time; re-polish applies them.
+    nav_dashboard_->style()->unpolish(nav_dashboard_);
+    nav_dashboard_->style()->polish(nav_dashboard_);
+    nav_apps_->style()->unpolish(nav_apps_);
+    nav_apps_->style()->polish(nav_apps_);
+  }
+
   void Refresh() {
     RefreshProcesses();
     RefreshCpu();
@@ -571,6 +610,9 @@ class Dashboard : public QWidget {
   QLineEdit* pkg_filter_ = nullptr;
   std::vector<tauriel::PackageInfo> packages_;
   QTableWidget* proc_table_ = nullptr;
+  QStackedWidget* stack_ = nullptr;
+  QPushButton* nav_dashboard_ = nullptr;
+  QPushButton* nav_apps_ = nullptr;
 
   AreaChart* cpu_chart_ = nullptr;
   AreaChart* net_chart_ = nullptr;

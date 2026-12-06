@@ -20,11 +20,18 @@ QLabel#brand {
   font-weight: 700;
 }
 
-QLabel#navOn {
-  color: #ffffff;
+QPushButton#navOn,
+QPushButton#navOff {
+  background: transparent;
+  border: none;
+  padding: 0;
   font-size: 13px;
   font-weight: 600;
 }
+QPushButton#navOn { color: #ffffff; }
+QPushButton#navOff { color: #7a7a7a; }
+QPushButton#navOn:hover,
+QPushButton#navOff:hover { color: #ededed; }
 
 QLabel#meta {
   color: #7a7a7a;

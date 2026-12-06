@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFontDatabase>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QTableWidget>
 
 #include "dashboard.hpp"
@@ -55,7 +56,6 @@ int main(int argc, char** argv) {
   CHECK(!app.styleSheet().isEmpty());  // theme must be loaded
 
   QWidget* dash = tauriel::CreateDashboard();
-  dash->resize(1180, 1520);
   dash->show();
   app.processEvents();
 
@@ -89,6 +89,46 @@ int main(int argc, char** argv) {
 
   if (argc > 1) {
     dash->grab().save(QString::fromLocal8Bit(argv[1]));
+  }
+
+  // --- page navigation ---
+  auto* nav_dash =
+      dash->findChild<QPushButton*>(QStringLiteral("navDashboard"));
+  auto* nav_apps =
+      dash->findChild<QPushButton*>(QStringLiteral("navApps"));
+  CHECK(nav_dash != nullptr);
+  CHECK(nav_apps != nullptr);
+  CHECK(dash->height() == 860);  // ctor default
+  CHECK(dash->minimumSizeHint().height() <= 860);  // dashboard page fits
+  CHECK(!proc->isVisible());  // apps page starts hidden
+  CHECK(nav_dash->objectName() == QStringLiteral("navOn"));
+  CHECK(nav_apps->objectName() == QStringLiteral("navOff"));
+
+  nav_apps->click();
+  app.processEvents();
+  CHECK(proc->isVisible() && pkg->isVisible());
+  CHECK(nav_apps->objectName() == QStringLiteral("navOn"));
+  CHECK(nav_dash->objectName() == QStringLiteral("navOff"));
+  // Navigation must not trigger a sample: first frame stays zero.
+  for (int r = 0; r < proc->rowCount(); ++r) {
+    CHECK(proc->item(r, 2)->text() == QStringLiteral("0.0"));
+  }
+
+  nav_apps->click();  // rapid double click must not corrupt state
+  app.processEvents();
+  CHECK(proc->isVisible());
+  CHECK(nav_apps->objectName() == QStringLiteral("navOn"));
+
+  nav_dash->click();
+  app.processEvents();
+  CHECK(!proc->isVisible());
+  CHECK(pkg->rowCount() > 0);  // data survives the round trip
+
+  nav_apps->click();  // end on the apps page
+  app.processEvents();
+  CHECK(proc->isVisible());
+  if (argc > 2) {
+    dash->grab().save(QString::fromLocal8Bit(argv[2]));
   }
   return 0;
 }
