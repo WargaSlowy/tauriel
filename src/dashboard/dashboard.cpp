@@ -1,5 +1,6 @@
 #include "dashboard.hpp"
 
+#include <QAbstractButton>
 #include <QDialog>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -7,14 +8,17 @@
 #include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPixmap>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QStackedWidget>
 #include <QStyle>
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <csignal>
 #include <deque>
 #include <vector>
 
@@ -425,8 +429,18 @@ class Dashboard : public QWidget {
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowModality(Qt::ApplicationModal);
     dialog->resize(640, 500);
+    dialog->setMinimumSize(480, 320);
 
-    auto* layout = new QVBoxLayout(dialog);
+    auto* main_layout = new QVBoxLayout(dialog);
+    auto* scroll = new QScrollArea(dialog);
+    scroll->setObjectName(QStringLiteral("procDetailScroll"));
+    scroll->setWidgetResizable(true);
+    // The vertical bar makes Qt paint a range-0 horizontal bar too; with
+    // word-wrapped values nothing ever overflows horizontally.
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* body = new QWidget;
+    body->setObjectName(QStringLiteral("procDetailBody"));
+    auto* layout = new QVBoxLayout(body);
     auto add_row = [layout](const QString& key, const QString& value) {
       auto* row_layout = new QHBoxLayout;
       auto* key_label = new QLabel(key);
@@ -493,10 +507,60 @@ class Dashboard : public QWidget {
                                       : child_lines.join(QLatin1Char('\n')));
     children_label->setObjectName(QStringLiteral("procDetailChildren"));
 
+    scroll->setWidget(body);
+    main_layout->addWidget(scroll, 1);
+
+    auto* status = new QLabel;
+    status->setObjectName(QStringLiteral("procDetailStatus"));
+    main_layout->addWidget(status);
+
+    auto* footer = new QHBoxLayout;
+    auto* sigterm = new QPushButton(QStringLiteral("Kill SIGTERM"));
+    sigterm->setObjectName(QStringLiteral("procDetailSigterm"));
+    auto* sigkill = new QPushButton(QStringLiteral("Kill SIGKILL"));
+    sigkill->setObjectName(QStringLiteral("procDetailSigkill"));
     auto* close_btn = new QPushButton(QStringLiteral("Close"));
     close_btn->setObjectName(QStringLiteral("procDetailClose"));
     connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
-    layout->addWidget(close_btn, 0, Qt::AlignHCenter);
+    footer->addWidget(sigterm);
+    footer->addWidget(sigkill);
+    footer->addStretch(1);
+    footer->addWidget(close_btn);
+    main_layout->addLayout(footer);
+
+    const int kPid = kInfo.pid;
+    const QString kName = QString::fromStdString(kInfo.name);
+    auto confirm_kill = [dialog, status, kPid, kName](int sig) {
+      const bool kTerm = sig == SIGTERM;
+      auto* box = new QMessageBox(
+          QMessageBox::Warning, QStringLiteral("Confirm kill"),
+          QStringLiteral("Kill %1 (pid %2) with %3?")
+              .arg(kName)
+              .arg(kPid)
+              .arg(kTerm ? QStringLiteral("SIGTERM") : QStringLiteral("SIGKILL")),
+          QMessageBox::Yes | QMessageBox::No, dialog);
+      box->setObjectName(QStringLiteral("procKillConfirm"));
+      box->setAttribute(Qt::WA_DeleteOnClose);
+      box->setWindowModality(Qt::ApplicationModal);
+      // The Warning icon is amber, the only non-monochrome pixel allowed.
+      box->setIcon(QMessageBox::NoIcon);
+      connect(box->button(QMessageBox::Yes), &QAbstractButton::clicked, dialog,
+              [dialog, status, kPid, sig] {
+                const auto kError = SystemInfo::KillProcess(kPid, sig);
+                if (kError.empty()) {
+                  dialog->close();
+                } else {
+                  status->setText(QString::fromUtf8(
+                      kError.data(),
+                      static_cast<qsizetype>(kError.size())));
+                }
+              });
+      box->show();
+    };
+    connect(sigterm, &QPushButton::clicked, dialog,
+            [confirm_kill](bool) { confirm_kill(SIGTERM); });
+    connect(sigkill, &QPushButton::clicked, dialog,
+            [confirm_kill](bool) { confirm_kill(SIGKILL); });
 
     dialog->show();
   }

@@ -127,3 +127,43 @@ QPushButton#procDetailClose:hover {
   color: #ffffff;
   border-color: #ededed;
 }
+QScrollArea#procDetailScroll {
+  background: #131313;
+  border: none;
+}
+QWidget#procDetailBody {
+  background: #131313;
+}
+QLabel#procDetailStatus {
+  color: #ededed;
+  font-size: 11px;
+}
+QPushButton#procDetailSigterm,
+QPushButton#procDetailSigkill {
+  background: #131313;
+  color: #ededed;
+  border: 1px solid #5f5f5f;
+  padding: 6px 16px;
+  font-size: 12px;
+}
+QPushButton#procDetailSigterm:hover,
+QPushButton#procDetailSigkill:hover {
+  color: #ffffff;
+  border-color: #ededed;
+}
+QMessageBox#procKillConfirm {
+  background: #131313;
+}
+QMessageBox#procKillConfirm QLabel {
+  color: #ededed;
+}
+QMessageBox#procKillConfirm QPushButton {
+  background: #131313;
+  color: #ededed;
+  border: 1px solid #5f5f5f;
+  padding: 4px 14px;
+}
+QMessageBox#procKillConfirm QPushButton:hover {
+  color: #ffffff;
+  border-color: #ededed;
+}

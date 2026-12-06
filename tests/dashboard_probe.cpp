@@ -1,13 +1,21 @@
 // Offscreen UI probe: builds the dashboard, asserts the Apps section data
 // landed in the tables, optionally saves a screenshot. Exit 0 = pass.
+#include <QAbstractButton>
 #include <QApplication>
 #include <QDialog>
+#include <QEvent>
 #include <QFile>
 #include <QFontDatabase>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QTableWidget>
+#include <QThread>
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "dashboard.hpp"
 
@@ -160,5 +168,101 @@ int main(int argc, char** argv) {
   CHECK(close_btn != nullptr);
   close_btn->click();  // synchronous hide; WA_DeleteOnClose defers deletion
   CHECK(!dialog->isVisible());
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+  // --- kill flow: fork our own burner, watchdog bounds it to 30 s ---
+  const pid_t kVictim = fork();
+  if (kVictim == 0) {
+    execlp("sh", "sh", "-c", "while :; do :; done",
+           static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  CHECK(kVictim > 0);
+  const pid_t kWatchdog = fork();
+  if (kWatchdog == 0) {
+    sleep(30);
+    kill(kVictim, SIGKILL);
+    _exit(0);
+  }
+  if (kWatchdog < 0) {
+    kill(kVictim, SIGKILL);  // no watchdog: never leak the burner
+  }
+  CHECK(kWatchdog > 0);
+
+  // Table holds only the top 200 by CPU (this machine runs ~300), so wait
+  // up to 3 s for 1 Hz refreshes to pull the burner in.
+  int victim_row = -1;
+  for (int i = 0; i < 300 && victim_row < 0; ++i) {
+    QCoreApplication::processEvents();
+    QThread::msleep(10);
+    for (int r = 0; r < proc->rowCount(); ++r) {
+      if (proc->item(r, 0)->text() == QString::number(kVictim)) {
+        victim_row = r;
+      }
+    }
+  }
+  CHECK(victim_row >= 0);
+
+  proc->cellDoubleClicked(victim_row, 0);
+  dialog = dash->findChild<QDialog*>(QStringLiteral("procDetail"));
+  CHECK(dialog != nullptr);
+  CHECK(dialog->isVisible());
+  auto* sigterm =
+      dialog->findChild<QPushButton*>(QStringLiteral("procDetailSigterm"));
+  auto* sigkill =
+      dialog->findChild<QPushButton*>(QStringLiteral("procDetailSigkill"));
+  CHECK(sigterm != nullptr);
+  CHECK(sigkill != nullptr);
+  auto* status =
+      dialog->findChild<QLabel*>(QStringLiteral("procDetailStatus"));
+  CHECK(status != nullptr);
+  CHECK(status->text().isEmpty());
+  auto* scroll =
+      dialog->findChild<QScrollArea*>(QStringLiteral("procDetailScroll"));
+  CHECK(scroll != nullptr);
+  CHECK(scroll->horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff);
+  if (argc > 3) {
+    dialog->grab().save(QStringLiteral("/tmp/opencode/page-proc-kill.png"));
+  }
+
+  // Cancel path: confirm opens, No changes nothing.
+  sigterm->click();
+  QMessageBox* confirm =
+      dash->findChild<QMessageBox*>(QStringLiteral("procKillConfirm"));
+  CHECK(confirm != nullptr);
+  CHECK(confirm->isVisible());
+  CHECK(confirm->text().contains(QString::number(kVictim)));
+  CHECK(confirm->text().contains(QStringLiteral("SIGTERM")));
+  CHECK(confirm->icon() == QMessageBox::NoIcon);  // monochrome: no amber
+  if (argc > 3) {
+    confirm->grab().save(
+        QStringLiteral("/tmp/opencode/page-proc-confirm.png"));
+  }
+  confirm->button(QMessageBox::No)->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(dialog->isVisible());
+  CHECK(status->text().isEmpty());
+  int wstatus = 0;
+  CHECK(waitpid(kVictim, &wstatus, WNOHANG) == 0);  // burner still alive
+
+  // SIGKILL confirm names the other signal (fresh box, old one deleted).
+  sigkill->click();
+  confirm = dash->findChild<QMessageBox*>(QStringLiteral("procKillConfirm"));
+  CHECK(confirm != nullptr);
+  CHECK(confirm->text().contains(QStringLiteral("SIGKILL")));
+  confirm->button(QMessageBox::No)->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(dialog->isVisible());
+
+  // Confirm path: Yes kills the burner and closes the dialog.
+  sigterm->click();
+  confirm = dash->findChild<QMessageBox*>(QStringLiteral("procKillConfirm"));
+  CHECK(confirm != nullptr);
+  confirm->button(QMessageBox::Yes)->click();
+  CHECK(!dialog->isVisible());
+  CHECK(waitpid(kVictim, &wstatus, 0) == kVictim);
+  CHECK(WIFSIGNALED(wstatus));
+  CHECK(WTERMSIG(wstatus) == SIGTERM);
+  kill(kWatchdog, SIGKILL);  // watchdog has nothing left to guard
   return 0;
 }

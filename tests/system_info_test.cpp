@@ -1,8 +1,10 @@
 // Assert-based tests for SystemInfo pure readers. No framework: a CHECK
 // failure prints file:line and returns 1; NDEBUG must not disable checks.
+#include <csignal>
 #include <cstdio>
 #include <set>
 #include <string>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
@@ -141,6 +143,40 @@ int TestProcesses() {
   return 0;
 }
 
+int TestKill() {
+  // pid 0 would signal our own process group: the guard must refuse first.
+  CHECK(SystemInfo::KillProcess(0, SIGTERM) == "pid invalid");
+
+  // SIGTERM: our child dies from the signal, waitpid proves it.
+  const pid_t kChild = fork();
+  if (kChild == 0) {
+    execlp("sleep", "sleep", "30", static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  CHECK(kChild > 0);
+  CHECK(SystemInfo::KillProcess(kChild, SIGTERM).empty());
+  int status = 0;
+  CHECK(waitpid(kChild, &status, 0) == kChild);
+  CHECK(WIFSIGNALED(status));
+  CHECK(WTERMSIG(status) == SIGTERM);
+
+  // Reaped pid: ESRCH mapped to the pinned reason string.
+  CHECK(SystemInfo::KillProcess(kChild, SIGTERM) == "process gone");
+
+  // SIGKILL: separate child, separate signal.
+  const pid_t kChild2 = fork();
+  if (kChild2 == 0) {
+    execlp("sleep", "sleep", "30", static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  CHECK(kChild2 > 0);
+  CHECK(SystemInfo::KillProcess(kChild2, SIGKILL).empty());
+  CHECK(waitpid(kChild2, &status, 0) == kChild2);
+  CHECK(WIFSIGNALED(status));
+  CHECK(WTERMSIG(status) == SIGKILL);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -154,6 +190,9 @@ int main() {
     return kRc;
   }
   if (const int kRc = TestProcesses()) {
+    return kRc;
+  }
+  if (const int kRc = TestKill()) {
     return kRc;
   }
   return 0;
