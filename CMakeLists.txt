@@ -84,5 +84,8 @@ add_executable(dashboard_probe
 )
 target_include_directories(dashboard_probe PRIVATE include)
 target_link_libraries(dashboard_probe PRIVATE Qt6::Widgets)
+add_test(NAME dashboard_probe COMMAND dashboard_probe)
+set_tests_properties(dashboard_probe PROPERTIES
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 

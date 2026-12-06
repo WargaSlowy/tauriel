@@ -73,7 +73,6 @@ QTableWidget {
   background: #131313;
   color: #ededed;
   border: 1px solid #262626;
-  gridline-color: #1f1f1f;
   alternate-background-color: #171717;
   font-size: 11px;
 }

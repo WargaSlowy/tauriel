@@ -318,6 +318,7 @@ class Dashboard : public QWidget {
     pkg_table_ = new QTableWidget;
     pkg_table_->setObjectName("pkgTable");
     pkg_table_->setColumnCount(2);
+    pkg_table_->setShowGrid(false);
     pkg_table_->setHorizontalHeaderLabels({QStringLiteral("Name"),
                                            QStringLiteral("Version"),});
     pkg_table_->verticalHeader()->setVisible(false);
@@ -350,6 +351,7 @@ class Dashboard : public QWidget {
     proc_table_ = new QTableWidget;
     proc_table_->setObjectName("procTable");
     proc_table_->setColumnCount(5);
+    proc_table_->setShowGrid(false);
     proc_table_->setHorizontalHeaderLabels(
         {QStringLiteral("PID"), QStringLiteral("USER"),
          QStringLiteral("CPU%"), QStringLiteral("MEM%"),
@@ -367,7 +369,9 @@ class Dashboard : public QWidget {
     processes.body->addWidget(proc_table_, 1);
     row->addWidget(processes.widget, 0, 1);
 
-    RefreshProcesses();
+    // No prime call here: the constructor's Refresh() right after the
+    // layout is built is the first sample, so the first painted frame is
+    // the all-zero baseline instead of a delta over a few milliseconds.
 
     return row;
   }

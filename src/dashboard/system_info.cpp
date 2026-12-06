@@ -609,8 +609,11 @@ std::vector<ProcessInfo> SystemInfo::GetProcesses() {
   constexpr std::size_t kProcessLimit = 200;
   using PrevSample = std::unordered_map<
       int, std::pair<std::uint64_t, std::chrono::steady_clock::time_point>>;
-  // Previous utime+stime per pid, kept across calls for delta CPU%.
+  // Previous utime+stime per pid. Rebuilt from the live set on every scan
+  // (written into `current`, swapped in at the end) so exited pids are
+  // pruned instead of accumulating for the lifetime of the process.
   static PrevSample previous;
+  PrevSample current;
   const auto kNow = std::chrono::steady_clock::now();
   const double kMemTotal = MemTotalBytes();
 
@@ -655,11 +658,12 @@ std::vector<ProcessInfo> SystemInfo::GetProcesses() {
       info.cpu_percent = DeltaCpuPercent(
           kPrev->second.first, kPrev->second.second, kTicks, kNow);
     }
-    previous[kPidKey] = {kTicks, kNow};
+    current[kPidKey] = {kTicks, kNow};
 
     processes.push_back(std::move(info));
   }
   closedir(proc);
+  previous = std::move(current);
 
   std::ranges::sort(
       processes, [](const ProcessInfo& a, const ProcessInfo& b) {
