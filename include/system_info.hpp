@@ -57,16 +57,32 @@ struct PackageInfo {
 
 struct ProcStat {
   std::string comm;
+  int ppid = 0;
   std::uint64_t utime = 0;
   std::uint64_t stime = 0;
 };
 
 struct ProcessInfo {
   int pid = 0;
+  int ppid = 0;
   std::string user;
   std::string name;
   double cpu_percent = 0;
   double mem_percent = 0;
+};
+
+struct ProcessChild {
+  int pid = 0;
+  std::string name;
+};
+
+struct ProcessDetail {
+  bool exists = false;
+  bool cmdline_readable = false;
+  std::string cmdline;
+  std::string state;
+  std::int64_t vm_rss_kb = 0;
+  std::int64_t vm_size_kb = 0;
 };
 
 class SystemInfo {
@@ -105,6 +121,8 @@ class SystemInfo {
   // returns all-zero cpu_percent on the first call (delta baseline primed).
   static bool ParseProcStat(const std::string& line, ProcStat& out);
   static std::vector<ProcessInfo> GetProcesses();
+  static ProcessDetail GetProcessDetail(int pid);
+  static std::vector<ProcessChild> GetChildren(int ppid);
 
  private:
   struct CpuJiffies {

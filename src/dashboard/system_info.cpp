@@ -534,6 +534,15 @@ bool SystemInfo::ParseProcStat(const std::string& line, ProcStat& out) {
     if (!(ss >> token)) {
       return false;
     }
+    if (i == 1) {
+      // The kernel writes ppid as a plain number; a malformed token degrades
+      // to 0 instead of failing the parse.
+      char* end = nullptr;
+      const auto kPpid = std::strtol(token.c_str(), &end, 10);
+      if (end != token.c_str() && *end == '\0') {
+        out.ppid = static_cast<int>(kPpid);
+      }
+    }
   }
   return static_cast<bool>(ss >> out.utime >> out.stime);
 }
@@ -649,6 +658,7 @@ std::vector<ProcessInfo> SystemInfo::GetProcesses() {
 
     ProcessInfo info;
     info.pid = static_cast<int>(kPid);
+    info.ppid = proc_stat.ppid;
     info.name = proc_stat.comm;
     info.user = ProcessUser(kBase);
     info.mem_percent = ProcessMemPercent(kBase, kMemTotal);
@@ -675,6 +685,89 @@ std::vector<ProcessInfo> SystemInfo::GetProcesses() {
     processes.resize(kProcessLimit);
   }
   return processes;
+}
+
+std::int64_t StatusKb(const std::string& line) {
+  const auto kColon = line.find(':');
+  if (kColon == std::string::npos) {
+    return 0;
+  }
+  std::istringstream ss(line.substr(kColon + 1));
+  std::int64_t kb = 0;
+  ss >> kb;
+  return kb;
+}
+
+ProcessDetail SystemInfo::GetProcessDetail(int pid) {
+  ProcessDetail detail;
+  const std::string kBase = "/proc/" + std::to_string(pid);
+
+  std::ifstream stat_file(kBase + "/stat");
+  std::string line;
+  if (!std::getline(stat_file, line)) {
+    return detail;  // no such pid, or it exited before we read it
+  }
+  detail.exists = true;
+
+  std::ifstream cmdline_file(kBase + "/cmdline");
+  if (cmdline_file.is_open()) {
+    std::ostringstream buffer;
+    buffer << cmdline_file.rdbuf();
+    detail.cmdline = buffer.str();
+    std::ranges::replace(detail.cmdline, '\0', ' ');
+    while (!detail.cmdline.empty() && detail.cmdline.back() == ' ') {
+      detail.cmdline.pop_back();
+    }
+    detail.cmdline_readable = true;
+  }
+
+  std::ifstream status_file(kBase + "/status");
+  while (std::getline(status_file, line)) {
+    if (line.starts_with("State:")) {
+      // Value is the rest of the line, e.g. "R (running)".
+      std::istringstream ss(line.substr(6));
+      std::getline(ss >> std::ws, detail.state);
+    } else if (line.starts_with("VmRSS:")) {
+      detail.vm_rss_kb = StatusKb(line);
+    } else if (line.starts_with("VmSize:")) {
+      detail.vm_size_kb = StatusKb(line);
+    }
+  }
+  return detail;
+}
+
+std::vector<ProcessChild> SystemInfo::GetChildren(int ppid) {
+  std::vector<ProcessChild> children;
+  DIR* proc = opendir("/proc");
+  if (proc == nullptr) {
+    return children;
+  }
+  for (dirent* entry = readdir(proc); entry != nullptr;
+       entry = readdir(proc)) {
+    const char* entry_name = entry->d_name;
+    if (entry_name[0] < '1' || entry_name[0] > '9') {
+      continue;
+    }
+    char* end = nullptr;
+    const auto kPid = std::strtol(entry_name, &end, 10);
+    if (end == nullptr || *end != '\0' || kPid <= 0) {
+      continue;
+    }
+
+    std::ifstream stat_file(std::string("/proc/") + entry_name + "/stat");
+    std::string stat_line;
+    if (!std::getline(stat_file, stat_line)) {
+      continue;  // process exited mid-scan
+    }
+    ProcStat proc_stat;
+    if (!ParseProcStat(stat_line, proc_stat) || proc_stat.ppid != ppid) {
+      continue;
+    }
+    children.push_back(ProcessChild{.pid = static_cast<int>(kPid),
+                                    .name = proc_stat.comm,});
+  }
+  closedir(proc);
+  return children;
 }
 
 }  // namespace tauriel

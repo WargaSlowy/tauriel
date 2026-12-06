@@ -106,6 +106,38 @@ int TestProcesses() {
   for (const auto& p : third) {
     CHECK(p.cpu_percent == 0.0);
   }
+
+  bool saw_self = false;
+  for (const auto& p : third) {
+    if (p.pid == getpid()) {
+      saw_self = true;
+      CHECK(p.ppid == getppid());
+    }
+  }
+  CHECK(saw_self);
+
+  const tauriel::ProcessDetail kSelf = SystemInfo::GetProcessDetail(getpid());
+  CHECK(kSelf.exists);
+  CHECK(kSelf.cmdline_readable);
+  CHECK(kSelf.cmdline.find("system_info_test") != std::string::npos);
+  CHECK(!kSelf.state.empty());
+  CHECK(kSelf.vm_rss_kb > 0);
+
+  const tauriel::ProcessDetail kGone = SystemInfo::GetProcessDetail(0);
+  CHECK(!kGone.exists);
+
+  const tauriel::ProcessDetail kThread = SystemInfo::GetProcessDetail(2);
+  CHECK(kThread.exists);
+  CHECK(kThread.cmdline.empty());
+
+  bool found_self = false;
+  for (const tauriel::ProcessChild& child :
+       SystemInfo::GetChildren(getppid())) {
+    if (child.pid == getpid()) {
+      found_self = true;
+    }
+  }
+  CHECK(found_self);
   return 0;
 }
 

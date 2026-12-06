@@ -1,8 +1,10 @@
 // Offscreen UI probe: builds the dashboard, asserts the Apps section data
 // landed in the tables, optionally saves a screenshot. Exit 0 = pass.
 #include <QApplication>
+#include <QDialog>
 #include <QFile>
 #include <QFontDatabase>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTableWidget>
@@ -128,5 +130,35 @@ int main(int argc, char** argv) {
   if (argc > 2) {
     dash->grab().save(QString::fromLocal8Bit(argv[2]));
   }
+
+  // --- process detail dialog ---
+  const QString kPid0 = proc->item(0, 0)->text();
+  proc->cellDoubleClicked(0, 0);  // signals are public in Qt6, handler runs inline
+  auto* dialog = dash->findChild<QDialog*>(QStringLiteral("procDetail"));
+  CHECK(dialog != nullptr);
+  CHECK(dialog->isVisible());
+  bool has_pid = false;
+  for (QLabel* label : dialog->findChildren<QLabel*>()) {
+    if (label->text() == kPid0) {
+      has_pid = true;
+    }
+  }
+  CHECK(has_pid);  // the clicked row's pid is shown
+  auto* children =
+      dialog->findChild<QLabel*>(QStringLiteral("procDetailChildren"));
+  CHECK(children != nullptr);
+  CHECK(!children->text().isEmpty());
+  // Opening the dialog must not sample: first frame stays zero (anti-fake-CPU).
+  for (int r = 0; r < proc->rowCount(); ++r) {
+    CHECK(proc->item(r, 2)->text() == QStringLiteral("0.0"));
+  }
+  if (argc > 3) {
+    dialog->grab().save(QString::fromLocal8Bit(argv[3]));
+  }
+  auto* close_btn =
+      dialog->findChild<QPushButton*>(QStringLiteral("procDetailClose"));
+  CHECK(close_btn != nullptr);
+  close_btn->click();  // synchronous hide; WA_DeleteOnClose defers deletion
+  CHECK(!dialog->isVisible());
   return 0;
 }
