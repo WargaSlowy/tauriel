@@ -16,6 +16,7 @@ class DashboardPage : public QWidget {
  public:
   explicit DashboardPage(QWidget* parent = nullptr);
   void Refresh();
+  void SetCompact(bool compact);
 
  private:
   QGridLayout* BuildTopRow();

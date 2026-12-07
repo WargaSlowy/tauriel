@@ -188,7 +188,6 @@ void AppsPage::ShowProcessDetail(int row) {
           child_lines.isEmpty() ? QStringLiteral("(no child processes)")
                                 : child_lines.join(QLatin1Char('\n')));
 
-  table->resizeRowsToContents();
   main_layout->addWidget(table, 1);
 
   auto* status = new QLabel;
@@ -244,7 +243,11 @@ void AppsPage::ShowProcessDetail(int row) {
   connect(sigkill, &QPushButton::clicked, dialog,
           [confirm_kill](bool) { confirm_kill(SIGKILL); });
 
+  // Measure row heights only now: before show() the stretch column has no
+  // final width, so wrap heights get computed against the pre-layout width
+  // (a 227px CMD row that failed to paint = the empty CMD row bug).
   dialog->show();
+  table->resizeRowsToContents();
 }
 
 void AppsPage::Refresh() {

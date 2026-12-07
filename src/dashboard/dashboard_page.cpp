@@ -80,6 +80,41 @@ DashboardPage::DashboardPage(QWidget* parent) : QWidget(parent) {
   layout->addLayout(BuildBottomRow());
 }
 
+void DashboardPage::SetCompact(bool compact) {
+  const auto kSubs = findChildren<QLabel*>(QStringLiteral("cardSub"));
+  for (QLabel* sub : kSubs) {
+    sub->setVisible(!compact);
+  }
+
+  const auto kCards = findChildren<QWidget*>(QStringLiteral("card"));
+  for (QWidget* card : kCards) {
+    QLayout* body = card->layout();
+    if (body == nullptr) {
+      continue;
+    }
+    body->setContentsMargins(compact ? QMargins(10, 8, 10, 10)
+                                     : QMargins(16, 14, 16, 16));
+    body->setSpacing(compact ? 7 : 12);
+  }
+  // QLayout::setSpacing invalidates unconditionally; a no-op write here would
+  // re-enter the layout activation during show and poison the cached minimum.
+  const int kPageSpacing = compact ? 8 : 14;
+  if (layout()->spacing() != kPageSpacing) {
+    layout()->setSpacing(kPageSpacing);
+  }
+
+  cpu_chart_->SetMinHeight(compact ? 70 : 150);
+  net_chart_->SetMinHeight(compact ? 70 : 150);
+  disk_chart_->SetMinHeight(compact ? 70 : 150);
+
+  core_heat_->SetCellSize(compact ? 9 : 14, compact ? 2 : 3);
+  mini_heat_->SetCellSize(compact ? 9 : 14, compact ? 2 : 3);
+
+  hair_->setFixedHeight(compact ? 40 : 64);
+
+  donut_->SetMinSide(compact ? 84 : 120);
+}
+
 void DashboardPage::Refresh() {
   RefreshCpu();
   RefreshMemory();
