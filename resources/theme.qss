@@ -112,9 +112,12 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QDialog#procDetail {
   background: #131313;
 }
-QLabel#procDetailChildren {
+QTableWidget#procDetailTable {
+  gridline-color: #262626;
+  background: #131313;
   color: #ededed;
-  font-size: 11px;
+  border: 1px solid #262626;
+  alternate-background-color: #171717;
 }
 QPushButton#procDetailClose {
   background: #131313;
@@ -126,13 +129,6 @@ QPushButton#procDetailClose {
 QPushButton#procDetailClose:hover {
   color: #ffffff;
   border-color: #ededed;
-}
-QScrollArea#procDetailScroll {
-  background: #131313;
-  border: none;
-}
-QWidget#procDetailBody {
-  background: #131313;
 }
 QLabel#procDetailStatus {
   color: #ededed;

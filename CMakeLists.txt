@@ -59,7 +59,9 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
 add_executable(tauriel
   src/main.cpp
+  src/dashboard/apps_page.cpp
   src/dashboard/dashboard.cpp
+  src/dashboard/dashboard_page.cpp
   src/dashboard/system_info.cpp
   src/dashboard/chart.cpp
   resources/theme.qrc
@@ -77,7 +79,9 @@ add_test(NAME system_info_test COMMAND system_info_test)
 
 add_executable(dashboard_probe
   tests/dashboard_probe.cpp
+  src/dashboard/apps_page.cpp
   src/dashboard/dashboard.cpp
+  src/dashboard/dashboard_page.cpp
   src/dashboard/chart.cpp
   src/dashboard/system_info.cpp
   resources/theme.qrc
@@ -87,5 +91,3 @@ target_link_libraries(dashboard_probe PRIVATE Qt6::Widgets)
 add_test(NAME dashboard_probe COMMAND dashboard_probe)
 set_tests_properties(dashboard_probe PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-
