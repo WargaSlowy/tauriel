@@ -10,7 +10,6 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QTableWidget>
 #include <QThread>
 #include <csignal>
@@ -97,6 +96,10 @@ int main(int argc, char** argv) {
   CHECK(!pkg->showGrid());
   CHECK(!proc->showGrid());
 
+  // The dashboard page must exist with its stat labels after the split.
+  CHECK(dash->findChildren<QLabel*>(QStringLiteral("statValue")).size() >= 3);
+  CHECK(dash->findChild<QLabel*>(QStringLiteral("axis")) != nullptr);
+
   if (argc > 1) {
     dash->grab().save(QString::fromLocal8Bit(argv[1]));
   }
@@ -145,17 +148,28 @@ int main(int argc, char** argv) {
   auto* dialog = dash->findChild<QDialog*>(QStringLiteral("procDetail"));
   CHECK(dialog != nullptr);
   CHECK(dialog->isVisible());
+  auto* detail_table =
+      dialog->findChild<QTableWidget*>(QStringLiteral("procDetailTable"));
+  CHECK(detail_table != nullptr);
   bool has_pid = false;
-  for (QLabel* label : dialog->findChildren<QLabel*>()) {
-    if (label->text() == kPid0) {
+  for (int r = 0; r < detail_table->rowCount(); ++r) {
+    QTableWidgetItem* value_cell = detail_table->item(r, 1);
+    if (value_cell != nullptr && value_cell->text() == kPid0) {
       has_pid = true;
     }
   }
   CHECK(has_pid);  // the clicked row's pid is shown
-  auto* children =
-      dialog->findChild<QLabel*>(QStringLiteral("procDetailChildren"));
-  CHECK(children != nullptr);
-  CHECK(!children->text().isEmpty());
+  bool has_children = false;
+  for (int r = 0; r < detail_table->rowCount(); ++r) {
+    QTableWidgetItem* field_cell = detail_table->item(r, 0);
+    QTableWidgetItem* value_cell = detail_table->item(r, 1);
+    if (field_cell != nullptr &&
+        field_cell->text() == QStringLiteral("CHILDREN") &&
+        value_cell != nullptr && !value_cell->text().isEmpty()) {
+      has_children = true;
+    }
+  }
+  CHECK(has_children);  // CHILDREN row exists with a value
   // Opening the dialog must not sample: first frame stays zero (anti-fake-CPU).
   for (int r = 0; r < proc->rowCount(); ++r) {
     CHECK(proc->item(r, 2)->text() == QStringLiteral("0.0"));
@@ -217,10 +231,11 @@ int main(int argc, char** argv) {
       dialog->findChild<QLabel*>(QStringLiteral("procDetailStatus"));
   CHECK(status != nullptr);
   CHECK(status->text().isEmpty());
-  auto* scroll =
-      dialog->findChild<QScrollArea*>(QStringLiteral("procDetailScroll"));
-  CHECK(scroll != nullptr);
-  CHECK(scroll->horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff);
+  detail_table =
+      dialog->findChild<QTableWidget*>(QStringLiteral("procDetailTable"));
+  CHECK(detail_table != nullptr);
+  CHECK(detail_table->horizontalScrollBarPolicy() ==
+        Qt::ScrollBarAlwaysOff);
   if (argc > 3) {
     dialog->grab().save(QStringLiteral("/tmp/opencode/page-proc-kill.png"));
   }
