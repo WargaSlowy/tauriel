@@ -11,9 +11,6 @@ namespace tauriel {
 
 namespace {
 
-constexpr int kGap = 3;
-constexpr int kCell = 14;
-
 QColor Ramp(double value) {
   // Greyscale ramp matching the mockup: near-black floor, white ceiling.
   const int kLevel = 26 + static_cast<int>(std::clamp(value, 0.0, 1.0) * 206);
@@ -23,7 +20,13 @@ QColor Ramp(double value) {
 }  // namespace
 
 AreaChart::AreaChart(QWidget* parent) : QWidget(parent) {
-  setMinimumHeight(150);
+  SetMinHeight(150);
+}
+
+void AreaChart::SetMinHeight(int px) {
+  min_height_ = px;
+  setMinimumHeight(px);
+  updateGeometry();
 }
 
 void AreaChart::SetSeries(std::vector<double> values) {
@@ -36,7 +39,7 @@ void AreaChart::SetSecondarySeries(std::vector<double> values) {
   update();
 }
 
-QSize AreaChart::minimumSizeHint() const { return {160, 120}; }
+QSize AreaChart::minimumSizeHint() const { return {160, min_height_}; }
 
 void AreaChart::paintEvent(QPaintEvent* event) {
   QPainter painter(this);
@@ -127,13 +130,20 @@ void HeatmapGrid::SetCells(const std::vector<std::vector<double>>& cells) {
   update();
 }
 
+void HeatmapGrid::SetCellSize(int cell, int gap) {
+  cell_ = cell;
+  gap_ = gap;
+  updateGeometry();
+  update();
+}
+
 QSize HeatmapGrid::sizeHint() const {
   const int kRows = static_cast<int>(cells_.size());
   const int kCols = cells_.empty() ? 0 : static_cast<int>(cells_[0].size());
   if (kRows == 0 || kCols == 0) {
-    return {200, kCell};
+    return {200, cell_};
   }
-  return {(kCols * (kCell + kGap)) - kGap, (kRows * (kCell + kGap)) - kGap};
+  return {(kCols * (cell_ + gap_)) - gap_, (kRows * (cell_ + gap_)) - gap_};
 }
 
 void HeatmapGrid::paintEvent(QPaintEvent* event) {
@@ -145,8 +155,8 @@ void HeatmapGrid::paintEvent(QPaintEvent* event) {
     const auto& line = cells_[static_cast<std::size_t>(row)];
     for (int col = 0; std::cmp_less(col, line.size()); ++col) {
       const double kValue = line[static_cast<std::size_t>(col)];
-      const QRectF kRect(col * (kCell + kGap), row * (kCell + kGap), kCell,
-                         kCell);
+      const QRectF kRect(col * (cell_ + gap_), row * (cell_ + gap_), cell_,
+                         cell_);
       painter.setBrush(kValue < 0 ? QColor("#161616") : Ramp(kValue));
       painter.drawRoundedRect(kRect, 2, 2);
     }
@@ -155,7 +165,13 @@ void HeatmapGrid::paintEvent(QPaintEvent* event) {
 }
 
 DonutChart::DonutChart(QWidget* parent) : QWidget(parent) {
-  setMinimumSize(120, 120);
+  SetMinSide(120);
+}
+
+void DonutChart::SetMinSide(int px) {
+  min_side_ = px;
+  setMinimumSize(px, px);
+  updateGeometry();
 }
 
 void DonutChart::SetPercent(double percent) {
@@ -163,7 +179,7 @@ void DonutChart::SetPercent(double percent) {
   update();
 }
 
-QSize DonutChart::minimumSizeHint() const { return {120, 120}; }
+QSize DonutChart::minimumSizeHint() const { return {min_side_, min_side_}; }
 
 void DonutChart::paintEvent(QPaintEvent* event) {
   QPainter painter(this);

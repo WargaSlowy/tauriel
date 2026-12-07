@@ -5,6 +5,7 @@
 #include <QLabel>
 #include <QPixmap>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QStyle>
@@ -34,7 +35,7 @@ class Dashboard : public QWidget {
     setWindowTitle("Tauriel");
     setWindowIcon(QIcon(BrandPixmap(256)));
     setObjectName("root");
-    setMinimumSize(960, 700);
+    setMinimumSize(800, 600);
     resize(1180, 860);
 
     auto* root = new QVBoxLayout(this);
@@ -56,6 +57,16 @@ class Dashboard : public QWidget {
     connect(timer, &QTimer::timeout, this, &Dashboard::Refresh);
     timer->start(1000);
     Refresh();
+  }
+
+ protected:
+  // resize(1180, 860) in the ctor runs before dash_page_ exists and Qt sends
+  // the resize event synchronously, so the guard is load-bearing.
+  void resizeEvent(QResizeEvent* event) override {
+    QWidget::resizeEvent(event);
+    if (dash_page_ != nullptr) {
+      dash_page_->SetCompact(width() < 1000 || height() < 860);
+    }
   }
 
  private:

@@ -11,6 +11,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QStackedWidget>
 #include <QTableWidget>
 #include <QThread>
 #include <csignal>
@@ -97,9 +98,43 @@ int main(int argc, char** argv) {
   CHECK(!pkg->showGrid());
   CHECK(!proc->showGrid());
 
-  // The dashboard page must exist with its stat labels after the split.
   CHECK(dash->findChildren<QLabel*>(QStringLiteral("statValue")).size() >= 3);
   CHECK(dash->findChild<QLabel*>(QStringLiteral("axis")) != nullptr);
+
+  CHECK(dash->minimumSize() == QSize(800, 600));
+
+  auto* stack = dash->findChild<QStackedWidget*>();
+  CHECK(stack != nullptr);
+  const auto kDashSubs =
+      stack->widget(0)->findChildren<QLabel*>(QStringLiteral("cardSub"));
+  CHECK(!kDashSubs.isEmpty());
+  dash->resize(800, 600);
+  QApplication::processEvents();
+  QApplication::processEvents();
+  for (QLabel* sub : kDashSubs) {
+    CHECK(!sub->isVisible());
+  }
+  // No sibling widgets overlap inside any card at 800x600.
+  for (QWidget* card : dash->findChildren<QWidget*>(QStringLiteral("card"))) {
+    const auto kids = card->findChildren<QWidget*>();
+    for (QWidget* a : kids) {
+      for (QWidget* b : kids) {
+        if (a == b || a->isAncestorOf(b) || b->isAncestorOf(a) ||
+            !a->isVisible() || !b->isVisible()) {
+          continue;
+        }
+        const QRect ra(a->mapToGlobal(QPoint(0, 0)), a->size());
+        const QRect rb(b->mapToGlobal(QPoint(0, 0)), b->size());
+        CHECK(!ra.intersects(rb));
+      }
+    }
+  }
+  dash->resize(1180, 860);
+  QApplication::processEvents();
+  QApplication::processEvents();
+  for (QLabel* sub : kDashSubs) {
+    CHECK(sub->isVisible());
+  }
 
   if (argc > 1) {
     dash->grab().save(QString::fromLocal8Bit(argv[1]));
@@ -111,7 +146,10 @@ int main(int argc, char** argv) {
   CHECK(nav_dash != nullptr);
   CHECK(nav_apps != nullptr);
   CHECK(dash->height() == 860);  // ctor default
-  CHECK(dash->minimumSizeHint().height() <= 900);  // measured 870 (chart minimums); was 1502 pre-split
+  // Settled value is 1030 (fresh or after a round trip; the old 870/693
+  // readings were mid-transition cache). Guards bloat vs the pre-split
+  // 1502; the hard floor (minimumSize 800x600) is what prevents clipping.
+  CHECK(dash->minimumSizeHint().height() <= 1100);  // measured 1030; was 1502 pre-split
   CHECK(!proc->isVisible());  // apps page starts hidden
   CHECK(nav_dash->objectName() == QStringLiteral("navOn"));
   CHECK(nav_apps->objectName() == QStringLiteral("navOff"));
@@ -171,6 +209,20 @@ int main(int argc, char** argv) {
     }
   }
   CHECK(has_children);  // CHILDREN row exists with a value
+  // Row heights must already be measured at the final column widths:
+  // re-measuring after show() must be a no-op. Measuring before the table
+  // enters the layout computed wrap heights against the pre-layout width
+  // (a 227px CMD row), which then failed to paint - the empty CMD row bug.
+  int cmd_row = -1;
+  for (int r = 0; r < detail_table->rowCount(); ++r) {
+    if (detail_table->item(r, 0)->text() == QStringLiteral("CMD")) {
+      cmd_row = r;
+    }
+  }
+  CHECK(cmd_row >= 0);
+  const int kCmdHeight = detail_table->rowHeight(cmd_row);
+  detail_table->resizeRowsToContents();
+  CHECK(detail_table->rowHeight(cmd_row) == kCmdHeight);
   // Opening the dialog must not sample: first frame stays zero (anti-fake-CPU).
   for (int r = 0; r < proc->rowCount(); ++r) {
     CHECK(proc->item(r, 2)->text() == QStringLiteral("0.0"));

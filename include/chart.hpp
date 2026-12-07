@@ -12,6 +12,7 @@ class AreaChart : public QWidget {
 
   void SetSeries(std::vector<double> values);
   void SetSecondarySeries(std::vector<double> values);
+  void SetMinHeight(int px);
   [[nodiscard]] QSize minimumSizeHint() const override;
 
  protected:
@@ -20,6 +21,7 @@ class AreaChart : public QWidget {
  private:
   std::vector<double> values_;
   std::vector<double> secondary_;
+  int min_height_ = 150;
 };
 
 class HeatmapGrid : public QWidget {
@@ -28,6 +30,7 @@ class HeatmapGrid : public QWidget {
 
   // Cells hold 0..1 fractions; negative means "no sample yet".
   void SetCells(const std::vector<std::vector<double>>& cells);
+  void SetCellSize(int cell, int gap);
   [[nodiscard]] QSize sizeHint() const override;
 
  protected:
@@ -35,6 +38,8 @@ class HeatmapGrid : public QWidget {
 
  private:
   std::vector<std::vector<double>> cells_;
+  int cell_ = 14;
+  int gap_ = 3;
 };
 
 class DonutChart : public QWidget {
@@ -42,6 +47,7 @@ class DonutChart : public QWidget {
   explicit DonutChart(QWidget* parent = nullptr);
 
   void SetPercent(double percent);
+  void SetMinSide(int px);
   [[nodiscard]] QSize minimumSizeHint() const override;
 
  protected:
@@ -49,6 +55,7 @@ class DonutChart : public QWidget {
 
  private:
   double percent_ = 0;
+  int min_side_ = 120;
 };
 
 class HairBar : public QWidget {
