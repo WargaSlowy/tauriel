@@ -19,9 +19,7 @@ QColor Ramp(double value) {
 
 }  // namespace
 
-AreaChart::AreaChart(QWidget* parent) : QWidget(parent) {
-  SetMinHeight(150);
-}
+AreaChart::AreaChart(QWidget* parent) : QWidget(parent) { SetMinHeight(150); }
 
 void AreaChart::SetMinHeight(int px) {
   min_height_ = px;
@@ -164,9 +162,7 @@ void HeatmapGrid::paintEvent(QPaintEvent* event) {
   event->accept();
 }
 
-DonutChart::DonutChart(QWidget* parent) : QWidget(parent) {
-  SetMinSide(120);
-}
+DonutChart::DonutChart(QWidget* parent) : QWidget(parent) { SetMinSide(120); }
 
 void DonutChart::SetMinSide(int px) {
   min_side_ = px;

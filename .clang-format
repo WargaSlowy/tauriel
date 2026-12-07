@@ -1,1 +1,16 @@
+---
 BasedOnStyle: Google
+
+IndentWidth: 2
+ColumnLimit: 80
+
+PointerAlignment: Left
+BreakBeforeBraces: Attach
+
+Standard: Latest
+
+SortIncludes: true
+ReflowComments: true
+AlignConsecutiveAssignments: false
+
+...

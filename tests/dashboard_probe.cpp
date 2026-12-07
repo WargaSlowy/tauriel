@@ -1,5 +1,8 @@
 // Offscreen UI probe: builds the dashboard, asserts the Apps section data
 // landed in the tables, optionally saves a screenshot. Exit 0 = pass.
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <QAbstractButton>
 #include <QApplication>
 #include <QDialog>
@@ -15,18 +18,15 @@
 #include <QTableWidget>
 #include <QThread>
 #include <csignal>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include "dashboard.hpp"
 
-#define CHECK(cond)                                        \
-  do {                                                     \
-    if (!(cond)) {                                         \
-      std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__,   \
-                   __LINE__, #cond);                       \
-      return 1;                                            \
-    }                                                      \
+#define CHECK(cond)                                                        \
+  do {                                                                     \
+    if (!(cond)) {                                                         \
+      std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+      return 1;                                                            \
+    }                                                                      \
   } while (0)
 
 namespace {
@@ -154,7 +154,8 @@ int main(int argc, char** argv) {
   // Settled value is 1030 (fresh or after a round trip; the old 870/693
   // readings were mid-transition cache). Guards bloat vs the pre-split
   // 1502; the hard floor (minimumSize 800x600) is what prevents clipping.
-  CHECK(dash->minimumSizeHint().height() <= 1100);  // measured 1030; was 1502 pre-split
+  CHECK(dash->minimumSizeHint().height() <=
+        1100);                // measured 1030; was 1502 pre-split
   CHECK(!proc->isVisible());  // apps page starts hidden
   CHECK(nav_dash->objectName() == QStringLiteral("navOn"));
   CHECK(nav_apps->objectName() == QStringLiteral("navOff"));
@@ -188,7 +189,8 @@ int main(int argc, char** argv) {
 
   // --- process detail dialog ---
   const QString kPid0 = proc->item(0, 0)->text();
-  proc->cellDoubleClicked(0, 0);  // signals are public in Qt6, handler runs inline
+  proc->cellDoubleClicked(0,
+                          0);  // signals are public in Qt6, handler runs inline
   auto* dialog = dash->findChild<QDialog*>(QStringLiteral("procDetail"));
   CHECK(dialog != nullptr);
   CHECK(dialog->isVisible());
@@ -285,15 +287,13 @@ int main(int argc, char** argv) {
       dialog->findChild<QPushButton*>(QStringLiteral("procDetailSigkill"));
   CHECK(sigterm != nullptr);
   CHECK(sigkill != nullptr);
-  auto* status =
-      dialog->findChild<QLabel*>(QStringLiteral("procDetailStatus"));
+  auto* status = dialog->findChild<QLabel*>(QStringLiteral("procDetailStatus"));
   CHECK(status != nullptr);
   CHECK(status->text().isEmpty());
   detail_table =
       dialog->findChild<QTableWidget*>(QStringLiteral("procDetailTable"));
   CHECK(detail_table != nullptr);
-  CHECK(detail_table->horizontalScrollBarPolicy() ==
-        Qt::ScrollBarAlwaysOff);
+  CHECK(detail_table->horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff);
   if (argc > 3) {
     dialog->grab().save(QStringLiteral("/tmp/opencode/page-proc-kill.png"));
   }
@@ -308,8 +308,7 @@ int main(int argc, char** argv) {
   CHECK(confirm->text().contains(QStringLiteral("SIGTERM")));
   CHECK(confirm->icon() == QMessageBox::NoIcon);  // monochrome: no amber
   if (argc > 3) {
-    confirm->grab().save(
-        QStringLiteral("/tmp/opencode/page-proc-confirm.png"));
+    confirm->grab().save(QStringLiteral("/tmp/opencode/page-proc-confirm.png"));
   }
   confirm->button(QMessageBox::No)->click();
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

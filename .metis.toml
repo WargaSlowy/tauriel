@@ -1,0 +1,28 @@
+[project]
+name = "tauriel"
+
+[[checks]]
+name = "clang-format"
+command = "clang-format"
+args = [
+  "-i",
+  "--fallback-style=google",
+  "-style=file"
+]
+patterns = ["*.cpp", "*.hpp", "*.h", "*.cc"]
+
+[[checks]]
+name = "trailing-whitespace"
+command = "grep"
+args = ["-E", "-I", "[[:space:]]+$"]
+patterns = ["*"]
+
+[exclude]
+paths = ["build/", "third_party/", ".git/"]
+
+[output]
+local_hook = true
+github_actions = false
+
+[execution]
+parallel = true

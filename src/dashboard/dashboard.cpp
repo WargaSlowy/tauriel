@@ -118,9 +118,7 @@ class Dashboard : public QWidget {
     }
     connect(nav_dashboard_, &QPushButton::clicked, this,
             [this] { SwitchPage(0); });
-    connect(nav_apps_, &QPushButton::clicked, this, [this] {
-      SwitchPage(1);
-    });
+    connect(nav_apps_, &QPushButton::clicked, this, [this] { SwitchPage(1); });
     header->addLayout(nav);
     header->addStretch(1);
 

@@ -1,16 +1,15 @@
 #include "system_info.hpp"
 
-#include <sys/statvfs.h>
-#include <sys/utsname.h>
-
 #include <dirent.h>
 #include <pwd.h>
+#include <sys/statvfs.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -468,8 +467,7 @@ std::vector<CpuTemperature> SystemInfo::GetCpuTemperature() {
       continue;
     }
     std::vector<std::string> inputs;
-    for (dirent* entry = readdir(dir); entry != nullptr;
-         entry = readdir(dir)) {
+    for (dirent* entry = readdir(dir); entry != nullptr; entry = readdir(dir)) {
       const std::string kName = entry->d_name;
       if (kName.starts_with("temp") && kName.ends_with("_input")) {
         inputs.push_back(kName);
@@ -577,8 +575,8 @@ std::string_view SystemInfo::SelectPackageManager(std::string_view id,
   // Order matters: derivatives are matched against ID_LIKE before the next
   // family, so "ubuntu debian" hits dpkg even though it also mentions
   // nothing arch-like.
-  if (id == "arch" || id == "endeavouros" || id == "manjaro" ||
-      id == "artix" || Contains(kLike, "arch")) {
+  if (id == "arch" || id == "endeavouros" || id == "manjaro" || id == "artix" ||
+      Contains(kLike, "arch")) {
     return "pacman";
   }
   if (id == "debian" || id == "ubuntu" || id == "linuxmint" || id == "pop" ||
@@ -615,7 +613,8 @@ std::vector<PackageInfo> QueryInstalledPackages(const std::string& tool) {
   }
   // Command is a fixed string from PackageQueryCommand; no input reaches
   // the shell.
-  FILE* pipe = popen(kCommand.c_str(), "r");  // NOLINT(bugprone-command-processor,cert-env33-c)
+  FILE* pipe = popen(  // NOLINT(bugprone-command-processor,cert-env33-c)
+      kCommand.c_str(), "r");
   if (pipe == nullptr) {
     return {};
   }
@@ -631,8 +630,10 @@ std::vector<PackageInfo> QueryInstalledPackages(const std::string& tool) {
     if (kSep == std::string::npos || kSep == 0) {
       continue;
     }
-    packages.push_back(PackageInfo{.name = text.substr(0, kSep),
-                                   .version = text.substr(kSep + 1),});
+    packages.push_back(PackageInfo{
+        .name = text.substr(0, kSep),
+        .version = text.substr(kSep + 1),
+    });
   }
   pclose(pipe);
   return packages;
@@ -744,8 +745,7 @@ double DeltaCpuPercent(std::uint64_t prev_ticks,
                        std::chrono::steady_clock::time_point prev_time,
                        std::uint64_t ticks,
                        std::chrono::steady_clock::time_point now) {
-  const auto kElapsed =
-      std::chrono::duration<double>(now - prev_time).count();
+  const auto kElapsed = std::chrono::duration<double>(now - prev_time).count();
   const auto kClockTicks = static_cast<double>(sysconf(_SC_CLK_TCK));
   constexpr double kMinWindowSec = 0.05;
   if (kElapsed < kMinWindowSec || ticks < prev_ticks || kClockTicks <= 0) {
@@ -772,8 +772,7 @@ std::vector<ProcessInfo> SystemInfo::GetProcesses() {
   if (proc == nullptr) {
     return processes;
   }
-  for (dirent* entry = readdir(proc); entry != nullptr;
-       entry = readdir(proc)) {
+  for (dirent* entry = readdir(proc); entry != nullptr; entry = readdir(proc)) {
     const char* entry_name = entry->d_name;
     if (entry_name[0] < '1' || entry_name[0] > '9') {
       continue;
@@ -806,8 +805,8 @@ std::vector<ProcessInfo> SystemInfo::GetProcesses() {
     const auto kPidKey = static_cast<int>(kPid);
     const auto kPrev = previous.find(kPidKey);
     if (kPrev != previous.end()) {
-      info.cpu_percent = DeltaCpuPercent(
-          kPrev->second.first, kPrev->second.second, kTicks, kNow);
+      info.cpu_percent = DeltaCpuPercent(kPrev->second.first,
+                                         kPrev->second.second, kTicks, kNow);
     }
     current[kPidKey] = {kTicks, kNow};
 
@@ -816,10 +815,9 @@ std::vector<ProcessInfo> SystemInfo::GetProcesses() {
   closedir(proc);
   previous = std::move(current);
 
-  std::ranges::sort(
-      processes, [](const ProcessInfo& a, const ProcessInfo& b) {
-        return a.cpu_percent > b.cpu_percent;
-      });
+  std::ranges::sort(processes, [](const ProcessInfo& a, const ProcessInfo& b) {
+    return a.cpu_percent > b.cpu_percent;
+  });
   if (processes.size() > kProcessLimit) {
     processes.resize(kProcessLimit);
   }
@@ -881,8 +879,7 @@ std::vector<ProcessChild> SystemInfo::GetChildren(int ppid) {
   if (proc == nullptr) {
     return children;
   }
-  for (dirent* entry = readdir(proc); entry != nullptr;
-       entry = readdir(proc)) {
+  for (dirent* entry = readdir(proc); entry != nullptr; entry = readdir(proc)) {
     const char* entry_name = entry->d_name;
     if (entry_name[0] < '1' || entry_name[0] > '9') {
       continue;
@@ -902,8 +899,10 @@ std::vector<ProcessChild> SystemInfo::GetChildren(int ppid) {
     if (!ParseProcStat(stat_line, proc_stat) || proc_stat.ppid != ppid) {
       continue;
     }
-    children.push_back(ProcessChild{.pid = static_cast<int>(kPid),
-                                    .name = proc_stat.comm,});
+    children.push_back(ProcessChild{
+        .pid = static_cast<int>(kPid),
+        .name = proc_stat.comm,
+    });
   }
   closedir(proc);
   return children;

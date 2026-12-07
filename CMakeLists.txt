@@ -56,6 +56,7 @@ endif()
 add_compile_definitions(_GLIBCXX_ASSERTIONS)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(GTest REQUIRED)
 
 add_executable(tauriel
   src/main.cpp
@@ -75,6 +76,7 @@ add_executable(system_info_test tests/system_info_test.cpp
   src/dashboard/system_info.cpp
 )
 target_include_directories(system_info_test PRIVATE include)
+target_link_libraries(system_info_test PRIVATE GTest::gtest_main)
 add_test(NAME system_info_test COMMAND system_info_test)
 
 add_executable(dashboard_probe

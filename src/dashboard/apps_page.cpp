@@ -36,13 +36,14 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
   pkg_table_->setObjectName("pkgTable");
   pkg_table_->setColumnCount(2);
   pkg_table_->setShowGrid(false);
-  pkg_table_->setHorizontalHeaderLabels({QStringLiteral("Name"),
-                                         QStringLiteral("Version"),});
+  pkg_table_->setHorizontalHeaderLabels({
+      QStringLiteral("Name"),
+      QStringLiteral("Version"),
+  });
   pkg_table_->verticalHeader()->setVisible(false);
   pkg_table_->setAlternatingRowColors(true);
   pkg_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-  pkg_table_->horizontalHeader()->setSectionResizeMode(
-      0, QHeaderView::Stretch);
+  pkg_table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
   pkg_table_->horizontalHeader()->setSectionResizeMode(
       1, QHeaderView::ResizeToContents);
   pkg_table_->setMinimumHeight(320);
@@ -69,10 +70,13 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
   proc_table_->setObjectName("procTable");
   proc_table_->setColumnCount(5);
   proc_table_->setShowGrid(false);
-  proc_table_->setHorizontalHeaderLabels(
-      {QStringLiteral("PID"), QStringLiteral("USER"),
-       QStringLiteral("CPU%"), QStringLiteral("MEM%"),
-       QStringLiteral("NAME"),});
+  proc_table_->setHorizontalHeaderLabels({
+      QStringLiteral("PID"),
+      QStringLiteral("USER"),
+      QStringLiteral("CPU%"),
+      QStringLiteral("MEM%"),
+      QStringLiteral("NAME"),
+  });
   proc_table_->verticalHeader()->setVisible(false);
   proc_table_->setAlternatingRowColors(true);
   proc_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -80,8 +84,8 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
     proc_table_->horizontalHeader()->setSectionResizeMode(
         column, QHeaderView::ResizeToContents);
   }
-  proc_table_->horizontalHeader()->setSectionResizeMode(
-      4, QHeaderView::Stretch);
+  proc_table_->horizontalHeader()->setSectionResizeMode(4,
+                                                        QHeaderView::Stretch);
   proc_table_->setMinimumHeight(320);
   processes.body->addWidget(proc_table_, 1);
   row->addWidget(processes.widget, 0, 1);
@@ -95,8 +99,7 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
 }
 
 void AppsPage::ShowProcessDetail(int row) {
-  if (row < 0 ||
-      static_cast<std::size_t>(row) >= last_processes_.size()) {
+  if (row < 0 || static_cast<std::size_t>(row) >= last_processes_.size()) {
     return;
   }
   const tauriel::ProcessInfo kInfo =
@@ -118,8 +121,10 @@ void AppsPage::ShowProcessDetail(int row) {
   auto* table = new QTableWidget(dialog);
   table->setObjectName(QStringLiteral("procDetailTable"));
   table->setColumnCount(2);
-  table->setHorizontalHeaderLabels({QStringLiteral("Field"),
-                                    QStringLiteral("Value"),});
+  table->setHorizontalHeaderLabels({
+      QStringLiteral("Field"),
+      QStringLiteral("Value"),
+  });
   table->setShowGrid(true);
   table->verticalHeader()->setVisible(false);
   table->setAlternatingRowColors(true);
@@ -151,28 +156,23 @@ void AppsPage::ShowProcessDetail(int row) {
     state_value = QString::fromStdString(kDetail.state);
   }
   add_row(QStringLiteral("State"), state_value);
-  add_row(QStringLiteral("CPU%"),
-          QString::number(kInfo.cpu_percent, 'f', 1));
-  add_row(QStringLiteral("MEM%"),
-          QString::number(kInfo.mem_percent, 'f', 1));
+  add_row(QStringLiteral("CPU%"), QString::number(kInfo.cpu_percent, 'f', 1));
+  add_row(QStringLiteral("MEM%"), QString::number(kInfo.mem_percent, 'f', 1));
   add_row(QStringLiteral("RSS"),
-          !kDetail.exists
-              ? QStringLiteral("(gone)")
-              : QString::fromStdString(std::to_string(kDetail.vm_rss_kb) +
-                                       " kB"));
+          !kDetail.exists ? QStringLiteral("(gone)")
+                          : QString::fromStdString(
+                                std::to_string(kDetail.vm_rss_kb) + " kB"));
   add_row(QStringLiteral("VSZ"),
-          !kDetail.exists
-              ? QStringLiteral("(gone)")
-              : QString::fromStdString(std::to_string(kDetail.vm_size_kb) +
-                                       " kB"));
+          !kDetail.exists ? QStringLiteral("(gone)")
+                          : QString::fromStdString(
+                                std::to_string(kDetail.vm_size_kb) + " kB"));
   QString cmd_value;
   if (!kDetail.exists) {
     cmd_value = QStringLiteral("(gone)");
   } else if (!kDetail.cmdline_readable) {
     cmd_value = QStringLiteral("(unreadable)");
   } else if (kDetail.cmdline.empty()) {
-    cmd_value =
-        QStringLiteral("[%1]").arg(QString::fromStdString(kInfo.name));
+    cmd_value = QStringLiteral("[%1]").arg(QString::fromStdString(kInfo.name));
   } else {
     cmd_value = QString::fromStdString(kDetail.cmdline);
   }
@@ -180,9 +180,8 @@ void AppsPage::ShowProcessDetail(int row) {
 
   QStringList child_lines;
   for (const tauriel::ProcessChild& child : kChildren) {
-    child_lines.append(
-        QStringLiteral("%1  %2").arg(child.pid)
-            .arg(QString::fromStdString(child.name)));
+    child_lines.append(QStringLiteral("%1  %2").arg(child.pid).arg(
+        QString::fromStdString(child.name)));
   }
   add_row(QStringLiteral("CHILDREN"),
           child_lines.isEmpty() ? QStringLiteral("(no child processes)")
@@ -217,9 +216,9 @@ void AppsPage::ShowProcessDetail(int row) {
                : QStringLiteral("Force kill %1 (pid %2) with SIGKILL?"))
             .arg(kName)
             .arg(kPid);
-    auto* box = new QMessageBox(
-        QMessageBox::Warning, QStringLiteral("Are you sure?"), kConfirmText,
-        QMessageBox::Yes | QMessageBox::No, dialog);
+    auto* box = new QMessageBox(QMessageBox::Warning,
+                                QStringLiteral("Are you sure?"), kConfirmText,
+                                QMessageBox::Yes | QMessageBox::No, dialog);
     box->setObjectName(QStringLiteral("procKillConfirm"));
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setWindowModality(Qt::ApplicationModal);
@@ -232,8 +231,7 @@ void AppsPage::ShowProcessDetail(int row) {
                 dialog->close();
               } else {
                 status->setText(QString::fromUtf8(
-                    kError.data(),
-                    static_cast<qsizetype>(kError.size())));
+                    kError.data(), static_cast<qsizetype>(kError.size())));
               }
             });
     box->show();
@@ -263,19 +261,15 @@ void AppsPage::Refresh() {
     pid_item->setData(Qt::DisplayRole, process.pid);  // numeric sort key
     proc_table_->setItem(row, 0, pid_item);
     proc_table_->setItem(
-        row, 1,
-        new QTableWidgetItem(QString::fromStdString(process.user)));
+        row, 1, new QTableWidgetItem(QString::fromStdString(process.user)));
     proc_table_->setItem(
         row, 2,
-        new QTableWidgetItem(
-            QString::number(process.cpu_percent, 'f', 1)));
+        new QTableWidgetItem(QString::number(process.cpu_percent, 'f', 1)));
     proc_table_->setItem(
         row, 3,
-        new QTableWidgetItem(
-            QString::number(process.mem_percent, 'f', 1)));
+        new QTableWidgetItem(QString::number(process.mem_percent, 'f', 1)));
     proc_table_->setItem(
-        row, 4,
-        new QTableWidgetItem(QString::fromStdString(process.name)));
+        row, 4, new QTableWidgetItem(QString::fromStdString(process.name)));
     ++row;
   }
   last_processes_ = kProcesses;

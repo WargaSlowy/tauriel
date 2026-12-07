@@ -285,20 +285,18 @@ void DashboardPage::RefreshCpu() {
   // every sensor with its label.
   const std::vector<tauriel::CpuTemperature> kTemps =
       SystemInfo::GetCpuTemperature();
-  cpu_temp_->setText(kTemps.empty()
-                         ? QStringLiteral("n/a")
-                         : QStringLiteral("%1°C")
-                               .arg(kTemps[0].celsius, 0, 'f', 0));
+  cpu_temp_->setText(kTemps.empty() ? QStringLiteral("n/a")
+                                    : QStringLiteral("%1°C").arg(
+                                          kTemps[0].celsius, 0, 'f', 0));
   const tauriel::ThrottlingInfo kThrottle = SystemInfo::GetThrottling();
-  cpu_throttle_->setText(kThrottle.available
-                             ? QString::number(kThrottle.count)
-                             : QStringLiteral("n/a"));
+  cpu_throttle_->setText(kThrottle.available ? QString::number(kThrottle.count)
+                                             : QStringLiteral("n/a"));
 }
 
 [[nodiscard]] std::vector<std::vector<double>> DashboardPage::BuildHeatCells(
     std::size_t rows) const {
-  std::vector<std::vector<double>> cells(
-      rows, std::vector<double>(kHeatCols, -1.0));
+  std::vector<std::vector<double>> cells(rows,
+                                         std::vector<double>(kHeatCols, -1.0));
   const std::size_t kOffset = kHeatCols - core_history_.size();
   for (std::size_t col = 0; col < core_history_.size(); ++col) {
     const auto& sample = core_history_[col];
@@ -311,8 +309,7 @@ void DashboardPage::RefreshCpu() {
 
 void DashboardPage::RefreshMemory() {
   const MemoryUsage kMem = SystemInfo::GetMemoryUsage();
-  mem_value_->setText(
-      QStringLiteral("%1%").arg(kMem.used_percent, 0, 'f', 0));
+  mem_value_->setText(QStringLiteral("%1%").arg(kMem.used_percent, 0, 'f', 0));
   mem_used_->setText(QStringLiteral("%1%").arg(kMem.used_percent, 0, 'f', 0));
   mem_cached_->setText(
       QStringLiteral("%1%").arg(kMem.cached_percent, 0, 'f', 0));
@@ -357,12 +354,10 @@ void DashboardPage::RefreshDiskIo() {
   PushClamped(disk_write_history_, kIo.write_mb_s);
   disk_chart_->SetSeries(ToVector(disk_read_history_));
   disk_chart_->SetSecondarySeries(ToVector(disk_write_history_));
-  read_value_->setText(
-      QStringLiteral("%1 MB/s").arg(kIo.read_mb_s, 0, 'f', 1));
+  read_value_->setText(QStringLiteral("%1 MB/s").arg(kIo.read_mb_s, 0, 'f', 1));
   write_value_->setText(
       QStringLiteral("%1 MB/s").arg(kIo.write_mb_s, 0, 'f', 1));
-  util_value_->setText(
-      QStringLiteral("%1%").arg(kIo.util_percent, 0, 'f', 0));
+  util_value_->setText(QStringLiteral("%1%").arg(kIo.util_percent, 0, 'f', 0));
 }
 
 void DashboardPage::SetLegend(QLabel* label, double value) {
@@ -390,8 +385,10 @@ void DashboardPage::ShowCpuDetail() {
   auto* table = new QTableWidget(dialog);
   table->setObjectName(QStringLiteral("cpuDetailTable"));
   table->setColumnCount(2);
-  table->setHorizontalHeaderLabels({QStringLiteral("Field"),
-                                    QStringLiteral("Value"),});
+  table->setHorizontalHeaderLabels({
+      QStringLiteral("Field"),
+      QStringLiteral("Value"),
+  });
   table->setShowGrid(true);
   table->verticalHeader()->setVisible(false);
   table->setAlternatingRowColors(true);
@@ -433,11 +430,10 @@ void DashboardPage::ShowCpuDetail() {
   add_row(QStringLiteral("Throttling"),
           kThrottle.available ? QString::number(kThrottle.count)
                               : QStringLiteral("(not available)"));
-  add_row(QStringLiteral("Load (1m/5m/15m)"),
-          QStringLiteral("%1 / %2 / %3")
-              .arg(kLoad.m1, 0, 'f', 2)
-              .arg(kLoad.m5, 0, 'f', 2)
-              .arg(kLoad.m15, 0, 'f', 2));
+  add_row(QStringLiteral("Load (1m/5m/15m)"), QStringLiteral("%1 / %2 / %3")
+                                                  .arg(kLoad.m1, 0, 'f', 2)
+                                                  .arg(kLoad.m5, 0, 'f', 2)
+                                                  .arg(kLoad.m15, 0, 'f', 2));
   // 2:1 lifts Temperature above the fold; Throttling/Load scroll (same UX
   // as the process dialog). Rows are tall at 45px, so every row above the
   // fold has to be earned by stretch.
@@ -446,9 +442,11 @@ void DashboardPage::ShowCpuDetail() {
   auto* core_table = new QTableWidget(dialog);
   core_table->setObjectName(QStringLiteral("cpuCoreTable"));
   core_table->setColumnCount(3);
-  core_table->setHorizontalHeaderLabels({QStringLiteral("Core"),
-                                         QStringLiteral("Usage"),
-                                         QStringLiteral("Frequency"),});
+  core_table->setHorizontalHeaderLabels({
+      QStringLiteral("Core"),
+      QStringLiteral("Usage"),
+      QStringLiteral("Frequency"),
+  });
   core_table->setShowGrid(true);
   core_table->verticalHeader()->setVisible(false);
   core_table->setAlternatingRowColors(true);
@@ -457,8 +455,7 @@ void DashboardPage::ShowCpuDetail() {
       0, QHeaderView::ResizeToContents);
   core_table->horizontalHeader()->setSectionResizeMode(
       1, QHeaderView::ResizeToContents);
-  core_table->horizontalHeader()->setSectionResizeMode(
-      2, QHeaderView::Stretch);
+  core_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
   for (std::size_t i = 0; i < kCores.size(); ++i) {
     const int kRow = core_table->rowCount();
     core_table->insertRow(kRow);
@@ -467,12 +464,11 @@ void DashboardPage::ShowCpuDetail() {
     core_table->setItem(
         kRow, 1,
         new QTableWidgetItem(QStringLiteral("%1%").arg(kCores[i], 0, 'f', 1)));
-    core_table->setItem(
-        kRow, 2,
-        new QTableWidgetItem(i < kFreqs.size()
-                                 ? QStringLiteral("%1 MHz").arg(
-                                       static_cast<int>(kFreqs[i]))
-                                 : QStringLiteral("(n/a)")));
+    core_table->setItem(kRow, 2,
+                        new QTableWidgetItem(
+                            i < kFreqs.size() ? QStringLiteral("%1 MHz").arg(
+                                                    static_cast<int>(kFreqs[i]))
+                                              : QStringLiteral("(n/a)")));
   }
   main_layout->addWidget(core_table, 1);
 
