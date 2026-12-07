@@ -407,29 +407,39 @@ std::string SystemInfo::GetKernel() {
   return info.release;
 }
 
+CpuStaticInfo SystemInfo::ParseCpuInfo(const std::string& content) {
+  CpuStaticInfo info;
+  std::istringstream stream(content);
+  std::string line;
+  while (std::getline(stream, line)) {
+    const auto kColon = line.find(':');
+    // Some cpuinfo lines end right after the colon ("bugs\t\t:"): there is
+    // no value, and substr(kColon + 2) would be out of range.
+    if (kColon == std::string::npos || kColon + 2 > line.size()) {
+      continue;
+    }
+    const std::string kValue = line.substr(kColon + 2);
+    if ((line.starts_with("model name") || line.starts_with("Hardware") ||
+         line.starts_with("Processor")) &&
+        info.model.empty()) {
+      info.model = kValue;  // ARM boards may lack "model name"
+    } else if (line.starts_with("vendor_id") && info.vendor.empty()) {
+      info.vendor = kValue;
+    }
+  }
+  if (info.vendor.empty()) {
+    info.vendor = "unknown";  // ARM: no vendor field, honest placeholder
+  }
+  return info;
+}
+
 CpuStaticInfo SystemInfo::GetCpuStaticInfo() {
   // Parsed once: /proc/cpuinfo never changes while the process runs.
   static const CpuStaticInfo kInfo = [] {
-    CpuStaticInfo info;
     std::ifstream cpuinfo("/proc/cpuinfo");
-    std::string line;
-    while (std::getline(cpuinfo, line)) {
-      const auto kColon = line.find(':');
-      if (kColon == std::string::npos) {
-        continue;
-      }
-      const std::string kValue = line.substr(kColon + 2);
-      if ((line.starts_with("model name") || line.starts_with("Hardware") ||
-           line.starts_with("Processor")) &&
-          info.model.empty()) {
-        info.model = kValue;  // ARM boards may lack "model name"
-      } else if (line.starts_with("vendor_id") && info.vendor.empty()) {
-        info.vendor = kValue;
-      }
-    }
-    if (info.vendor.empty()) {
-      info.vendor = "unknown";  // ARM: no vendor field, honest placeholder
-    }
+    std::ostringstream buffer;
+    buffer << cpuinfo.rdbuf();
+    CpuStaticInfo info = ParseCpuInfo(buffer.str());
     struct utsname uname_info{};
     if (uname(&uname_info) == 0) {
       info.architecture = uname_info.machine;

@@ -314,6 +314,25 @@ TEST(Processes, DetailForSelfGoneAndKernelThread) {
 // return empty/unavailable, never fake numbers.
 // ---------------------------------------------------------------------------
 
+TEST(CpuStaticInfo, ParsesValuesAndSkipsColonTerminatedLines) {
+  // A colon as the last character (seen on CI runners' cpuinfo) must be
+  // skipped, never a substr() out_of_range crash.
+  const tauriel::CpuStaticInfo info = SystemInfo::ParseCpuInfo(
+      "processor\t: 0\n"
+      "bugs\t\t:\n"
+      "vendor_id\t: GenuineIntel\n"
+      "model name\t: Test CPU 9000\n");
+  EXPECT_EQ(info.model, "Test CPU 9000");
+  EXPECT_EQ(info.vendor, "GenuineIntel");
+}
+
+TEST(CpuStaticInfo, MissingVendorIsUnknown) {
+  const tauriel::CpuStaticInfo info =
+      SystemInfo::ParseCpuInfo("model name : ARMv8 Processor rev 4\n");
+  EXPECT_EQ(info.model, "ARMv8 Processor rev 4");
+  EXPECT_EQ(info.vendor, "unknown");
+}
+
 TEST(CpuReaders, StaticInfoCachesSensorsHonest) {
   const tauriel::CpuStaticInfo cpu = SystemInfo::GetCpuStaticInfo();
   EXPECT_FALSE(cpu.model.empty());

@@ -127,6 +127,9 @@ class SystemInfo {
   // sensors return empty/unavailable (never fake numbers) when the
   // hardware exposes no hwmon/cpufreq/thermal_throttle.
   static CpuStaticInfo GetCpuStaticInfo();
+  // Pure cpuinfo text parser: model/vendor only, skips lines whose colon
+  // ends the line (no value), vendor falls back to "unknown".
+  static CpuStaticInfo ParseCpuInfo(const std::string& content);
   static std::vector<CpuTemperature> GetCpuTemperature();
   static std::vector<double> GetPerCoreFrequency();
   static ThrottlingInfo GetThrottling();
