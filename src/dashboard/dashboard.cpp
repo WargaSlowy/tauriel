@@ -1,5 +1,6 @@
 #include "dashboard.hpp"
 
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -53,9 +54,12 @@ class Dashboard : public QWidget {
 
     root->addWidget(stack_, 1);
 
-    auto* timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, &Dashboard::Refresh);
-    timer->start(1000);
+    timer_ = new QTimer(this);
+    connect(timer_, &QTimer::timeout, this, &Dashboard::Refresh);
+    timer_->start(1000);
+    // One prime for the hidden page: the timer only runs the visible page
+    // now, so this arms AppsPage's delta baseline (first frame = all-zero).
+    apps_page_->Refresh();
     Refresh();
   }
 
@@ -66,6 +70,22 @@ class Dashboard : public QWidget {
     QWidget::resizeEvent(event);
     if (dash_page_ != nullptr) {
       dash_page_->SetCompact(width() < 1000 || height() < 860);
+    }
+  }
+
+  // Zero load while minimized: the timer stops outright. On restore it
+  // restarts and primes one Refresh() so every delta baseline re-arms and
+  // the first frame after resume is 0, not a since-pause spike.
+  void changeEvent(QEvent* event) override {
+    QWidget::changeEvent(event);
+    if (event->type() != QEvent::WindowStateChange) {
+      return;
+    }
+    if (isMinimized()) {
+      timer_->stop();
+    } else {
+      timer_->start(1000);
+      Refresh();
     }
   }
 
@@ -124,8 +144,13 @@ class Dashboard : public QWidget {
   }
 
   void Refresh() {
-    apps_page_->Refresh();
-    dash_page_->Refresh();
+    // Only the visible page samples. A hidden page would burn /proc scans
+    // and table rebuilds for pixels nobody sees.
+    if (stack_->currentIndex() == 0) {
+      dash_page_->Refresh();
+    } else {
+      apps_page_->Refresh();
+    }
 
     meta_->setText(QStringLiteral("UP %1\nkernel %2")
                        .arg(QString::fromStdString(SystemInfo::GetUptime()),
@@ -133,6 +158,7 @@ class Dashboard : public QWidget {
   }
 
   QLabel* meta_ = nullptr;
+  QTimer* timer_ = nullptr;
 
   QStackedWidget* stack_ = nullptr;
   DashboardPage* dash_page_ = nullptr;

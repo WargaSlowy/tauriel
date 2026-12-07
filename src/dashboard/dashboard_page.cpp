@@ -1,6 +1,10 @@
 #include "dashboard_page.hpp"
 
+#include <QDialog>
 #include <QHBoxLayout>
+#include <QHeaderView>
+#include <QPushButton>
+#include <QTableWidget>
 #include <QVBoxLayout>
 #include <deque>
 #include <vector>
@@ -104,15 +108,14 @@ void DashboardPage::SetCompact(bool compact) {
   }
 
   cpu_chart_->SetMinHeight(compact ? 70 : 150);
-  net_chart_->SetMinHeight(compact ? 70 : 150);
-  disk_chart_->SetMinHeight(compact ? 70 : 150);
+  net_chart_->SetMinHeight(compact ? 70 : 110);
+  disk_chart_->SetMinHeight(compact ? 70 : 110);
 
   core_heat_->SetCellSize(compact ? 9 : 14, compact ? 2 : 3);
-  mini_heat_->SetCellSize(compact ? 9 : 14, compact ? 2 : 3);
 
-  hair_->setFixedHeight(compact ? 40 : 64);
+  hair_->setFixedHeight(compact ? 40 : 48);
 
-  donut_->SetMinSide(compact ? 84 : 120);
+  donut_->SetMinSide(compact ? 84 : 96);
 }
 
 void DashboardPage::Refresh() {
@@ -149,12 +152,6 @@ QGridLayout* DashboardPage::BuildTopRow() {
   disk_value_ = AddStat(stats, "DISK");
   resources.body->addLayout(stats);
 
-  auto* core_caption = new QLabel(QStringLiteral("Per-core activity"));
-  core_caption->setObjectName("cardSub");
-  resources.body->addWidget(core_caption);
-  mini_heat_ = new HeatmapGrid;
-  resources.body->addWidget(mini_heat_);
-
   auto* load_row = new QHBoxLayout;
   load_row->setSpacing(12);
   load1_ = AddLegendValue(load_row, "1m");
@@ -175,11 +172,28 @@ QGridLayout* DashboardPage::BuildMiddleRow() {
     row->setColumnStretch(column, 1);
   }
 
-  auto heatmap = MakeCard("Core Heatmap", "per-core, last 4 min", this);
+  const tauriel::CpuStaticInfo kCpuInfo = SystemInfo::GetCpuStaticInfo();
+  const QString kCpuSub =
+      kCpuInfo.max_freq_mhz > 0
+          ? QStringLiteral("max %1 MHz").arg(kCpuInfo.max_freq_mhz)
+          : QStringLiteral("n/a");
+  auto cpu_card = MakeCard("CPU", kCpuSub, this);
   core_heat_ = new HeatmapGrid;
-  heatmap.body->addWidget(core_heat_);
-  AddAxis(heatmap.body, {"-4m", "-3m", "-2m", "-1m", "now"});
-  row->addWidget(heatmap.widget, 0, 0);
+  cpu_card.body->addWidget(core_heat_);
+  AddAxis(cpu_card.body, {"-4m", "-3m", "-2m", "-1m", "now"});
+  auto* cpu_legend = new QHBoxLayout;
+  cpu_legend->setSpacing(12);
+  cpu_temp_ = AddLegendValue(cpu_legend, "Temp");
+  cpu_throttle_ = AddLegendValue(cpu_legend, "Throttle");
+  cpu_legend->addStretch(1);
+  auto* cpu_detail = new QPushButton(QStringLiteral("Detail"));
+  cpu_detail->setObjectName(QStringLiteral("cpuDetailOpen"));
+  cpu_detail->setCursor(Qt::PointingHandCursor);
+  connect(cpu_detail, &QPushButton::clicked, this,
+          &DashboardPage::ShowCpuDetail);
+  cpu_legend->addWidget(cpu_detail);
+  cpu_card.body->addLayout(cpu_legend);
+  row->addWidget(cpu_card.widget, 0, 0);
 
   auto memory = MakeCard("Memory", "", this);
   memory_sub_ = memory.subtitle;
@@ -207,7 +221,6 @@ QGridLayout* DashboardPage::BuildMiddleRow() {
   donut_row->addStretch(1);
   storage.body->addLayout(donut_row);
   auto* storage_legend = new QHBoxLayout;
-  storage_legend->setSpacing(12);
   storage_used_ = AddLegendValue(storage_legend, "Used");
   storage_free_ = AddLegendValue(storage_legend, "Free");
   storage_system_ = AddLegendValue(storage_legend, "System");
@@ -266,9 +279,20 @@ void DashboardPage::RefreshCpu() {
       core_history_.erase(core_history_.begin());
     }
   }
-  const auto kCells = BuildHeatCells(kCores.size());
-  mini_heat_->SetCells(kCells);
-  core_heat_->SetCells(kCells);
+  core_heat_->SetCells(BuildHeatCells(kCores.size()));
+
+  // First sensor only, value only (space at 800x600); the dialog carries
+  // every sensor with its label.
+  const std::vector<tauriel::CpuTemperature> kTemps =
+      SystemInfo::GetCpuTemperature();
+  cpu_temp_->setText(kTemps.empty()
+                         ? QStringLiteral("n/a")
+                         : QStringLiteral("%1°C")
+                               .arg(kTemps[0].celsius, 0, 'f', 0));
+  const tauriel::ThrottlingInfo kThrottle = SystemInfo::GetThrottling();
+  cpu_throttle_->setText(kThrottle.available
+                             ? QString::number(kThrottle.count)
+                             : QStringLiteral("n/a"));
 }
 
 [[nodiscard]] std::vector<std::vector<double>> DashboardPage::BuildHeatCells(
@@ -343,6 +367,128 @@ void DashboardPage::RefreshDiskIo() {
 
 void DashboardPage::SetLegend(QLabel* label, double value) {
   label->setText(QString::number(value, 'f', 2));
+}
+
+void DashboardPage::ShowCpuDetail() {
+  const tauriel::CpuStaticInfo kStatic = SystemInfo::GetCpuStaticInfo();
+  const std::vector<tauriel::CpuTemperature> kTemps =
+      SystemInfo::GetCpuTemperature();
+  const tauriel::ThrottlingInfo kThrottle = SystemInfo::GetThrottling();
+  const LoadAverage kLoad = SystemInfo::GetLoad();
+  const std::vector<double> kFreqs = SystemInfo::GetPerCoreFrequency();
+  const std::vector<double> kCores = info_.GetPerCoreUsage();
+
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName(QStringLiteral("cpuDetail"));
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setWindowModality(Qt::ApplicationModal);
+  dialog->resize(640, 500);
+  dialog->setMinimumSize(480, 320);
+
+  auto* main_layout = new QVBoxLayout(dialog);
+
+  auto* table = new QTableWidget(dialog);
+  table->setObjectName(QStringLiteral("cpuDetailTable"));
+  table->setColumnCount(2);
+  table->setHorizontalHeaderLabels({QStringLiteral("Field"),
+                                    QStringLiteral("Value"),});
+  table->setShowGrid(true);
+  table->verticalHeader()->setVisible(false);
+  table->setAlternatingRowColors(true);
+  table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  table->setWordWrap(true);
+  table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  table->horizontalHeader()->setSectionResizeMode(
+      0, QHeaderView::ResizeToContents);
+  table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+
+  auto add_row = [table](const QString& key, const QString& value) {
+    const int kRow = table->rowCount();
+    table->insertRow(kRow);
+    table->setItem(kRow, 0, new QTableWidgetItem(key));
+    table->setItem(kRow, 1, new QTableWidgetItem(value));
+  };
+
+  add_row(QStringLiteral("Model"), QString::fromStdString(kStatic.model));
+  add_row(QStringLiteral("Vendor"), QString::fromStdString(kStatic.vendor));
+  add_row(QStringLiteral("Architecture"),
+          QString::fromStdString(kStatic.architecture));
+  add_row(QStringLiteral("Max frequency"),
+          kStatic.max_freq_mhz > 0
+              ? QStringLiteral("%1 MHz").arg(kStatic.max_freq_mhz)
+              : QStringLiteral("(not available)"));
+  QString temp_value;
+  if (kTemps.empty()) {
+    temp_value = QStringLiteral("(not available)");
+  } else {
+    QStringList parts;
+    for (const tauriel::CpuTemperature& t : kTemps) {
+      parts.append(QStringLiteral("%1 %2°C")
+                       .arg(QString::fromStdString(t.label))
+                       .arg(t.celsius, 0, 'f', 1));
+    }
+    temp_value = parts.join(QStringLiteral(", "));
+  }
+  add_row(QStringLiteral("Temperature"), temp_value);
+  add_row(QStringLiteral("Throttling"),
+          kThrottle.available ? QString::number(kThrottle.count)
+                              : QStringLiteral("(not available)"));
+  add_row(QStringLiteral("Load (1m/5m/15m)"),
+          QStringLiteral("%1 / %2 / %3")
+              .arg(kLoad.m1, 0, 'f', 2)
+              .arg(kLoad.m5, 0, 'f', 2)
+              .arg(kLoad.m15, 0, 'f', 2));
+  // 2:1 lifts Temperature above the fold; Throttling/Load scroll (same UX
+  // as the process dialog). Rows are tall at 45px, so every row above the
+  // fold has to be earned by stretch.
+  main_layout->addWidget(table, 2);
+
+  auto* core_table = new QTableWidget(dialog);
+  core_table->setObjectName(QStringLiteral("cpuCoreTable"));
+  core_table->setColumnCount(3);
+  core_table->setHorizontalHeaderLabels({QStringLiteral("Core"),
+                                         QStringLiteral("Usage"),
+                                         QStringLiteral("Frequency"),});
+  core_table->setShowGrid(true);
+  core_table->verticalHeader()->setVisible(false);
+  core_table->setAlternatingRowColors(true);
+  core_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  core_table->horizontalHeader()->setSectionResizeMode(
+      0, QHeaderView::ResizeToContents);
+  core_table->horizontalHeader()->setSectionResizeMode(
+      1, QHeaderView::ResizeToContents);
+  core_table->horizontalHeader()->setSectionResizeMode(
+      2, QHeaderView::Stretch);
+  for (std::size_t i = 0; i < kCores.size(); ++i) {
+    const int kRow = core_table->rowCount();
+    core_table->insertRow(kRow);
+    core_table->setItem(kRow, 0,
+                        new QTableWidgetItem(QStringLiteral("Core %1").arg(i)));
+    core_table->setItem(
+        kRow, 1,
+        new QTableWidgetItem(QStringLiteral("%1%").arg(kCores[i], 0, 'f', 1)));
+    core_table->setItem(
+        kRow, 2,
+        new QTableWidgetItem(i < kFreqs.size()
+                                 ? QStringLiteral("%1 MHz").arg(
+                                       static_cast<int>(kFreqs[i]))
+                                 : QStringLiteral("(n/a)")));
+  }
+  main_layout->addWidget(core_table, 1);
+
+  auto* footer = new QHBoxLayout;
+  auto* close_btn = new QPushButton(QStringLiteral("Close"));
+  close_btn->setObjectName(QStringLiteral("cpuDetailClose"));
+  connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
+  footer->addStretch(1);
+  footer->addWidget(close_btn);
+  main_layout->addLayout(footer);
+
+  // Same lesson as the process dialog: measure wraps only after show(), when
+  // the stretch column has its final width.
+  dialog->show();
+  table->resizeRowsToContents();
+  core_table->resizeRowsToContents();
 }
 
 }  // namespace tauriel

@@ -143,6 +143,36 @@ int TestProcesses() {
   return 0;
 }
 
+int TestCpuReaders() {
+  // Static info is always present on Linux; sensors may be absent (VM)
+  // and must return empty/unavailable, never fake numbers.
+  const tauriel::CpuStaticInfo kCpu = SystemInfo::GetCpuStaticInfo();
+  CHECK(!kCpu.model.empty());
+  CHECK(!kCpu.vendor.empty());
+  CHECK(!kCpu.architecture.empty());
+  CHECK(kCpu.max_freq_mhz >= 0);
+  // Static info caches: second call returns the same values.
+  CHECK(SystemInfo::GetCpuStaticInfo().model == kCpu.model);
+  CHECK(SystemInfo::GetCpuStaticInfo().max_freq_mhz == kCpu.max_freq_mhz);
+
+  const std::vector<tauriel::CpuTemperature> kTemps =
+      SystemInfo::GetCpuTemperature();
+  for (const tauriel::CpuTemperature& t : kTemps) {
+    CHECK(!t.label.empty());
+    CHECK(t.celsius > -100.0 && t.celsius < 200.0);
+  }
+
+  const std::vector<double> kFreqs = SystemInfo::GetPerCoreFrequency();
+  for (double mhz : kFreqs) {
+    CHECK(mhz > 0.0);
+  }
+
+  const tauriel::ThrottlingInfo kThrottle = SystemInfo::GetThrottling();
+  // Sensor availability is stable between two immediate calls.
+  CHECK(SystemInfo::GetThrottling().available == kThrottle.available);
+  return 0;
+}
+
 int TestKill() {
   // pid 0 would signal our own process group: the guard must refuse first.
   CHECK(SystemInfo::KillProcess(0, SIGTERM) == "pid invalid");
@@ -190,6 +220,9 @@ int main() {
     return kRc;
   }
   if (const int kRc = TestProcesses()) {
+    return kRc;
+  }
+  if (const int kRc = TestCpuReaders()) {
     return kRc;
   }
   if (const int kRc = TestKill()) {

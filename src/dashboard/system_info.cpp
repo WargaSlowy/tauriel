@@ -408,6 +408,143 @@ std::string SystemInfo::GetKernel() {
   return info.release;
 }
 
+CpuStaticInfo SystemInfo::GetCpuStaticInfo() {
+  // Parsed once: /proc/cpuinfo never changes while the process runs.
+  static const CpuStaticInfo kInfo = [] {
+    CpuStaticInfo info;
+    std::ifstream cpuinfo("/proc/cpuinfo");
+    std::string line;
+    while (std::getline(cpuinfo, line)) {
+      const auto kColon = line.find(':');
+      if (kColon == std::string::npos) {
+        continue;
+      }
+      const std::string kValue = line.substr(kColon + 2);
+      if ((line.starts_with("model name") || line.starts_with("Hardware") ||
+           line.starts_with("Processor")) &&
+          info.model.empty()) {
+        info.model = kValue;  // ARM boards may lack "model name"
+      } else if (line.starts_with("vendor_id") && info.vendor.empty()) {
+        info.vendor = kValue;
+      }
+    }
+    if (info.vendor.empty()) {
+      info.vendor = "unknown";  // ARM: no vendor field, honest placeholder
+    }
+    struct utsname uname_info{};
+    if (uname(&uname_info) == 0) {
+      info.architecture = uname_info.machine;
+    }
+    std::ifstream freq("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq");
+    std::int64_t khz = 0;
+    if (freq >> khz && khz > 0) {
+      info.max_freq_mhz = khz / 1000;
+    }
+    return info;
+  }();
+  return kInfo;
+}
+
+std::vector<CpuTemperature> SystemInfo::GetCpuTemperature() {
+  std::vector<CpuTemperature> temps;
+  DIR* hwmon = opendir("/sys/class/hwmon");
+  if (hwmon == nullptr) {
+    return temps;
+  }
+  std::vector<std::string> chips;
+  for (dirent* entry = readdir(hwmon); entry != nullptr;
+       entry = readdir(hwmon)) {
+    if (entry->d_name[0] != '.') {
+      chips.emplace_back(entry->d_name);
+    }
+  }
+  closedir(hwmon);
+  std::ranges::sort(chips);
+
+  for (const std::string& chip : chips) {
+    const std::string kBase = "/sys/class/hwmon/" + chip;
+    DIR* dir = opendir(kBase.c_str());
+    if (dir == nullptr) {
+      continue;
+    }
+    std::vector<std::string> inputs;
+    for (dirent* entry = readdir(dir); entry != nullptr;
+         entry = readdir(dir)) {
+      const std::string kName = entry->d_name;
+      if (kName.starts_with("temp") && kName.ends_with("_input")) {
+        inputs.push_back(kName);
+      }
+    }
+    closedir(dir);
+    std::ranges::sort(inputs);
+
+    for (const std::string& file : inputs) {
+      std::string path = kBase;
+      path += '/';
+      path += file;
+      std::ifstream in(path);
+      double millideg = 0;
+      if (!(in >> millideg)) {
+        continue;
+      }
+      std::string label = chip;
+      std::string label_path = kBase;
+      label_path += '/';
+      label_path.append(file, 0, file.size() - 6);
+      label_path += "_label";
+      std::ifstream label_file(label_path);
+      std::string line;
+      if (std::getline(label_file, line) && !line.empty()) {
+        label = line;
+      }
+      temps.push_back({.label = label, .celsius = millideg / 1000.0});
+    }
+  }
+  return temps;
+}
+
+std::vector<double> SystemInfo::GetPerCoreFrequency() {
+  std::vector<double> freqs;
+  const std::int64_t kCores = sysconf(_SC_NPROCESSORS_ONLN);
+  if (kCores <= 0) {
+    return freqs;
+  }
+  for (std::int64_t core = 0; core < kCores; ++core) {
+    std::ifstream in("/sys/devices/system/cpu/cpu" + std::to_string(core) +
+                     "/cpufreq/scaling_cur_freq");
+    std::int64_t khz = 0;
+    if (!(in >> khz) || khz <= 0) {
+      // One core without cpufreq means the readout is unsupported: report
+      // nothing rather than a partial list or fake zeros.
+      freqs.clear();
+      return freqs;
+    }
+    freqs.push_back(static_cast<double>(khz) / 1000.0);
+  }
+  return freqs;
+}
+
+ThrottlingInfo SystemInfo::GetThrottling() {
+  ThrottlingInfo info;
+  const std::int64_t kCores = sysconf(_SC_NPROCESSORS_ONLN);
+  std::uint64_t total = 0;
+  bool found = false;
+  for (std::int64_t core = 0; core < kCores; ++core) {
+    std::ifstream in("/sys/devices/system/cpu/cpu" + std::to_string(core) +
+                     "/thermal_throttle/core_throttle_count");
+    std::uint64_t count = 0;
+    if (in >> count) {
+      found = true;
+      total += count;
+    }
+  }
+  if (found) {
+    info.available = true;
+    info.count = total;
+  }
+  return info;
+}
+
 DistroInfo SystemInfo::ParseOsRelease(const std::string& content) {
   DistroInfo distro;
   std::istringstream stream(content);

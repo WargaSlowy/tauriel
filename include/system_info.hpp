@@ -43,6 +43,23 @@ struct LoadAverage {
   double m15 = 0;
 };
 
+struct CpuStaticInfo {
+  std::string model;
+  std::string vendor;
+  std::string architecture;
+  std::int64_t max_freq_mhz = 0;  // 0 when cpufreq is unavailable
+};
+
+struct CpuTemperature {
+  std::string label;
+  double celsius = 0;
+};
+
+struct ThrottlingInfo {
+  bool available = false;
+  std::uint64_t count = 0;
+};
+
 struct DistroInfo {
   std::string id;
   std::string id_like;
@@ -105,6 +122,14 @@ class SystemInfo {
   static LoadAverage GetLoad();
   static std::string GetUptime();
   static std::string GetKernel();
+
+  // CPU sensor/info readers. Static info caches after the first parse;
+  // sensors return empty/unavailable (never fake numbers) when the
+  // hardware exposes no hwmon/cpufreq/thermal_throttle.
+  static CpuStaticInfo GetCpuStaticInfo();
+  static std::vector<CpuTemperature> GetCpuTemperature();
+  static std::vector<double> GetPerCoreFrequency();
+  static ThrottlingInfo GetThrottling();
 
   // Distro/package-manager detection: pure, no I/O.
   static DistroInfo ParseOsRelease(const std::string& content);

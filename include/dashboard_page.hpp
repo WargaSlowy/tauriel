@@ -28,6 +28,7 @@ class DashboardPage : public QWidget {
   void RefreshStorage();
   void RefreshNetwork();
   void RefreshDiskIo();
+  void ShowCpuDetail();
   [[nodiscard]] std::vector<std::vector<double>> BuildHeatCells(
       std::size_t rows) const;
   static void SetLegend(QLabel* label, double value);
@@ -43,6 +44,8 @@ class DashboardPage : public QWidget {
   int heat_tick_ = 0;
 
   QLabel* cpu_value_ = nullptr;
+  QLabel* cpu_temp_ = nullptr;
+  QLabel* cpu_throttle_ = nullptr;
   QLabel* mem_value_ = nullptr;
   QLabel* disk_value_ = nullptr;
   QLabel* load1_ = nullptr;
@@ -68,7 +71,6 @@ class DashboardPage : public QWidget {
   AreaChart* cpu_chart_ = nullptr;
   AreaChart* net_chart_ = nullptr;
   AreaChart* disk_chart_ = nullptr;
-  HeatmapGrid* mini_heat_ = nullptr;
   HeatmapGrid* core_heat_ = nullptr;
   DonutChart* donut_ = nullptr;
   HairBar* hair_ = nullptr;

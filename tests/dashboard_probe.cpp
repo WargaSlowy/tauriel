@@ -114,6 +114,11 @@ int main(int argc, char** argv) {
   for (QLabel* sub : kDashSubs) {
     CHECK(!sub->isVisible());
   }
+  // The CPU card's Detail button must survive compact mode.
+  auto* cpu_open =
+      dash->findChild<QPushButton*>(QStringLiteral("cpuDetailOpen"));
+  CHECK(cpu_open != nullptr);
+  CHECK(cpu_open->isVisible());
   // No sibling widgets overlap inside any card at 800x600.
   for (QWidget* card : dash->findChildren<QWidget*>(QStringLiteral("card"))) {
     const auto kids = card->findChildren<QWidget*>();
@@ -332,5 +337,42 @@ int main(int argc, char** argv) {
   CHECK(WIFSIGNALED(wstatus));
   CHECK(WTERMSIG(wstatus) == SIGTERM);
   kill(kWatchdog, SIGKILL);  // watchdog has nothing left to guard
+
+  // --- CPU detail dialog (dashboard page) ---
+  nav_dash->click();
+  app.processEvents();
+  CHECK(cpu_open->isVisible());
+  cpu_open->click();
+  auto* cpu_dialog = dash->findChild<QDialog*>(QStringLiteral("cpuDetail"));
+  CHECK(cpu_dialog != nullptr);
+  CHECK(cpu_dialog->isVisible());
+  auto* cpu_table =
+      cpu_dialog->findChild<QTableWidget*>(QStringLiteral("cpuDetailTable"));
+  CHECK(cpu_table != nullptr);
+  bool has_model = false;
+  for (int r = 0; r < cpu_table->rowCount(); ++r) {
+    QTableWidgetItem* field_cell = cpu_table->item(r, 0);
+    QTableWidgetItem* value_cell = cpu_table->item(r, 1);
+    if (field_cell != nullptr && value_cell != nullptr &&
+        field_cell->text() == QStringLiteral("Model") &&
+        !value_cell->text().isEmpty()) {
+      has_model = true;
+    }
+  }
+  CHECK(has_model);  // static CPU info is always present on Linux
+  auto* core_table =
+      cpu_dialog->findChild<QTableWidget*>(QStringLiteral("cpuCoreTable"));
+  CHECK(core_table != nullptr);
+  CHECK(core_table->rowCount() >= 1);  // per-core rows exist
+  if (argc > 3) {
+    cpu_dialog->grab().save(
+        QStringLiteral("/tmp/opencode/page-cpu-detail.png"));
+  }
+  auto* cpu_close =
+      cpu_dialog->findChild<QPushButton*>(QStringLiteral("cpuDetailClose"));
+  CHECK(cpu_close != nullptr);
+  cpu_close->click();
+  CHECK(!cpu_dialog->isVisible());
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   return 0;
 }
