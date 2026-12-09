@@ -17,10 +17,6 @@ namespace {
 using tauriel::DistroInfo;
 using tauriel::SystemInfo;
 
-// ---------------------------------------------------------------------------
-// Pure: no I/O, deterministic.
-// ---------------------------------------------------------------------------
-
 TEST(SelectPackageManager, FamilyMapping) {
   struct Case {
     std::string id;
@@ -116,11 +112,6 @@ TEST(ParseProcStat, NonNumericPpidDegradesToZero) {
   EXPECT_EQ(ps.stime, 200);
 }
 
-// ---------------------------------------------------------------------------
-// Delta/prime invariants: first sample after a (re)prime reports 0, later
-// samples are bounded. Never a since-boot accumulation.
-// ---------------------------------------------------------------------------
-
 TEST(StatefulCpu, FirstSampleIsZeroThenBounded) {
   tauriel::SystemInfo info;
   EXPECT_EQ(info.GetCpuUsage(), 0.0);
@@ -174,10 +165,6 @@ TEST(StatefulIo, RatesPrimeToZeroThenNonNegative) {
     EXPECT_EQ(kNetSecond.tx_mb_s, 0.0);
   }
 }
-
-// ---------------------------------------------------------------------------
-// Stateless readers: bounded, consistent, honest about absence.
-// ---------------------------------------------------------------------------
 
 TEST(MemoryUsage, PercentagesAreConsistent) {
   const tauriel::MemoryUsage m = SystemInfo::GetMemoryUsage();
@@ -235,10 +222,6 @@ TEST(Distro, DetectsToolAndPackages) {
   // Second call must hit the static cache, not re-run the query.
   EXPECT_EQ(SystemInfo::GetInstalledPackages().size(), pkgs.size());
 }
-
-// ---------------------------------------------------------------------------
-// /proc process readers: delta floor, identity, guards.
-// ---------------------------------------------------------------------------
 
 TEST(Processes, DeltaFloorUniquePidsAndSelf) {
   std::vector<tauriel::ProcessInfo> first = SystemInfo::GetProcesses();
@@ -309,11 +292,6 @@ TEST(Processes, DetailForSelfGoneAndKernelThread) {
   EXPECT_TRUE(found_self);
 }
 
-// ---------------------------------------------------------------------------
-// CPU sensors: static info caches, sensors may be absent (VM) and must
-// return empty/unavailable, never fake numbers.
-// ---------------------------------------------------------------------------
-
 TEST(CpuStaticInfo, ParsesValuesAndSkipsColonTerminatedLines) {
   // A colon as the last character (seen on CI runners' cpuinfo) must be
   // skipped, never a substr() out_of_range crash.
@@ -361,10 +339,6 @@ TEST(CpuReaders, StaticInfoCachesSensorsHonest) {
   EXPECT_EQ(SystemInfo::GetThrottling().available, throttle.available);
 }
 
-// ---------------------------------------------------------------------------
-// Kill: guard first, then real signals against forked children.
-// ---------------------------------------------------------------------------
-
 TEST(Kill, GuardsAndSignals) {
   // pid 0 would signal our own process group: the guard must refuse first.
   EXPECT_EQ(SystemInfo::KillProcess(0, SIGTERM), "pid invalid");
@@ -396,6 +370,49 @@ TEST(Kill, GuardsAndSignals) {
   ASSERT_EQ(waitpid(child2, &status, 0), child2);
   EXPECT_TRUE(WIFSIGNALED(status));
   EXPECT_EQ(WTERMSIG(status), SIGKILL);
+}
+
+TEST(GpuInfo, ParsesSysfsNumbers) {
+  EXPECT_DOUBLE_EQ(SystemInfo::ParseGpuNumber("42\n"), 42.0);
+  EXPECT_DOUBLE_EQ(SystemInfo::ParseGpuNumber("1900000000"), 1900000000.0);
+  // Absent/garbage content means "n/a", never a fabricated zero.
+  EXPECT_DOUBLE_EQ(SystemInfo::ParseGpuNumber(""), -1.0);
+  EXPECT_DOUBLE_EQ(SystemInfo::ParseGpuNumber("\n"), -1.0);
+  EXPECT_DOUBLE_EQ(SystemInfo::ParseGpuNumber("busy"), -1.0);
+}
+
+TEST(GpuInfo, RatioPercentFromByteCounts) {
+  EXPECT_DOUBLE_EQ(SystemInfo::ParseGpuRatio("536870912\n", "1073741824\n"),
+                   50.0);
+  // Zero/missing total would divide by zero: report n/a.
+  EXPECT_DOUBLE_EQ(SystemInfo::ParseGpuRatio("100", "0"), -1.0);
+  EXPECT_DOUBLE_EQ(SystemInfo::ParseGpuRatio("", "1073741824"), -1.0);
+  EXPECT_DOUBLE_EQ(SystemInfo::ParseGpuRatio("1", ""), -1.0);
+}
+
+TEST(GpuInfo, LiveReaderNeverFakes) {
+  const tauriel::GpuInfo gpu = SystemInfo::GetGpuInfo();
+  if (!gpu.available) {
+    // No sysfs gpu_busy_percent (e.g. Intel iGPU): everything is n/a.
+    EXPECT_DOUBLE_EQ(gpu.util_percent, -1.0);
+    EXPECT_TRUE(gpu.driver.empty());
+    return;
+  }
+  EXPECT_GE(gpu.util_percent, 0.0);
+  EXPECT_LE(gpu.util_percent, 100.0);
+  for (const double pct : {gpu.vram_percent, gpu.gtt_percent}) {
+    if (pct >= 0) {
+      EXPECT_GE(pct, 0.0);
+      EXPECT_LE(pct, 100.0);
+    }
+  }
+  if (gpu.temp_c >= 0) {
+    EXPECT_GT(gpu.temp_c, -50.0);
+    EXPECT_LT(gpu.temp_c, 150.0);
+  }
+  if (gpu.clock_mhz >= 0) {
+    EXPECT_GT(gpu.clock_mhz, 0.0);
+  }
 }
 
 }  // namespace

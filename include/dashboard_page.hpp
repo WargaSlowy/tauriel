@@ -27,10 +27,10 @@ class DashboardPage : public QWidget {
   void RefreshMemory();
   void RefreshStorage();
   void RefreshNetwork();
-  void RefreshDiskIo();
+  void RefreshGpu();
   void ShowCpuDetail();
-  [[nodiscard]] std::vector<std::vector<double>> BuildHeatCells(
-      std::size_t rows) const;
+  [[nodiscard]] static std::vector<std::vector<double>> BuildHeatCells(
+      const std::vector<std::vector<double>>& history, std::size_t rows);
   static void SetLegend(QLabel* label, double value);
 
   SystemInfo info_;
@@ -38,14 +38,18 @@ class DashboardPage : public QWidget {
   std::deque<double> cpu_history_;
   std::deque<double> net_rx_history_;
   std::deque<double> net_tx_history_;
-  std::deque<double> disk_read_history_;
-  std::deque<double> disk_write_history_;
   std::vector<std::vector<double>> core_history_;
+  std::vector<std::vector<double>> gpu_history_;
   int heat_tick_ = 0;
+  int gpu_heat_tick_ = 0;
 
   QLabel* cpu_value_ = nullptr;
   QLabel* cpu_temp_ = nullptr;
   QLabel* cpu_throttle_ = nullptr;
+  // Hidden at the 800x600 floor: the CPU card can't fit Temp/Throttle next to
+  // the DETAIL button; the detail dialog carries every sensor.
+  QLabel* cpu_temp_name_ = nullptr;
+  QLabel* cpu_throttle_name_ = nullptr;
   QLabel* mem_value_ = nullptr;
   QLabel* disk_value_ = nullptr;
   QLabel* load1_ = nullptr;
@@ -60,18 +64,22 @@ class DashboardPage : public QWidget {
   QLabel* storage_used_ = nullptr;
   QLabel* storage_free_ = nullptr;
   QLabel* storage_system_ = nullptr;
+  QLabel* storage_used_name_ = nullptr;
+  QLabel* storage_free_name_ = nullptr;
+  QLabel* storage_system_name_ = nullptr;
   QLabel* network_sub_ = nullptr;
   QLabel* rx_value_ = nullptr;
   QLabel* tx_value_ = nullptr;
-  QLabel* disk_sub_ = nullptr;
-  QLabel* read_value_ = nullptr;
-  QLabel* write_value_ = nullptr;
-  QLabel* util_value_ = nullptr;
+  QLabel* gpu_sub_ = nullptr;
+  QLabel* gpu_util_ = nullptr;
+  QLabel* gpu_vram_ = nullptr;
+  QLabel* gpu_temp_ = nullptr;
+  QLabel* gpu_clock_ = nullptr;
 
   AreaChart* cpu_chart_ = nullptr;
   AreaChart* net_chart_ = nullptr;
-  AreaChart* disk_chart_ = nullptr;
   HeatmapGrid* core_heat_ = nullptr;
+  HeatmapGrid* gpu_heat_ = nullptr;
   DonutChart* donut_ = nullptr;
   HairBar* hair_ = nullptr;
 };

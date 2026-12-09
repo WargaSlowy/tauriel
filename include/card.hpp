@@ -27,11 +27,11 @@ inline Card MakeCard(const QString& title, const QString& subtitle,
   auto* titles = new QVBoxLayout;
   titles->setSpacing(2);
 
-  auto* title_label = new QLabel(title);
+  auto* title_label = new QLabel(title.toUpper());
   title_label->setObjectName("cardTitle");
   titles->addWidget(title_label);
 
-  auto* sub_label = new QLabel(subtitle);
+  auto* sub_label = new QLabel(subtitle.toUpper());
   sub_label->setObjectName("cardSub");
   titles->addWidget(sub_label);
 

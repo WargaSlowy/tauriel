@@ -29,7 +29,7 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
   auto packages = MakeCard("Installed Packages", "…", this);
   pkg_filter_ = new QLineEdit;
   pkg_filter_->setObjectName("pkgFilter");
-  pkg_filter_->setPlaceholderText(QStringLiteral("filter packages…"));
+  pkg_filter_->setPlaceholderText(QStringLiteral("FILTER PACKAGES…"));
   packages.body->addWidget(pkg_filter_);
 
   pkg_table_ = new QTableWidget;
@@ -37,8 +37,8 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
   pkg_table_->setColumnCount(2);
   pkg_table_->setShowGrid(false);
   pkg_table_->setHorizontalHeaderLabels({
-      QStringLiteral("Name"),
-      QStringLiteral("Version"),
+      QStringLiteral("NAME"),
+      QStringLiteral("VERSION"),
   });
   pkg_table_->verticalHeader()->setVisible(false);
   pkg_table_->setAlternatingRowColors(true);
@@ -53,14 +53,15 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
   packages_ = SystemInfo::GetInstalledPackages();
   FillPackageTable(QString());
   if (packages_.empty()) {
-    packages.subtitle->setText(QStringLiteral("no package data"));
+    packages.subtitle->setText(QStringLiteral("no package data").toUpper());
   } else {
     const tauriel::DistroInfo kDistro = SystemInfo::GetDistro();
     packages.subtitle->setText(
         QStringLiteral("%1 packages · %2 · %3")
             .arg(packages_.size())
             .arg(QString::fromStdString(kDistro.pretty_name),
-                 QString::fromStdString(kDistro.package_tool)));
+                 QString::fromStdString(kDistro.package_tool))
+            .toUpper());
   }
   connect(pkg_filter_, &QLineEdit::textChanged, this,
           [this](const QString& text) { FillPackageTable(text); });
@@ -122,8 +123,8 @@ void AppsPage::ShowProcessDetail(int row) {
   table->setObjectName(QStringLiteral("procDetailTable"));
   table->setColumnCount(2);
   table->setHorizontalHeaderLabels({
-      QStringLiteral("Field"),
-      QStringLiteral("Value"),
+      QStringLiteral("FIELD"),
+      QStringLiteral("VALUE"),
   });
   table->setShowGrid(true);
   table->verticalHeader()->setVisible(false);
@@ -143,10 +144,10 @@ void AppsPage::ShowProcessDetail(int row) {
     table->setItem(kRow, 1, new QTableWidgetItem(value));
   };
 
-  add_row(QStringLiteral("Name"), QString::fromStdString(kInfo.name));
+  add_row(QStringLiteral("NAME"), QString::fromStdString(kInfo.name));
   add_row(QStringLiteral("PID"), QString::number(kInfo.pid));
   add_row(QStringLiteral("PPID"), QString::number(kInfo.ppid));
-  add_row(QStringLiteral("User"), QString::fromStdString(kInfo.user));
+  add_row(QStringLiteral("USER"), QString::fromStdString(kInfo.user));
   QString state_value;
   if (!kDetail.exists) {
     state_value = QStringLiteral("(gone)");
@@ -155,7 +156,7 @@ void AppsPage::ShowProcessDetail(int row) {
   } else {
     state_value = QString::fromStdString(kDetail.state);
   }
-  add_row(QStringLiteral("State"), state_value);
+  add_row(QStringLiteral("STATE"), state_value);
   add_row(QStringLiteral("CPU%"), QString::number(kInfo.cpu_percent, 'f', 1));
   add_row(QStringLiteral("MEM%"), QString::number(kInfo.mem_percent, 'f', 1));
   add_row(QStringLiteral("RSS"),
@@ -194,11 +195,11 @@ void AppsPage::ShowProcessDetail(int row) {
   main_layout->addWidget(status);
 
   auto* footer = new QHBoxLayout;
-  auto* sigterm = new QPushButton(QStringLiteral("Stop it"));
+  auto* sigterm = new QPushButton(QStringLiteral("STOP IT"));
   sigterm->setObjectName(QStringLiteral("procDetailSigterm"));
-  auto* sigkill = new QPushButton(QStringLiteral("Force kill"));
+  auto* sigkill = new QPushButton(QStringLiteral("FORCE KILL"));
   sigkill->setObjectName(QStringLiteral("procDetailSigkill"));
-  auto* close_btn = new QPushButton(QStringLiteral("Close"));
+  auto* close_btn = new QPushButton(QStringLiteral("CLOSE"));
   close_btn->setObjectName(QStringLiteral("procDetailClose"));
   connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
   footer->addWidget(sigterm);
@@ -215,14 +216,15 @@ void AppsPage::ShowProcessDetail(int row) {
         (kTerm ? QStringLiteral("Stop %1 (pid %2) with SIGTERM?")
                : QStringLiteral("Force kill %1 (pid %2) with SIGKILL?"))
             .arg(kName)
-            .arg(kPid);
+            .arg(kPid)
+            .toUpper();
     auto* box = new QMessageBox(QMessageBox::Warning,
-                                QStringLiteral("Are you sure?"), kConfirmText,
+                                QStringLiteral("ARE YOU SURE?"), kConfirmText,
                                 QMessageBox::Yes | QMessageBox::No, dialog);
     box->setObjectName(QStringLiteral("procKillConfirm"));
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setWindowModality(Qt::ApplicationModal);
-    // The Warning icon is amber, the only non-monochrome pixel allowed.
+    // No icon: the amber Warning glyph would break the EB palette.
     box->setIcon(QMessageBox::NoIcon);
     connect(box->button(QMessageBox::Yes), &QAbstractButton::clicked, dialog,
             [dialog, status, kPid, sig] {
@@ -230,8 +232,10 @@ void AppsPage::ShowProcessDetail(int row) {
               if (kError.empty()) {
                 dialog->close();
               } else {
-                status->setText(QString::fromUtf8(
-                    kError.data(), static_cast<qsizetype>(kError.size())));
+                status->setText(
+                    QString::fromUtf8(kError.data(),
+                                      static_cast<qsizetype>(kError.size()))
+                        .toUpper());
               }
             });
     box->show();

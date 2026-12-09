@@ -55,6 +55,18 @@ struct CpuTemperature {
   double celsius = 0;
 };
 
+// GPU sysfs snapshot (amdgpu). available = gpu_busy_percent exists;
+// -1 means the sensor file is absent (display "n/a", never fake).
+struct GpuInfo {
+  bool available = false;
+  double util_percent = -1;
+  double vram_percent = -1;
+  double gtt_percent = -1;
+  double temp_c = -1;
+  double clock_mhz = -1;
+  std::string driver;  // hwmon chip name, "" when unknown
+};
+
 struct ThrottlingInfo {
   bool available = false;
   std::uint64_t count = 0;
@@ -133,6 +145,14 @@ class SystemInfo {
   static std::vector<CpuTemperature> GetCpuTemperature();
   static std::vector<double> GetPerCoreFrequency();
   static ThrottlingInfo GetThrottling();
+
+  // GPU readers. GetGpuInfo scans /sys/class/drm/card*/device for
+  // gpu_busy_percent (amdgpu); ParseGpuNumber/ParseGpuRatio are pure
+  // sysfs-content parsers returning -1 for absent/garbage input.
+  static GpuInfo GetGpuInfo();
+  static double ParseGpuNumber(const std::string& content);
+  static double ParseGpuRatio(const std::string& used,
+                              const std::string& total);
 
   // Distro/package-manager detection: pure, no I/O.
   static DistroInfo ParseOsRelease(const std::string& content);

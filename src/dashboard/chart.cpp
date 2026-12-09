@@ -12,9 +12,12 @@ namespace tauriel {
 namespace {
 
 QColor Ramp(double value) {
-  // Greyscale ramp matching the mockup: near-black floor, white ceiling.
-  const int kLevel = 26 + static_cast<int>(std::clamp(value, 0.0, 1.0) * 206);
-  return {kLevel, kLevel, kLevel};
+  // EB palette ramp: panel floor to acid-green ceiling.
+  const double kT = std::clamp(value, 0.0, 1.0);
+  const auto kLerp = [kT](int from, int to) {
+    return static_cast<int>(from + (kT * (to - from)));
+  };
+  return {kLerp(0x23, 0x8c), kLerp(0x2a, 0xcf), kLerp(0x2d, 0x7e)};
 }
 
 }  // namespace
@@ -45,7 +48,7 @@ void AreaChart::paintEvent(QPaintEvent* event) {
 
   const QRectF kArea = rect().adjusted(2, 10, -2, -4);
 
-  painter.setPen(QPen(QColor("#1e1e1e"), 1));
+  painter.setPen(QPen(QColor("#2d3437"), 1));
   for (int i = 1; i <= 3; ++i) {
     const double kY = kArea.top() + (kArea.height() * i / 4.0);
     painter.drawLine(QPointF(kArea.left(), kY), QPointF(kArea.right(), kY));
@@ -76,11 +79,11 @@ void AreaChart::paintEvent(QPaintEvent* event) {
        << QPointF(line.first().x(), kArea.bottom());
 
   painter.setPen(Qt::NoPen);
-  painter.setBrush(QColor(255, 255, 255, 18));
+  painter.setBrush(QColor(0x8c, 0xcf, 0x7e, 36));
   painter.drawPolygon(fill);
 
   painter.setBrush(Qt::NoBrush);
-  painter.setPen(QPen(QColor("#e8e8e8"), 1.6));
+  painter.setPen(QPen(QColor("#8ccf7e"), 1.6));
   painter.drawPolyline(line);
 
   if (secondary_.size() >= 2) {
@@ -89,13 +92,13 @@ void AreaChart::paintEvent(QPaintEvent* event) {
     for (std::size_t i = 0; i < secondary_.size(); ++i) {
       second << QPointF(kXAt(i, secondary_.size()), kYFor(secondary_[i]));
     }
-    painter.setPen(QPen(QColor("#8a8a8a"), 1.3, Qt::DashLine));
+    painter.setPen(QPen(QColor("#b3b9b8"), 1.3, Qt::DashLine));
     painter.drawPolyline(second);
   }
 
   const double kCurrent = values_.back();
   const double kCurrentY = kYFor(kCurrent);
-  painter.setPen(QPen(QColor("#555555"), 1, Qt::DashLine));
+  painter.setPen(QPen(QColor("#404749"), 1, Qt::DashLine));
   painter.drawLine(QPointF(kArea.left(), kCurrentY),
                    QPointF(kArea.right(), kCurrentY));
 
@@ -108,10 +111,10 @@ void AreaChart::paintEvent(QPaintEvent* event) {
   const double kBadgeY = std::clamp(kCurrentY - kBadgeH - 6, kArea.top(),
                                     kArea.bottom() - kBadgeH);
 
-  painter.setPen(QPen(QColor("#333333")));
-  painter.setBrush(QColor("#1c1c1c"));
-  painter.drawRoundedRect(QRectF(kBadgeX, kBadgeY, kBadgeW, kBadgeH), 5, 5);
-  painter.setPen(QColor("#ededed"));
+  painter.setPen(QPen(QColor("#404749")));
+  painter.setBrush(QColor("#141b1e"));
+  painter.drawRect(QRectF(kBadgeX, kBadgeY, kBadgeW, kBadgeH));
+  painter.setPen(QColor("#8ccf7e"));
   painter.drawText(QRectF(kBadgeX, kBadgeY, kBadgeW, kBadgeH), Qt::AlignCenter,
                    kBadgeText);
 
@@ -149,14 +152,26 @@ void HeatmapGrid::paintEvent(QPaintEvent* event) {
   painter.setRenderHint(QPainter::Antialiasing);
   painter.setPen(Qt::NoPen);
 
-  for (int row = 0; std::cmp_less(row, cells_.size()); ++row) {
+  const int kCols = cells_.empty() ? 0 : static_cast<int>(cells_[0].size());
+  const int kRows = static_cast<int>(cells_.size());
+  if (kRows == 0 || kCols == 0 || width() <= 0 || height() <= 0) {
+    event->accept();
+    return;
+  }
+  // Scale cells to fill the whole widget so the last column always reaches the
+  // right edge (aligned with the axis "now" tick) instead of being clipped
+  // when the card is narrower than sizeHint.
+  const double kCellW = width() / static_cast<double>(kCols);
+  const double kCellH = height() / static_cast<double>(kRows);
+  for (int row = 0; row < kRows; ++row) {
     const auto& line = cells_[static_cast<std::size_t>(row)];
-    for (int col = 0; std::cmp_less(col, line.size()); ++col) {
-      const double kValue = line[static_cast<std::size_t>(col)];
-      const QRectF kRect(col * (cell_ + gap_), row * (cell_ + gap_), cell_,
-                         cell_);
-      painter.setBrush(kValue < 0 ? QColor("#161616") : Ramp(kValue));
-      painter.drawRoundedRect(kRect, 2, 2);
+    for (int col = 0; col < kCols; ++col) {
+      const double kValue = std::cmp_less(col, line.size())
+                                ? line[static_cast<std::size_t>(col)]
+                                : -1.0;
+      const QRectF kRect(col * kCellW, row * kCellH, kCellW, kCellH);
+      painter.setBrush(kValue < 0 ? QColor("#141b1e") : Ramp(kValue));
+      painter.drawRect(kRect);
     }
   }
   event->accept();
@@ -186,14 +201,14 @@ void DonutChart::paintEvent(QPaintEvent* event) {
   ring.moveCenter(QPointF(width() / 2.0, height() / 2.0));
 
   painter.setPen(Qt::NoPen);
-  painter.setBrush(QColor("#1c1c1c"));
+  painter.setBrush(QColor("#141b1e"));
   painter.drawEllipse(ring);
 
   const double kSpan = 360.0 * 16.0 * percent_ / 100.0;
-  painter.setPen(QPen(QColor("#e8e8e8"), 14, Qt::SolidLine, Qt::FlatCap));
+  painter.setPen(QPen(QColor("#8ccf7e"), 14, Qt::SolidLine, Qt::FlatCap));
   painter.drawArc(ring, 90 * 16, static_cast<int>(-kSpan));
 
-  painter.setPen(QColor("#ededed"));
+  painter.setPen(QColor("#dadada"));
   QFont font = painter.font();
   font.setPointSizeF(font.pointSizeF() * 1.4);
   font.setBold(true);
@@ -224,17 +239,17 @@ void HairBar::paintEvent(QPaintEvent* event) {
   for (int x = 0; x < width(); x += 5) {
     QColor color;
     if (x < kUsedW) {
-      color = QColor("#d8d8d8");
+      color = QColor("#8ccf7e");
     } else if (x < kUsedW + kCachedW) {
-      color = QColor("#6a6a6a");
+      color = QColor("#b3b9b8");
     } else {
-      color = QColor("#2a2a2a");
+      color = QColor("#2d3437");
     }
     painter.setBrush(color);
     painter.drawRect(QRectF(x, 0, 2, height() - 2));
   }
 
-  painter.setBrush(QColor("#333333"));
+  painter.setBrush(QColor("#141b1e"));
   painter.drawRect(QRectF(0, height() - 2, kWidthTotal, 2));
   event->accept();
 }

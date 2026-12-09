@@ -38,7 +38,7 @@ QLabel* AddStat(QHBoxLayout* row, const QString& key) {
   auto* column = new QVBoxLayout;
   column->setSpacing(2);
 
-  auto* label = new QLabel(key);
+  auto* label = new QLabel(key.toUpper());
   label->setObjectName("statKey");
   column->addWidget(label);
 
@@ -50,15 +50,20 @@ QLabel* AddStat(QHBoxLayout* row, const QString& key) {
   return value;
 }
 
-QLabel* AddLegendValue(QHBoxLayout* row, const QString& name) {
-  auto* label = new QLabel(name);
+QLabel* AddLegendValue(QHBoxLayout* row, const QString& name,
+                       QLabel** name_out = nullptr) {
+  auto* label = new QLabel(name.toUpper());
   label->setObjectName("legend");
+  label->setMinimumWidth(label->fontMetrics().horizontalAdvance(name));
   row->addWidget(label);
+  if (name_out != nullptr) {
+    *name_out = label;
+  }
 
   auto* value = new QLabel(QStringLiteral("0"));
   value->setObjectName("legendValue");
   row->addWidget(value);
-  row->addSpacing(12);
+  row->addSpacing(8);
   return value;
 }
 
@@ -89,6 +94,25 @@ void DashboardPage::SetCompact(bool compact) {
   for (QLabel* sub : kSubs) {
     sub->setVisible(!compact);
   }
+  // At the 800x600 floor the CPU and Storage cards can't fit their legend
+  // names next to the DETAIL button/donut, so hide them (compact drops
+  // secondary lines wholesale, same as cardSub). Values stay visible.
+  const bool kHideNames = compact;
+  auto set_vis = [&](QLabel* label, bool show) {
+    if (label != nullptr) {
+      label->setVisible(show);
+    }
+  };
+  set_vis(cpu_temp_name_, !kHideNames);
+  set_vis(cpu_throttle_name_, !kHideNames);
+  set_vis(cpu_temp_, !kHideNames);
+  set_vis(cpu_throttle_, !kHideNames);
+  set_vis(storage_used_name_, !kHideNames);
+  set_vis(storage_free_name_, !kHideNames);
+  set_vis(storage_system_name_, !kHideNames);
+  set_vis(storage_used_, !kHideNames);
+  set_vis(storage_free_, !kHideNames);
+  set_vis(storage_system_, !kHideNames);
 
   const auto kCards = findChildren<QWidget*>(QStringLiteral("card"));
   for (QWidget* card : kCards) {
@@ -109,9 +133,9 @@ void DashboardPage::SetCompact(bool compact) {
 
   cpu_chart_->SetMinHeight(compact ? 70 : 150);
   net_chart_->SetMinHeight(compact ? 70 : 110);
-  disk_chart_->SetMinHeight(compact ? 70 : 110);
 
   core_heat_->SetCellSize(compact ? 9 : 14, compact ? 2 : 3);
+  gpu_heat_->SetCellSize(compact ? 9 : 14, compact ? 2 : 3);
 
   hair_->setFixedHeight(compact ? 40 : 48);
 
@@ -123,7 +147,7 @@ void DashboardPage::Refresh() {
   RefreshMemory();
   RefreshStorage();
   RefreshNetwork();
-  RefreshDiskIo();
+  RefreshGpu();
 
   const LoadAverage kLoad = SystemInfo::GetLoad();
   SetLegend(load1_, kLoad.m1);
@@ -168,9 +192,11 @@ QGridLayout* DashboardPage::BuildMiddleRow() {
   auto* row = new QGridLayout;
   row->setHorizontalSpacing(14);
   row->setVerticalSpacing(14);
-  for (int column = 0; column < 3; ++column) {
-    row->setColumnStretch(column, 1);
-  }
+  row->setColumnStretch(0, 2);  // CPU card needs the width: its legend
+                                // (Temp, Throttle, DETAIL) must not clip
+                                // at the 800x600 floor.
+  row->setColumnStretch(1, 1);
+  row->setColumnStretch(2, 1);
 
   const tauriel::CpuStaticInfo kCpuInfo = SystemInfo::GetCpuStaticInfo();
   const QString kCpuSub =
@@ -183,12 +209,13 @@ QGridLayout* DashboardPage::BuildMiddleRow() {
   AddAxis(cpu_card.body, {"-4m", "-3m", "-2m", "-1m", "now"});
   auto* cpu_legend = new QHBoxLayout;
   cpu_legend->setSpacing(12);
-  cpu_temp_ = AddLegendValue(cpu_legend, "Temp");
-  cpu_throttle_ = AddLegendValue(cpu_legend, "Throttle");
+  cpu_temp_ = AddLegendValue(cpu_legend, "Temp", &cpu_temp_name_);
+  cpu_throttle_ = AddLegendValue(cpu_legend, "Throttle", &cpu_throttle_name_);
   cpu_legend->addStretch(1);
-  auto* cpu_detail = new QPushButton(QStringLiteral("Detail"));
+  auto* cpu_detail = new QPushButton(QStringLiteral("DETAIL"));
   cpu_detail->setObjectName(QStringLiteral("cpuDetailOpen"));
   cpu_detail->setCursor(Qt::PointingHandCursor);
+  cpu_detail->setMinimumWidth(cpu_detail->sizeHint().width());
   connect(cpu_detail, &QPushButton::clicked, this,
           &DashboardPage::ShowCpuDetail);
   cpu_legend->addWidget(cpu_detail);
@@ -221,9 +248,10 @@ QGridLayout* DashboardPage::BuildMiddleRow() {
   donut_row->addStretch(1);
   storage.body->addLayout(donut_row);
   auto* storage_legend = new QHBoxLayout;
-  storage_used_ = AddLegendValue(storage_legend, "Used");
-  storage_free_ = AddLegendValue(storage_legend, "Free");
-  storage_system_ = AddLegendValue(storage_legend, "System");
+  storage_used_ = AddLegendValue(storage_legend, "Used", &storage_used_name_);
+  storage_free_ = AddLegendValue(storage_legend, "Free", &storage_free_name_);
+  storage_system_ =
+      AddLegendValue(storage_legend, "System", &storage_system_name_);
   storage_legend->addStretch(1);
   storage.body->addLayout(storage_legend);
   row->addWidget(storage.widget, 0, 2);
@@ -250,18 +278,19 @@ QGridLayout* DashboardPage::BuildBottomRow() {
   network.body->addLayout(network_legend);
   row->addWidget(network.widget, 0, 0);
 
-  auto disk = MakeCard("Disk I/O", "", this);
-  disk_sub_ = disk.subtitle;
-  disk_chart_ = new AreaChart;
-  disk.body->addWidget(disk_chart_, 1);
-  AddAxis(disk.body, {"-1h", "-45m", "-30m", "-15m", "now"});
-  auto* disk_legend = new QHBoxLayout;
-  read_value_ = AddLegendValue(disk_legend, "Read");
-  write_value_ = AddLegendValue(disk_legend, "Write");
-  util_value_ = AddLegendValue(disk_legend, "Util");
-  disk_legend->addStretch(1);
-  disk.body->addLayout(disk_legend);
-  row->addWidget(disk.widget, 0, 1);
+  auto gpu = MakeCard("GPU", "", this);
+  gpu_sub_ = gpu.subtitle;
+  gpu_heat_ = new HeatmapGrid;
+  gpu.body->addWidget(gpu_heat_);
+  AddAxis(gpu.body, {"-4m", "-3m", "-2m", "-1m", "now"});
+  auto* gpu_legend = new QHBoxLayout;
+  gpu_util_ = AddLegendValue(gpu_legend, "UTIL");
+  gpu_vram_ = AddLegendValue(gpu_legend, "VRAM");
+  gpu_temp_ = AddLegendValue(gpu_legend, "TEMP");
+  gpu_clock_ = AddLegendValue(gpu_legend, "CLOCK");
+  gpu_legend->addStretch(1);
+  gpu.body->addLayout(gpu_legend);
+  row->addWidget(gpu.widget, 0, 1);
 
   return row;
 }
@@ -279,7 +308,7 @@ void DashboardPage::RefreshCpu() {
       core_history_.erase(core_history_.begin());
     }
   }
-  core_heat_->SetCells(BuildHeatCells(kCores.size()));
+  core_heat_->SetCells(BuildHeatCells(core_history_, kCores.size()));
 
   // First sensor only, value only (space at 800x600); the dialog carries
   // every sensor with its label.
@@ -294,12 +323,12 @@ void DashboardPage::RefreshCpu() {
 }
 
 [[nodiscard]] std::vector<std::vector<double>> DashboardPage::BuildHeatCells(
-    std::size_t rows) const {
+    const std::vector<std::vector<double>>& history, std::size_t rows) {
   std::vector<std::vector<double>> cells(rows,
                                          std::vector<double>(kHeatCols, -1.0));
-  const std::size_t kOffset = kHeatCols - core_history_.size();
-  for (std::size_t col = 0; col < core_history_.size(); ++col) {
-    const auto& sample = core_history_[col];
+  const std::size_t kOffset = kHeatCols - history.size();
+  for (std::size_t col = 0; col < history.size(); ++col) {
+    const auto& sample = history[col];
     for (std::size_t r = 0; r < rows && r < sample.size(); ++r) {
       cells[r][kOffset + col] = sample[r] / 100.0;
     }
@@ -318,7 +347,8 @@ void DashboardPage::RefreshMemory() {
       QStringLiteral("%1%").arg(kMem.swap_percent, 0, 'f', 1));
   memory_buffers_->setText(
       QStringLiteral("%1%").arg(kMem.buffers_percent, 0, 'f', 1));
-  memory_sub_->setText(QStringLiteral("%1 GB").arg(kMem.total_gb, 0, 'f', 0));
+  memory_sub_->setText(
+      QStringLiteral("%1 GB").arg(kMem.total_gb, 0, 'f', 0).toUpper());
   hair_->SetValues(kMem.used_percent / 100.0, kMem.cached_percent / 100.0,
                    kMem.free_percent / 100.0);
 }
@@ -338,7 +368,7 @@ void DashboardPage::RefreshStorage() {
 
 void DashboardPage::RefreshNetwork() {
   const NetRate kNet = info_.GetNetworkIo();
-  network_sub_->setText(QString::fromStdString(kNet.interface));
+  network_sub_->setText(QString::fromStdString(kNet.interface).toUpper());
   PushClamped(net_rx_history_, kNet.rx_mb_s);
   PushClamped(net_tx_history_, kNet.tx_mb_s);
   net_chart_->SetSeries(ToVector(net_rx_history_));
@@ -347,17 +377,36 @@ void DashboardPage::RefreshNetwork() {
   tx_value_->setText(QStringLiteral("%1 MB/s").arg(kNet.tx_mb_s, 0, 'f', 1));
 }
 
-void DashboardPage::RefreshDiskIo() {
-  const IoRate kIo = info_.GetDiskIo();
-  disk_sub_->setText(QString::fromStdString(kIo.device));
-  PushClamped(disk_read_history_, kIo.read_mb_s);
-  PushClamped(disk_write_history_, kIo.write_mb_s);
-  disk_chart_->SetSeries(ToVector(disk_read_history_));
-  disk_chart_->SetSecondarySeries(ToVector(disk_write_history_));
-  read_value_->setText(QStringLiteral("%1 MB/s").arg(kIo.read_mb_s, 0, 'f', 1));
-  write_value_->setText(
-      QStringLiteral("%1 MB/s").arg(kIo.write_mb_s, 0, 'f', 1));
-  util_value_->setText(QStringLiteral("%1%").arg(kIo.util_percent, 0, 'f', 0));
+void DashboardPage::RefreshGpu() {
+  const GpuInfo kGpu = SystemInfo::GetGpuInfo();
+  gpu_sub_->setText(kGpu.driver.empty()
+                        ? QStringLiteral("n/a")
+                        : QString::fromStdString(kGpu.driver).toUpper());
+  gpu_util_->setText(
+      kGpu.available ? QStringLiteral("%1%").arg(kGpu.util_percent, 0, 'f', 0)
+                     : QStringLiteral("n/a"));
+  gpu_vram_->setText(kGpu.vram_percent < 0 ? QStringLiteral("n/a")
+                                           : QStringLiteral("%1%").arg(
+                                                 kGpu.vram_percent, 0, 'f', 0));
+  gpu_temp_->setText(kGpu.temp_c < 0
+                         ? QStringLiteral("n/a")
+                         : QStringLiteral("%1°C").arg(kGpu.temp_c, 0, 'f', 0));
+  gpu_clock_->setText(kGpu.clock_mhz < 0 ? QStringLiteral("n/a")
+                                         : QStringLiteral("%1 MHz").arg(
+                                               kGpu.clock_mhz, 0, 'f', 0));
+
+  if (kGpu.available && gpu_heat_tick_++ % kHeatSampleEvery == 0) {
+    // -1 rows (absent vram/gtt sensors) stay n/a cells, never zero.
+    gpu_history_.push_back({
+        kGpu.util_percent,
+        kGpu.vram_percent,
+        kGpu.gtt_percent,
+    });
+    if (gpu_history_.size() > kHeatCols) {
+      gpu_history_.erase(gpu_history_.begin());
+    }
+  }
+  gpu_heat_->SetCells(BuildHeatCells(gpu_history_, 3));
 }
 
 void DashboardPage::SetLegend(QLabel* label, double value) {
@@ -386,8 +435,8 @@ void DashboardPage::ShowCpuDetail() {
   table->setObjectName(QStringLiteral("cpuDetailTable"));
   table->setColumnCount(2);
   table->setHorizontalHeaderLabels({
-      QStringLiteral("Field"),
-      QStringLiteral("Value"),
+      QStringLiteral("FIELD"),
+      QStringLiteral("VALUE"),
   });
   table->setShowGrid(true);
   table->verticalHeader()->setVisible(false);
@@ -406,11 +455,11 @@ void DashboardPage::ShowCpuDetail() {
     table->setItem(kRow, 1, new QTableWidgetItem(value));
   };
 
-  add_row(QStringLiteral("Model"), QString::fromStdString(kStatic.model));
-  add_row(QStringLiteral("Vendor"), QString::fromStdString(kStatic.vendor));
-  add_row(QStringLiteral("Architecture"),
+  add_row(QStringLiteral("MODEL"), QString::fromStdString(kStatic.model));
+  add_row(QStringLiteral("VENDOR"), QString::fromStdString(kStatic.vendor));
+  add_row(QStringLiteral("ARCHITECTURE"),
           QString::fromStdString(kStatic.architecture));
-  add_row(QStringLiteral("Max frequency"),
+  add_row(QStringLiteral("MAX FREQUENCY"),
           kStatic.max_freq_mhz > 0
               ? QStringLiteral("%1 MHz").arg(kStatic.max_freq_mhz)
               : QStringLiteral("(not available)"));
@@ -426,11 +475,11 @@ void DashboardPage::ShowCpuDetail() {
     }
     temp_value = parts.join(QStringLiteral(", "));
   }
-  add_row(QStringLiteral("Temperature"), temp_value);
-  add_row(QStringLiteral("Throttling"),
+  add_row(QStringLiteral("TEMPERATURE"), temp_value);
+  add_row(QStringLiteral("THROTTLING"),
           kThrottle.available ? QString::number(kThrottle.count)
                               : QStringLiteral("(not available)"));
-  add_row(QStringLiteral("Load (1m/5m/15m)"), QStringLiteral("%1 / %2 / %3")
+  add_row(QStringLiteral("LOAD (1M/5M/15M)"), QStringLiteral("%1 / %2 / %3")
                                                   .arg(kLoad.m1, 0, 'f', 2)
                                                   .arg(kLoad.m5, 0, 'f', 2)
                                                   .arg(kLoad.m15, 0, 'f', 2));
@@ -443,9 +492,9 @@ void DashboardPage::ShowCpuDetail() {
   core_table->setObjectName(QStringLiteral("cpuCoreTable"));
   core_table->setColumnCount(3);
   core_table->setHorizontalHeaderLabels({
-      QStringLiteral("Core"),
-      QStringLiteral("Usage"),
-      QStringLiteral("Frequency"),
+      QStringLiteral("CORE"),
+      QStringLiteral("USAGE"),
+      QStringLiteral("FREQUENCY"),
   });
   core_table->setShowGrid(true);
   core_table->verticalHeader()->setVisible(false);
@@ -460,7 +509,7 @@ void DashboardPage::ShowCpuDetail() {
     const int kRow = core_table->rowCount();
     core_table->insertRow(kRow);
     core_table->setItem(kRow, 0,
-                        new QTableWidgetItem(QStringLiteral("Core %1").arg(i)));
+                        new QTableWidgetItem(QStringLiteral("CORE %1").arg(i)));
     core_table->setItem(
         kRow, 1,
         new QTableWidgetItem(QStringLiteral("%1%").arg(kCores[i], 0, 'f', 1)));
@@ -473,7 +522,7 @@ void DashboardPage::ShowCpuDetail() {
   main_layout->addWidget(core_table, 1);
 
   auto* footer = new QHBoxLayout;
-  auto* close_btn = new QPushButton(QStringLiteral("Close"));
+  auto* close_btn = new QPushButton(QStringLiteral("CLOSE"));
   close_btn->setObjectName(QStringLiteral("cpuDetailClose"));
   connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
   footer->addStretch(1);

@@ -4,6 +4,8 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QPainter>
+#include <QPen>
 #include <QPixmap>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -28,6 +30,19 @@ QPixmap BrandPixmap(int size) {
                        Qt::SmoothTransformation);
 }
 
+// 16x16 hazard tape tile: dark 45-degree bands on acid green
+// (matches the reference site's .tape-stripe).
+QPixmap StripePixmap() {
+  QPixmap tile(16, 16);
+  tile.fill(QColor(QStringLiteral("#8ccf7e")));
+  QPainter painter(&tile);
+  painter.setPen(QPen(QColor(QStringLiteral("#141b1e")), 6));
+  painter.drawLine(0, 16, 16, 0);
+  painter.drawLine(0, 32, 16, 16);  // wrap copy: caps clipped corners
+  painter.drawLine(0, 0, 16, -16);  // wrap copy
+  return tile;
+}
+
 }  // namespace
 
 class Dashboard : public QWidget {
@@ -44,6 +59,15 @@ class Dashboard : public QWidget {
     root->setSpacing(14);
 
     root->addLayout(BuildHeader());
+
+    auto* stripe = new QWidget(this);
+    stripe->setObjectName(QStringLiteral("headerStripe"));
+    stripe->setFixedHeight(6);
+    stripe->setAutoFillBackground(true);
+    QPalette stripe_palette = stripe->palette();
+    stripe_palette.setBrush(QPalette::Window, StripePixmap());
+    stripe->setPalette(stripe_palette);
+    root->addWidget(stripe);
 
     stack_ = new QStackedWidget(this);
     dash_page_ = new DashboardPage;
@@ -100,16 +124,16 @@ class Dashboard : public QWidget {
     mark->setObjectName("brandMark");
     mark->setPixmap(BrandPixmap(20));
     brand->addWidget(mark);
-    auto* name = new QLabel(QStringLiteral("Tauriel"));
+    auto* name = new QLabel(QStringLiteral("TAURIEL"));
     name->setObjectName("brand");
     brand->addWidget(name);
     header->addLayout(brand);
 
     auto* nav = new QHBoxLayout;
     nav->setSpacing(22);
-    nav_dashboard_ = new QPushButton(QStringLiteral("Dashboard"));
+    nav_dashboard_ = new QPushButton(QStringLiteral("DASHBOARD"));
     nav_dashboard_->setObjectName("navOn");
-    nav_apps_ = new QPushButton(QStringLiteral("Apps"));
+    nav_apps_ = new QPushButton(QStringLiteral("APPS"));
     nav_apps_->setObjectName("navOff");
     for (QPushButton* nav_button : {nav_dashboard_, nav_apps_}) {
       nav_button->setCursor(Qt::PointingHandCursor);
@@ -152,7 +176,8 @@ class Dashboard : public QWidget {
 
     meta_->setText(QStringLiteral("UP %1\nkernel %2")
                        .arg(QString::fromStdString(SystemInfo::GetUptime()),
-                            QString::fromStdString(SystemInfo::GetKernel())));
+                            QString::fromStdString(SystemInfo::GetKernel()))
+                       .toUpper());
   }
 
   QLabel* meta_ = nullptr;

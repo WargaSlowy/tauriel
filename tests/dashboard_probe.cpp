@@ -9,6 +9,7 @@
 #include <QEvent>
 #include <QFile>
 #include <QFontDatabase>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -19,6 +20,7 @@
 #include <QThread>
 #include <csignal>
 
+#include "chart.hpp"
 #include "dashboard.hpp"
 
 #define CHECK(cond)                                                        \
@@ -101,6 +103,13 @@ int main(int argc, char** argv) {
   CHECK(dash->findChildren<QLabel*>(QStringLiteral("statValue")).size() >= 3);
   CHECK(dash->findChild<QLabel*>(QStringLiteral("axis")) != nullptr);
 
+  // Hazard tape strip sits under the header, thin enough never to crowd
+  // content at the 800x600 floor.
+  auto* stripe = dash->findChild<QWidget*>(QStringLiteral("headerStripe"));
+  CHECK(stripe != nullptr);
+  CHECK(stripe->isVisible());
+  CHECK(stripe->height() <= 8);
+
   CHECK(dash->minimumSize() == QSize(800, 600));
 
   auto* stack = dash->findChild<QStackedWidget*>();
@@ -119,6 +128,34 @@ int main(int argc, char** argv) {
       dash->findChild<QPushButton*>(QStringLiteral("cpuDetailOpen"));
   CHECK(cpu_open != nullptr);
   CHECK(cpu_open->isVisible());
+  // Compact must never clip text: legends keep their full advance width and
+  // the button keeps its sizeHint, or the label renders mid-word ("SYSTE").
+  bool fits = true;
+  for (QLabel* text : dash->findChildren<QLabel*>(QStringLiteral("legend"))) {
+    if (!text->isVisible()) {
+      continue;  // hidden at compact (secondary lines dropped wholesale)
+    }
+    fits = fits &&
+           text->width() >= text->fontMetrics().horizontalAdvance(text->text());
+  }
+  fits = fits && cpu_open->width() >= cpu_open->sizeHint().width();
+  // Heatmaps paint every column out to the right edge (axis "now"), not just
+  // up to sizeHint; an unpainted edge leaves the card background showing.
+  for (QWidget* widget : dash->findChildren<QWidget*>()) {
+    auto* heat = dynamic_cast<tauriel::HeatmapGrid*>(widget);
+    if (heat == nullptr) {
+      continue;
+    }
+    QImage img(heat->size(), QImage::Format_ARGB32);
+    img.fill(Qt::transparent);
+    heat->render(&img);
+    fits =
+        fits && qAlpha(img.pixel(heat->width() - 4, heat->height() - 2)) == 255;
+  }
+  CHECK(fits);
+  if (argc > 4) {
+    dash->grab().save(QString::fromLocal8Bit(argv[4]));
+  }
   // No sibling widgets overlap inside any card at 800x600.
   for (QWidget* card : dash->findChildren<QWidget*>(QStringLiteral("card"))) {
     const auto kids = card->findChildren<QWidget*>();
@@ -145,7 +182,6 @@ int main(int argc, char** argv) {
     dash->grab().save(QString::fromLocal8Bit(argv[1]));
   }
 
-  // --- page navigation ---
   auto* nav_dash = dash->findChild<QPushButton*>(QStringLiteral("navOn"));
   auto* nav_apps = dash->findChild<QPushButton*>(QStringLiteral("navOff"));
   CHECK(nav_dash != nullptr);
@@ -187,7 +223,6 @@ int main(int argc, char** argv) {
     dash->grab().save(QString::fromLocal8Bit(argv[2]));
   }
 
-  // --- process detail dialog ---
   const QString kPid0 = proc->item(0, 0)->text();
   proc->cellDoubleClicked(0,
                           0);  // signals are public in Qt6, handler runs inline
@@ -244,7 +279,6 @@ int main(int argc, char** argv) {
   CHECK(!dialog->isVisible());
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 
-  // --- kill flow: fork our own burner, watchdog bounds it to 30 s ---
   const pid_t kVictim = fork();
   if (kVictim == 0) {
     execlp("sh", "sh", "-c", "while :; do :; done",
@@ -337,7 +371,6 @@ int main(int argc, char** argv) {
   CHECK(WTERMSIG(wstatus) == SIGTERM);
   kill(kWatchdog, SIGKILL);  // watchdog has nothing left to guard
 
-  // --- CPU detail dialog (dashboard page) ---
   nav_dash->click();
   app.processEvents();
   CHECK(cpu_open->isVisible());
@@ -353,7 +386,7 @@ int main(int argc, char** argv) {
     QTableWidgetItem* field_cell = cpu_table->item(r, 0);
     QTableWidgetItem* value_cell = cpu_table->item(r, 1);
     if (field_cell != nullptr && value_cell != nullptr &&
-        field_cell->text() == QStringLiteral("Model") &&
+        field_cell->text() == QStringLiteral("MODEL") &&
         !value_cell->text().isEmpty()) {
       has_model = true;
     }
