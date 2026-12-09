@@ -190,11 +190,15 @@ TEST(DiskUsage, RootSplitAddsUpAndBadPathIsZero) {
   EXPECT_GE(root.system_percent, 0.0);
   EXPECT_NEAR(root.used_percent + root.free_percent + root.system_percent,
               100.0, 0.5);
+  EXPECT_FALSE(root.fstype.empty());
+  EXPECT_GE(root.total_gb, 0);
 
   const tauriel::DiskUsage bad = SystemInfo::GetDiskUsage("/no/such/path");
   EXPECT_EQ(bad.used_percent, 0.0);
   EXPECT_EQ(bad.free_percent, 0.0);
   EXPECT_EQ(bad.system_percent, 0.0);
+  EXPECT_EQ(bad.fstype, "n/a");
+  EXPECT_EQ(bad.total_gb, 0);
 }
 
 TEST(KernelReaders, UptimeLoadAndKernelPresent) {

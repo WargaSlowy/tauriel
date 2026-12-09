@@ -354,7 +354,47 @@ DiskUsage SystemInfo::GetDiskUsage(const std::string& path) {
   usage.used_percent = 100.0 * kUsed / kBlocks;
   usage.free_percent = 100.0 * kUserFree / kBlocks;
   usage.system_percent = 100.0 * kReserved / kBlocks;
+
+  // Total size in GB from block count * block size.
+  usage.total_gb =
+      static_cast<std::int64_t>((kBlocks * static_cast<double>(fs.f_frsize)) /
+                                (1024.0 * 1024.0 * 1024.0));
+
+  // Filesystem type via /proc/mounts lookup.
+  usage.fstype = FilesystemType(path);
+  if (usage.fstype.empty()) {
+    usage.fstype = "n/a";
+  }
+
   return usage;
+}
+
+std::string SystemInfo::FilesystemType(const std::string& path) {
+  // Resolve the mount point for this path by scanning /proc/mounts. The
+  // longest matching mount prefix wins (nested mounts shadow their parent).
+  std::string best_mount;
+  std::string best_type;
+  std::ifstream mounts("/proc/mounts");
+  std::string line;
+  while (std::getline(mounts, line)) {
+    std::istringstream ss(line);
+    std::string device;
+    std::string mount;
+    std::string fstype;
+    if (!(ss >> device >> mount >> fstype)) {
+      continue;
+    }
+    // path must be under this mount: exact match or mount is a prefix followed
+    // by '/'. Skip "/" special-cased as prefix of everything.
+    bool matches = (path == mount) ||
+                   (path.size() > mount.size() && path.starts_with(mount) &&
+                    path[mount.size()] == '/');
+    if (matches && mount.size() > best_mount.size()) {
+      best_mount = mount;
+      best_type = fstype;
+    }
+  }
+  return best_type;
 }
 
 IoRate SystemInfo::GetDiskIo() {

@@ -281,6 +281,13 @@ QGridLayout* DashboardPage::BuildMiddleRow() {
   donut_row->addWidget(donut_);
   donut_row->addStretch(1);
   storage.body->addLayout(donut_row);
+  auto* storage_stats = new QHBoxLayout;
+  storage_stats->setSpacing(14);
+  disk_total_value_ = AddStat(storage_stats, "Total GB");
+  disk_used_value_ = AddStat(storage_stats, "Used GB");
+  disk_free_value_ = AddStat(storage_stats, "Free GB");
+  disk_type_value_ = AddStat(storage_stats, "Type");
+  storage.body->addLayout(storage_stats);
   auto* storage_legend = new QHBoxLayout;
   storage_used_ = AddLegendValue(storage_legend, "Used", &storage_used_name_);
   storage_free_ = AddLegendValue(storage_legend, "Free", &storage_free_name_);
@@ -307,8 +314,8 @@ QGridLayout* DashboardPage::BuildBottomRow() {
   network.body->addWidget(net_chart_, 1);
   AddAxis(network.body, {"-1h", "-45m", "-30m", "-15m", "now"});
   auto* network_legend = new QHBoxLayout;
-  rx_value_ = AddLegendValue(network_legend, "RX");
-  tx_value_ = AddLegendValue(network_legend, "TX");
+  rx_value_ = AddLegendValue(network_legend, "Download");
+  tx_value_ = AddLegendValue(network_legend, "Upload");
   network_legend->addStretch(1);
   network.body->addLayout(network_legend);
   row->addWidget(network.widget, 0, 0);
@@ -425,6 +432,22 @@ void DashboardPage::RefreshStorage() {
       QStringLiteral("%1%").arg(kDisk.free_percent, 0, 'f', 1));
   storage_system_->setText(
       QStringLiteral("%1%").arg(kDisk.system_percent, 0, 'f', 1));
+  disk_total_value_->setText(kDisk.total_gb > 0
+                                 ? QString::number(kDisk.total_gb)
+                                 : QStringLiteral("n/a"));
+  disk_used_value_->setText(
+      kDisk.total_gb > 0 ? QStringLiteral("%1 GB").arg(
+                               kDisk.used_percent *
+                                   static_cast<double>(kDisk.total_gb) / 100.0,
+                               0, 'f', 1)
+                         : QStringLiteral("n/a"));
+  disk_free_value_->setText(
+      kDisk.total_gb > 0 ? QStringLiteral("%1 GB").arg(
+                               kDisk.free_percent *
+                                   static_cast<double>(kDisk.total_gb) / 100.0,
+                               0, 'f', 1)
+                         : QStringLiteral("n/a"));
+  disk_type_value_->setText(QString::fromStdString(kDisk.fstype));
 }
 
 void DashboardPage::RefreshNetwork() {

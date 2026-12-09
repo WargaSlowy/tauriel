@@ -22,6 +22,8 @@ struct DiskUsage {
   double used_percent = 0;
   double free_percent = 0;
   double system_percent = 0;
+  std::string fstype = "n/a";  // filesystem type, "n/a" when unreadable
+  std::int64_t total_gb = 0;
 };
 
 struct IoRate {
@@ -211,6 +213,9 @@ class SystemInfo {
   };
 
   static CpuJiffies ParseCpuLine(const std::string& line);
+
+  // Longest matching /proc/mounts prefix for path; empty when unreadable.
+  static std::string FilesystemType(const std::string& path);
 
   CpuJiffies previous_{};
   std::vector<CpuJiffies> previous_cores_;

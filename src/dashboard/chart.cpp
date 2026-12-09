@@ -87,13 +87,20 @@ void AreaChart::paintEvent(QPaintEvent* event) {
   painter.drawPolyline(line);
 
   if (secondary_.size() >= 2) {
-    QPolygonF second;
-    second.reserve(static_cast<int>(secondary_.size()));
+    QPolygonF second_line;
+    second_line.reserve(static_cast<int>(secondary_.size()));
     for (std::size_t i = 0; i < secondary_.size(); ++i) {
-      second << QPointF(kXAt(i, secondary_.size()), kYFor(secondary_[i]));
+      second_line << QPointF(kXAt(i, secondary_.size()), kYFor(secondary_[i]));
     }
+    QPolygonF second_fill = second_line;
+    second_fill << QPointF(second_line.last().x(), kArea.bottom())
+                << QPointF(second_line.first().x(), kArea.bottom());
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(0xb3, 0xb9, 0xb8, 24));
+    painter.drawPolygon(second_fill);
+    painter.setBrush(Qt::NoBrush);
     painter.setPen(QPen(QColor("#b3b9b8"), 1.3, Qt::DashLine));
-    painter.drawPolyline(second);
+    painter.drawPolyline(second_line);
   }
 
   const double kCurrent = values_.back();

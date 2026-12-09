@@ -70,6 +70,10 @@ class DashboardPage : public QWidget {
   QLabel* storage_used_name_ = nullptr;
   QLabel* storage_free_name_ = nullptr;
   QLabel* storage_system_name_ = nullptr;
+  QLabel* disk_total_value_ = nullptr;
+  QLabel* disk_used_value_ = nullptr;
+  QLabel* disk_free_value_ = nullptr;
+  QLabel* disk_type_value_ = nullptr;
   QLabel* network_sub_ = nullptr;
   QLabel* rx_value_ = nullptr;
   QLabel* tx_value_ = nullptr;
