@@ -518,6 +518,8 @@ CpuStaticInfo SystemInfo::ParseCpuInfo(const std::string& content) {
       info.model = kValue;  // ARM boards may lack "model name"
     } else if (line.starts_with("vendor_id") && info.vendor.empty()) {
       info.vendor = kValue;
+    } else if (line.starts_with("processor")) {
+      ++info.core_count;  // count logical cores
     }
   }
   if (info.vendor.empty()) {
@@ -792,6 +794,18 @@ DistroInfo SystemInfo::GetDistro() {
   DistroInfo distro = ParseOsRelease(buffer.str());
   distro.package_tool = SelectPackageManager(distro.id, distro.id_like);
   return distro;
+}
+
+std::string SystemInfo::GetShell() {
+  const char* shell = std::getenv("SHELL");
+  if (shell == nullptr || shell[0] == '\0') {
+    return "n/a";
+  }
+  // Return basename only: "/usr/bin/bash" -> "bash"
+  std::string_view path(shell);
+  const auto kSlash = path.find_last_of('/');
+  return std::string(kSlash != std::string_view::npos ? path.substr(kSlash + 1)
+                                                      : path);
 }
 
 std::vector<PackageInfo> SystemInfo::GetInstalledPackages() {
