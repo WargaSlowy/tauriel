@@ -48,6 +48,7 @@ struct CpuStaticInfo {
   std::string vendor;
   std::string architecture;
   std::int64_t max_freq_mhz = 0;  // 0 when cpufreq is unavailable
+  std::int64_t core_count = 0;    // 0 when /proc/cpuinfo is unreadable
 };
 
 struct CpuTemperature {
@@ -171,6 +172,9 @@ class SystemInfo {
 
   // Distro info from /etc/os-release with package_tool filled in.
   static DistroInfo GetDistro();
+  // User's shell from $SHELL env var, basename only (e.g. "bash", "zsh").
+  // Returns "n/a" when unset or unreadable.
+  static std::string GetShell();
   // All installed packages via the distro's package tool; cached after the
   // first call, empty when the tool is unknown or the query fails.
   static std::vector<PackageInfo> GetInstalledPackages();

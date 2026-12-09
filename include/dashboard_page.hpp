@@ -28,6 +28,7 @@ class DashboardPage : public QWidget {
   void RefreshStorage();
   void RefreshNetwork();
   void RefreshGpu();
+  void RefreshSystem();
   void ShowCpuDetail();
   [[nodiscard]] static std::vector<std::vector<double>> BuildHeatCells(
       const std::vector<std::vector<double>>& history, std::size_t rows);
@@ -46,10 +47,12 @@ class DashboardPage : public QWidget {
   QLabel* cpu_value_ = nullptr;
   QLabel* cpu_temp_ = nullptr;
   QLabel* cpu_throttle_ = nullptr;
+  QLabel* cpu_freq_ = nullptr;
   // Hidden at the 800x600 floor: the CPU card can't fit Temp/Throttle next to
   // the DETAIL button; the detail dialog carries every sensor.
   QLabel* cpu_temp_name_ = nullptr;
   QLabel* cpu_throttle_name_ = nullptr;
+  QLabel* cpu_freq_name_ = nullptr;
   QLabel* mem_value_ = nullptr;
   QLabel* disk_value_ = nullptr;
   QLabel* load1_ = nullptr;
@@ -70,11 +73,21 @@ class DashboardPage : public QWidget {
   QLabel* network_sub_ = nullptr;
   QLabel* rx_value_ = nullptr;
   QLabel* tx_value_ = nullptr;
+  QLabel* system_sub_ = nullptr;
+  QLabel* distro_value_ = nullptr;
+  QLabel* packages_value_ = nullptr;
+  QLabel* kernel_value_ = nullptr;
+  QLabel* arch_value_ = nullptr;
+  QLabel* shell_value_ = nullptr;
   QLabel* gpu_sub_ = nullptr;
   QLabel* gpu_util_ = nullptr;
   QLabel* gpu_vram_ = nullptr;
   QLabel* gpu_temp_ = nullptr;
   QLabel* gpu_clock_ = nullptr;
+  QLabel* gpu_util_name_ = nullptr;
+  QLabel* gpu_vram_name_ = nullptr;
+  QLabel* gpu_temp_name_ = nullptr;
+  QLabel* gpu_clock_name_ = nullptr;
 
   AreaChart* cpu_chart_ = nullptr;
   AreaChart* net_chart_ = nullptr;

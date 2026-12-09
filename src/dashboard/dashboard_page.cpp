@@ -50,6 +50,22 @@ QLabel* AddStat(QHBoxLayout* row, const QString& key) {
   return value;
 }
 
+QLabel* AddStat(QGridLayout* grid, const QString& key, int r, int c) {
+  auto* column = new QVBoxLayout;
+  column->setSpacing(2);
+
+  auto* label = new QLabel(key.toUpper());
+  label->setObjectName("statKey");
+  column->addWidget(label);
+
+  auto* value = new QLabel(QStringLiteral("n/a"));
+  value->setObjectName("statValue");
+  column->addWidget(value);
+
+  grid->addLayout(column, r, c);
+  return value;
+}
+
 QLabel* AddLegendValue(QHBoxLayout* row, const QString& name,
                        QLabel** name_out = nullptr) {
   auto* label = new QLabel(name.toUpper());
@@ -107,6 +123,16 @@ void DashboardPage::SetCompact(bool compact) {
   set_vis(cpu_throttle_name_, !kHideNames);
   set_vis(cpu_temp_, !kHideNames);
   set_vis(cpu_throttle_, !kHideNames);
+  set_vis(cpu_freq_name_, !kHideNames);
+  set_vis(cpu_freq_, !kHideNames);
+  set_vis(gpu_util_name_, !kHideNames);
+  set_vis(gpu_vram_name_, !kHideNames);
+  set_vis(gpu_temp_name_, !kHideNames);
+  set_vis(gpu_clock_name_, !kHideNames);
+  set_vis(gpu_util_, !kHideNames);
+  set_vis(gpu_vram_, !kHideNames);
+  set_vis(gpu_temp_, !kHideNames);
+  set_vis(gpu_clock_, !kHideNames);
   set_vis(storage_used_name_, !kHideNames);
   set_vis(storage_free_name_, !kHideNames);
   set_vis(storage_system_name_, !kHideNames);
@@ -147,6 +173,7 @@ void DashboardPage::Refresh() {
   RefreshMemory();
   RefreshStorage();
   RefreshNetwork();
+  RefreshSystem();
   RefreshGpu();
 
   const LoadAverage kLoad = SystemInfo::GetLoad();
@@ -199,11 +226,17 @@ QGridLayout* DashboardPage::BuildMiddleRow() {
   row->setColumnStretch(2, 1);
 
   const tauriel::CpuStaticInfo kCpuInfo = SystemInfo::GetCpuStaticInfo();
-  const QString kCpuSub =
-      kCpuInfo.max_freq_mhz > 0
-          ? QStringLiteral("max %1 MHz").arg(kCpuInfo.max_freq_mhz)
-          : QStringLiteral("n/a");
-  auto cpu_card = MakeCard("CPU", kCpuSub, this);
+  QString cpu_sub;
+  if (kCpuInfo.core_count > 0 && kCpuInfo.max_freq_mhz > 0) {
+    cpu_sub = QStringLiteral("%1 CORE · MAX %2 MHZ")
+                  .arg(kCpuInfo.core_count)
+                  .arg(kCpuInfo.max_freq_mhz);
+  } else if (kCpuInfo.core_count > 0) {
+    cpu_sub = QStringLiteral("%1 CORE").arg(kCpuInfo.core_count);
+  } else {
+    cpu_sub = QStringLiteral("n/a");
+  }
+  auto cpu_card = MakeCard("CPU", cpu_sub, this);
   core_heat_ = new HeatmapGrid;
   cpu_card.body->addWidget(core_heat_);
   AddAxis(cpu_card.body, {"-4m", "-3m", "-2m", "-1m", "now"});
@@ -211,6 +244,7 @@ QGridLayout* DashboardPage::BuildMiddleRow() {
   cpu_legend->setSpacing(12);
   cpu_temp_ = AddLegendValue(cpu_legend, "Temp", &cpu_temp_name_);
   cpu_throttle_ = AddLegendValue(cpu_legend, "Throttle", &cpu_throttle_name_);
+  cpu_freq_ = AddLegendValue(cpu_legend, "Freq", &cpu_freq_name_);
   cpu_legend->addStretch(1);
   auto* cpu_detail = new QPushButton(QStringLiteral("DETAIL"));
   cpu_detail->setObjectName(QStringLiteral("cpuDetailOpen"));
@@ -265,6 +299,7 @@ QGridLayout* DashboardPage::BuildBottomRow() {
   row->setVerticalSpacing(14);
   row->setColumnStretch(0, 1);
   row->setColumnStretch(1, 1);
+  row->setColumnStretch(2, 1);
 
   auto network = MakeCard("Network I/O", "", this);
   network_sub_ = network.subtitle;
@@ -278,19 +313,32 @@ QGridLayout* DashboardPage::BuildBottomRow() {
   network.body->addLayout(network_legend);
   row->addWidget(network.widget, 0, 0);
 
+  auto system = MakeCard("System Info", "", this);
+  system_sub_ = system.subtitle;
+  auto* system_grid = new QGridLayout;
+  system_grid->setSpacing(14);
+  system_grid->setHorizontalSpacing(20);
+  distro_value_ = AddStat(system_grid, "Distro", 0, 0);
+  packages_value_ = AddStat(system_grid, "Packages", 0, 1);
+  kernel_value_ = AddStat(system_grid, "Kernel", 0, 2);
+  arch_value_ = AddStat(system_grid, "Arch", 1, 0);
+  shell_value_ = AddStat(system_grid, "Shell", 1, 1);
+  system.body->addLayout(system_grid);
+  row->addWidget(system.widget, 0, 1);
+
   auto gpu = MakeCard("GPU", "", this);
   gpu_sub_ = gpu.subtitle;
   gpu_heat_ = new HeatmapGrid;
   gpu.body->addWidget(gpu_heat_);
   AddAxis(gpu.body, {"-4m", "-3m", "-2m", "-1m", "now"});
   auto* gpu_legend = new QHBoxLayout;
-  gpu_util_ = AddLegendValue(gpu_legend, "UTIL");
-  gpu_vram_ = AddLegendValue(gpu_legend, "VRAM");
-  gpu_temp_ = AddLegendValue(gpu_legend, "TEMP");
-  gpu_clock_ = AddLegendValue(gpu_legend, "CLOCK");
+  gpu_util_ = AddLegendValue(gpu_legend, "UTIL", &gpu_util_name_);
+  gpu_vram_ = AddLegendValue(gpu_legend, "VRAM", &gpu_vram_name_);
+  gpu_temp_ = AddLegendValue(gpu_legend, "TEMP", &gpu_temp_name_);
+  gpu_clock_ = AddLegendValue(gpu_legend, "CLOCK", &gpu_clock_name_);
   gpu_legend->addStretch(1);
   gpu.body->addLayout(gpu_legend);
-  row->addWidget(gpu.widget, 0, 1);
+  row->addWidget(gpu.widget, 0, 2);
 
   return row;
 }
@@ -320,6 +368,19 @@ void DashboardPage::RefreshCpu() {
   const tauriel::ThrottlingInfo kThrottle = SystemInfo::GetThrottling();
   cpu_throttle_->setText(kThrottle.available ? QString::number(kThrottle.count)
                                              : QStringLiteral("n/a"));
+  // Current CPU frequency: average of per-core scaling_cur_freq, "n/a" when
+  // cpufreq is unavailable on any core (honest, never faked).
+  const std::vector<double> kFreqs = SystemInfo::GetPerCoreFrequency();
+  if (!kFreqs.empty()) {
+    double sum = 0;
+    for (double f : kFreqs) {
+      sum += f;
+    }
+    cpu_freq_->setText(QStringLiteral("%1 MHz").arg(
+        sum / static_cast<double>(kFreqs.size()), 0, 'f', 0));
+  } else {
+    cpu_freq_->setText(QStringLiteral("n/a"));
+  }
 }
 
 [[nodiscard]] std::vector<std::vector<double>> DashboardPage::BuildHeatCells(
@@ -375,6 +436,28 @@ void DashboardPage::RefreshNetwork() {
   net_chart_->SetSecondarySeries(ToVector(net_tx_history_));
   rx_value_->setText(QStringLiteral("%1 MB/s").arg(kNet.rx_mb_s, 0, 'f', 1));
   tx_value_->setText(QStringLiteral("%1 MB/s").arg(kNet.tx_mb_s, 0, 'f', 1));
+}
+
+void DashboardPage::RefreshSystem() {
+  const tauriel::DistroInfo kDistro = SystemInfo::GetDistro();
+  const std::vector<tauriel::PackageInfo> kPackages =
+      SystemInfo::GetInstalledPackages();
+  const tauriel::CpuStaticInfo kCpu = SystemInfo::GetCpuStaticInfo();
+  const std::string kKernel = SystemInfo::GetKernel();
+  const std::string kShell = SystemInfo::GetShell();
+  system_sub_->setText(QStringLiteral("%1 · %2")
+                           .arg(QString::fromStdString(kDistro.package_tool),
+                                QString::number(kPackages.size()))
+                           .toUpper());
+  distro_value_->setText(QString::fromStdString(
+      kDistro.pretty_name.empty() ? kDistro.id : kDistro.pretty_name));
+  packages_value_->setText(QString::number(kPackages.size()));
+  kernel_value_->setText(kKernel.empty() ? QStringLiteral("n/a")
+                                         : QString::fromStdString(kKernel));
+  arch_value_->setText(kCpu.architecture.empty()
+                           ? QStringLiteral("n/a")
+                           : QString::fromStdString(kCpu.architecture));
+  shell_value_->setText(QString::fromStdString(kShell));
 }
 
 void DashboardPage::RefreshGpu() {

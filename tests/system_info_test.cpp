@@ -311,6 +311,29 @@ TEST(CpuStaticInfo, MissingVendorIsUnknown) {
   EXPECT_EQ(info.vendor, "unknown");
 }
 
+TEST(CpuStaticInfo, CountsLogicalCores) {
+  const tauriel::CpuStaticInfo info = SystemInfo::ParseCpuInfo(
+      "processor\t: 0\n"
+      "model name\t: Test CPU\n"
+      "processor\t: 1\n"
+      "processor\t: 2\n"
+      "processor\t: 3\n");
+  EXPECT_EQ(info.core_count, 4);
+}
+
+TEST(CpuStaticInfo, ZeroCoresWhenNoProcessorLines) {
+  const tauriel::CpuStaticInfo info =
+      SystemInfo::ParseCpuInfo("model name : Test CPU\n");
+  EXPECT_EQ(info.core_count, 0);
+}
+
+TEST(SystemReaders, ShellFromEnvOrNA) {
+  const std::string shell = SystemInfo::GetShell();
+  // Either a basename from $SHELL or "n/a" when unset.
+  EXPECT_FALSE(shell.empty());
+  EXPECT_EQ(shell.find('/'), std::string::npos);  // basename only
+}
+
 TEST(CpuReaders, StaticInfoCachesSensorsHonest) {
   const tauriel::CpuStaticInfo cpu = SystemInfo::GetCpuStaticInfo();
   EXPECT_FALSE(cpu.model.empty());
