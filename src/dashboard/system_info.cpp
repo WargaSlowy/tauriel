@@ -26,6 +26,28 @@ constexpr double kBytesPerGiB = 1024.0 * 1024.0 * 1024.0;
 constexpr double kBytesPerMb = 1024.0 * 1024.0;
 constexpr double kSectorBytes = 512.0;
 
+std::string TrimStr(std::string s) {
+  while (!s.empty() &&
+         std::isspace(static_cast<unsigned char>(s.back())) != 0) {
+    s.pop_back();
+  }
+  while (!s.empty() &&
+         std::isspace(static_cast<unsigned char>(s.front())) != 0) {
+    s.erase(s.begin());
+  }
+  return s;
+}
+
+std::string LowerStr(const std::string& s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char c : s) {
+    out.push_back(
+        static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  }
+  return out;
+}
+
 // Whole-disk names: sda, vda, nvme0n1, mmcblk0. Partitions (sda1, nvme0n1p1)
 // and pseudo devices (loop, ram, dm-, zram) are rejected.
 bool IsWholeDisk(const std::string& name) {
@@ -777,6 +799,108 @@ std::vector<PackageInfo> SystemInfo::GetInstalledPackages() {
   static const std::vector<PackageInfo> kPackages =
       QueryInstalledPackages(GetDistro().package_tool);
   return kPackages;
+}
+
+namespace {
+
+// Fixed query command per package manager; no user input reaches the shell.
+std::string_view PackageDetailCommand(std::string_view tool) {
+  if (tool == "pacman") {
+    return "pacman -Qi ";
+  }
+  if (tool == "dpkg") {
+    return "dpkg -s ";
+  }
+  if (tool == "rpm") {
+    return "rpm -qi ";
+  }
+  return {};
+}
+
+// Apply one "Key: Value" line to detail.
+void ApplyPackageLine(const std::string& key, const std::string& value,
+                      PackageDetail& detail) {
+  // Simple 1:1 field mappings.
+  if (key == "architecture") {
+    detail.architecture = value;
+    return;
+  }
+  if (key == "installed size" || key == "installed-size" || key == "size") {
+    detail.installed_size = value;
+    return;
+  }
+  if (key == "install date") {
+    detail.install_date = value;
+    return;
+  }
+  if (key == "licenses" || key == "license") {
+    detail.license = value;
+    return;
+  }
+
+  // Name: pacman=Name, dpkg=Package, rpm=Name (first wins).
+  if (key == "name" || key == "package") {
+    if (detail.name.empty()) {
+      detail.name = value;
+    }
+    return;
+  }
+  // Version: first wins; rpm appends Release.
+  if (key == "version") {
+    if (detail.version.empty()) {
+      detail.version = value;
+    }
+    return;
+  }
+  if (key == "release" && !detail.version.empty() &&
+      detail.version.find(value) == std::string::npos) {
+    detail.version += "-" + value;  // rpm: Version-Release
+    return;
+  }
+  // Description: pacman=Description, dpkg=Description, rpm=Summary.
+  if (key == "description" ||
+      (key == "summary" && detail.description.empty())) {
+    detail.description = value;
+  }
+}
+
+// Parse "Key: Value" output into PackageDetail, mapping known keys.
+PackageDetail ParsePackageDetail(const std::string& output) {
+  PackageDetail detail;
+  std::istringstream ss(output);
+  std::string line;
+  while (std::getline(ss, line)) {
+    const auto kColon = line.find(':');
+    if (kColon == std::string::npos || kColon == 0) {
+      continue;
+    }
+    ApplyPackageLine(LowerStr(TrimStr(line.substr(0, kColon))),
+                     TrimStr(line.substr(kColon + 1)), detail);
+  }
+  return detail;
+}
+
+}  // namespace
+
+PackageDetail SystemInfo::GetPackageDetail(const std::string& name) {
+  const tauriel::DistroInfo kDistro = GetDistro();
+  const std::string kCommand =
+      std::string(PackageDetailCommand(kDistro.package_tool)) + name;
+  if (kCommand.empty()) {
+    return {};
+  }
+  FILE* pipe = popen(  // NOLINT(bugprone-command-processor,cert-env33-c)
+      kCommand.c_str(), "r");
+  if (pipe == nullptr) {
+    return {};
+  }
+  std::ostringstream buffer;
+  std::array<char, 4096> line{};
+  while (std::fgets(line.data(), line.size(), pipe) != nullptr) {
+    buffer << line.data();
+  }
+  pclose(pipe);
+  return ParsePackageDetail(buffer.str());
 }
 
 bool SystemInfo::ParseProcStat(const std::string& line, ProcStat& out) {

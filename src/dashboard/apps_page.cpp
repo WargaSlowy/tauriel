@@ -65,6 +65,8 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
   }
   connect(pkg_filter_, &QLineEdit::textChanged, this,
           [this](const QString& text) { FillPackageTable(text); });
+  connect(pkg_table_, &QTableWidget::cellDoubleClicked, this,
+          [this](int pkg_row, int) { ShowPackageDetail(pkg_row); });
 
   auto processes = MakeCard("Running Processes", "live", this);
   proc_table_ = new QTableWidget;
@@ -294,6 +296,82 @@ void AppsPage::FillPackageTable(const QString& filter) {
     pkg_table_->setItem(row, 1, new QTableWidgetItem(kVersion));
     ++row;
   }
+}
+
+void AppsPage::ShowPackageDetail(int row) {
+  if (row < 0 || static_cast<std::size_t>(row) >= packages_.size()) {
+    return;
+  }
+  const tauriel::PackageInfo kPkg = packages_[static_cast<std::size_t>(row)];
+  const tauriel::PackageDetail kDetail =
+      SystemInfo::GetPackageDetail(kPkg.name);
+
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName(QStringLiteral("pkgDetail"));
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setWindowModality(Qt::ApplicationModal);
+  dialog->resize(560, 400);
+  dialog->setMinimumSize(400, 300);
+
+  auto* main_layout = new QVBoxLayout(dialog);
+
+  auto* table = new QTableWidget(dialog);
+  table->setObjectName(QStringLiteral("pkgDetailTable"));
+  table->setColumnCount(2);
+  table->setHorizontalHeaderLabels({
+      QStringLiteral("FIELD"),
+      QStringLiteral("VALUE"),
+  });
+  table->setShowGrid(true);
+  table->verticalHeader()->setVisible(false);
+  table->setAlternatingRowColors(true);
+  table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  table->setWordWrap(true);
+  table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  table->horizontalHeader()->setSectionResizeMode(
+      0, QHeaderView::ResizeToContents);
+  table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+
+  auto add_row = [table](const QString& key, const QString& value) {
+    const int kRow = table->rowCount();
+    table->insertRow(kRow);
+    table->setItem(kRow, 0, new QTableWidgetItem(key));
+    table->setItem(kRow, 1, new QTableWidgetItem(value));
+  };
+
+  const QString kName = QString::fromStdString(kPkg.name);
+  const QString kVersion = QString::fromStdString(kPkg.version);
+  add_row(QStringLiteral("NAME"), kName);
+  add_row(QStringLiteral("VERSION"), kVersion);
+  add_row(QStringLiteral("DESCRIPTION"),
+          QString::fromStdString(kDetail.description.empty()
+                                     ? "(no description)"
+                                     : kDetail.description));
+  add_row(QStringLiteral("ARCHITECTURE"),
+          QString::fromStdString(
+              kDetail.architecture.empty() ? "n/a" : kDetail.architecture));
+  add_row(QStringLiteral("INSTALLED SIZE"),
+          QString::fromStdString(
+              kDetail.installed_size.empty() ? "n/a" : kDetail.installed_size));
+  add_row(QStringLiteral("INSTALL DATE"),
+          QString::fromStdString(
+              kDetail.install_date.empty() ? "n/a" : kDetail.install_date));
+  add_row(QStringLiteral("LICENSE"),
+          QString::fromStdString(kDetail.license.empty() ? "n/a"
+                                                         : kDetail.license));
+
+  main_layout->addWidget(table, 1);
+
+  auto* footer = new QHBoxLayout;
+  auto* close_btn = new QPushButton(QStringLiteral("CLOSE"));
+  close_btn->setObjectName(QStringLiteral("pkgDetailClose"));
+  connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
+  footer->addStretch(1);
+  footer->addWidget(close_btn);
+  main_layout->addLayout(footer);
+
+  dialog->show();
+  table->resizeRowsToContents();
 }
 
 }  // namespace tauriel

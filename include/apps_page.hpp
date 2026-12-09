@@ -17,6 +17,7 @@ class AppsPage : public QWidget {
 
  private:
   void ShowProcessDetail(int row);
+  void ShowPackageDetail(int row);
   void FillPackageTable(const QString& filter);
 
   QTableWidget* pkg_table_ = nullptr;

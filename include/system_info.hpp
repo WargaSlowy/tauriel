@@ -84,6 +84,16 @@ struct PackageInfo {
   std::string version;
 };
 
+struct PackageDetail {
+  std::string name;
+  std::string version;
+  std::string description;
+  std::string architecture;
+  std::string installed_size;
+  std::string install_date;
+  std::string license;
+};
+
 struct ProcStat {
   std::string comm;
   int ppid = 0;
@@ -164,6 +174,10 @@ class SystemInfo {
   // All installed packages via the distro's package tool; cached after the
   // first call, empty when the tool is unknown or the query fails.
   static std::vector<PackageInfo> GetInstalledPackages();
+  // Detail for a single installed package: description, size, date, etc.
+  // Returns all-empty fields when the tool is unknown or the package is not
+  // found; never fabricates values.
+  static PackageDetail GetPackageDetail(const std::string& name);
 
   // /proc readers. GetProcesses sorts by CPU% desc, caps at 200 rows, and
   // returns all-zero cpu_percent on the first call (delta baseline primed).
