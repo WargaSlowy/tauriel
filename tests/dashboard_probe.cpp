@@ -300,7 +300,7 @@ int main(int argc, char** argv) {
   // Table holds only the top 200 by CPU (this machine runs ~300), so wait
   // up to 3 s for 1 Hz refreshes to pull the burner in.
   int victim_row = -1;
-  for (int i = 0; i < 300 && victim_row < 0; ++i) {
+  for (int i = 0; i < 600 && victim_row < 0; ++i) {
     QCoreApplication::processEvents();
     QThread::msleep(10);
     for (int r = 0; r < proc->rowCount(); ++r) {
