@@ -545,9 +545,9 @@ NetStaticInfo SystemInfo::GetNetStaticInfo(const std::string& iface) {
   }
   const std::string kBase = "/sys/class/net/" + iface;
   info.driver = PathBase(SymlinkTarget(kBase + "/device/driver"));
-  info.type = ParseNetTypeLabel(
-      ReadSysfsLine(kBase + "/type"),
-      access((kBase + "/wireless").c_str(), F_OK) == 0);
+  info.type =
+      ParseNetTypeLabel(ReadSysfsLine(kBase + "/type"),
+                        access((kBase + "/wireless").c_str(), F_OK) == 0);
   info.bus = PathBase(SymlinkTarget(kBase + "/device"));
   info.vendor_id = ReadSysfsLine(kBase + "/device/vendor");
   info.device_id = ReadSysfsLine(kBase + "/device/device");

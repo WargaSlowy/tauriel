@@ -1,6 +1,10 @@
 # Build
 build/
 cmake-build-*/
+dist/
+# Scratch from packaging/build-deb.sh (control dir + install staging)
+debian/
+stage/
 
 # IDE
 .idea/

@@ -93,3 +93,13 @@ target_link_libraries(dashboard_probe PRIVATE Qt6::Widgets)
 add_test(NAME dashboard_probe COMMAND dashboard_probe)
 set_tests_properties(dashboard_probe PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+include(GNUInstallDirs)
+install(TARGETS tauriel RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES packaging/tauriel.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+# Pixmaps, not hicolor 256x256: the logo is 748x748 and no resize tool
+# runs at install time, so claiming a size would be a lie.
+install(FILES resources/logo/tauriel_logo.png
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/pixmaps RENAME tauriel.png)
+install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/tauriel)

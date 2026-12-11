@@ -1,0 +1,22 @@
+pkgname=tauriel
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Linux system monitor dashboard'
+arch=('x86_64')
+url='https://github.com/WargaSlowy/tauriel'
+license=('MIT')
+depends=('qt6-base')
+source=()
+
+build() {
+  cmake -S "$startdir/repo" -B "$startdir/build" -DCMAKE_BUILD_TYPE=Release
+  cmake --build "$startdir/build" -j"$(nproc)"
+}
+
+check() {
+  ctest --test-dir "$startdir/build" --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$startdir/build" --prefix /usr
+}

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Tauriel
+GenericName=System Monitor
+Comment=Linux system monitor dashboard
+Exec=tauriel
+Icon=tauriel
+Terminal=false
+Type=Application
+Categories=System;Monitor;

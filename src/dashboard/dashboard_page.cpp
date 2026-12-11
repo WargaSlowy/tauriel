@@ -687,8 +687,7 @@ void DashboardPage::ShowNetDetail() {
     return v.empty() ? QStringLiteral("(not available)")
                      : QString::fromStdString(v);
   };
-  auto add_row = [table, &avail](const QString& key,
-                                 const std::string& value) {
+  auto add_row = [table, &avail](const QString& key, const std::string& value) {
     const int kRow = table->rowCount();
     table->insertRow(kRow);
     table->setItem(kRow, 0, new QTableWidgetItem(key));

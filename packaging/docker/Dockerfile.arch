@@ -1,0 +1,4 @@
+FROM archlinux:latest
+RUN pacman -Syu --noconfirm --needed base-devel cmake qt6-base gtest \
+    && pacman -Scc --noconfirm
+RUN useradd -m builder

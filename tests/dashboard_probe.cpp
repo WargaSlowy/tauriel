@@ -23,13 +23,13 @@
 #include "chart.hpp"
 #include "dashboard.hpp"
 
-#define CHECK(cond)                                                        \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
+#define CHECK(cond)                                                      \
+  do {                                                                   \
+    if (!(cond)) {                                                       \
       (void)std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, \
-                          #cond); \
-      return 1;                                                            \
-    }                                                                      \
+                         #cond);                                         \
+      return 1;                                                          \
+    }                                                                    \
   } while (0)
 
 namespace {
