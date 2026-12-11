@@ -80,7 +80,7 @@ class Dashboard : public QWidget {
 
     timer_ = new QTimer(this);
     connect(timer_, &QTimer::timeout, this, &Dashboard::Refresh);
-    timer_->start(1000);
+    timer_->start(5000);
     // One prime for the hidden page: the timer only runs the visible page
     // now, so this arms AppsPage's delta baseline (first frame = all-zero).
     apps_page_->Refresh();
@@ -108,7 +108,7 @@ class Dashboard : public QWidget {
     if (isMinimized()) {
       timer_->stop();
     } else {
-      timer_->start(1000);
+      timer_->start(5000);
       Refresh();
     }
   }
