@@ -39,6 +39,23 @@ struct NetRate {
   std::string interface;
 };
 
+// Static sysfs info of one interface for the detail dialog. Empty fields
+// mean the file or symlink is absent; the UI renders them as
+// (not available), never faked.
+struct NetStaticInfo {
+  std::string interface;
+  std::string driver;  // basename of device/driver symlink, "" when absent
+  std::string type;    // "Wi-Fi" | "Ethernet" | "Loopback" | raw ARPHRD code
+  std::string bus;     // basename of device symlink, "" when absent
+  std::string vendor_id;
+  std::string device_id;
+  std::string mac;
+  std::string mtu;
+  std::string operstate;
+  std::string speed;
+  std::string duplex;
+};
+
 struct LoadAverage {
   double m1 = 0;
   double m5 = 0;
@@ -152,6 +169,16 @@ class SystemInfo {
   // sensors return empty/unavailable (never fake numbers) when the
   // hardware exposes no hwmon/cpufreq/thermal_throttle.
   static CpuStaticInfo GetCpuStaticInfo();
+
+  // One interface's static sysfs facts for the detail dialog. Pure reads of
+  // /sys/class/net/<iface>/, on demand only, absent values stay "".
+  static NetStaticInfo GetNetStaticInfo(const std::string& iface);
+  // ARPHRD type code + wireless-dir flag to a display label. Pure, no I/O.
+  static std::string ParseNetTypeLabel(const std::string& arphrd_code,
+                                       bool has_wireless);
+  // Substring after the last '/', whole input when it has none, "" for
+  // "" or "/". Pure, no I/O.
+  static std::string PathBase(const std::string& path);
   // Pure cpuinfo text parser: model/vendor only, skips lines whose colon
   // ends the line (no value), vendor falls back to "unknown".
   static CpuStaticInfo ParseCpuInfo(const std::string& content);

@@ -26,7 +26,8 @@
 #define CHECK(cond)                                                        \
   do {                                                                     \
     if (!(cond)) {                                                         \
-      std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+      (void)std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, \
+                          #cond); \
       return 1;                                                            \
     }                                                                      \
   } while (0)
@@ -51,7 +52,7 @@ void InstallThemeAndFont(QApplication& app) {
     const QStringList kFamilies =
         QFontDatabase::applicationFontFamilies(regular);
     if (!kFamilies.isEmpty()) {
-      app.setFont(QFont(kFamilies.constFirst()));
+      QApplication::setFont(QFont(kFamilies.constFirst()));
     }
   }
 
@@ -128,6 +129,11 @@ int main(int argc, char** argv) {
       dash->findChild<QPushButton*>(QStringLiteral("cpuDetailOpen"));
   CHECK(cpu_open != nullptr);
   CHECK(cpu_open->isVisible());
+  // The network card's Detail button must also survive compact mode.
+  auto* net_open =
+      dash->findChild<QPushButton*>(QStringLiteral("netDetailOpen"));
+  CHECK(net_open != nullptr);
+  CHECK(net_open->isVisible());
   // Compact must never clip text: legends keep their full advance width and
   // the button keeps its sizeHint, or the label renders mid-word ("SYSTE").
   bool fits = true;
@@ -139,6 +145,7 @@ int main(int argc, char** argv) {
            text->width() >= text->fontMetrics().horizontalAdvance(text->text());
   }
   fits = fits && cpu_open->width() >= cpu_open->sizeHint().width();
+  fits = fits && net_open->width() >= net_open->sizeHint().width();
   // Heatmaps paint every column out to the right edge (axis "now"), not just
   // up to sizeHint; an unpainted edge leaves the card background showing.
   for (QWidget* widget : dash->findChildren<QWidget*>()) {
@@ -405,6 +412,36 @@ int main(int argc, char** argv) {
   CHECK(cpu_close != nullptr);
   cpu_close->click();
   CHECK(!cpu_dialog->isVisible());
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+  net_open->click();
+  auto* net_dialog = dash->findChild<QDialog*>(QStringLiteral("netDetail"));
+  CHECK(net_dialog != nullptr);
+  CHECK(net_dialog->isVisible());
+  auto* net_table =
+      net_dialog->findChild<QTableWidget*>(QStringLiteral("netDetailTable"));
+  CHECK(net_table != nullptr);
+  CHECK(net_table->rowCount() == 11);  // spec row list, all present
+  bool has_iface = false;
+  for (int r = 0; r < net_table->rowCount(); ++r) {
+    QTableWidgetItem* field_cell = net_table->item(r, 0);
+    QTableWidgetItem* value_cell = net_table->item(r, 1);
+    if (field_cell != nullptr && value_cell != nullptr &&
+        field_cell->text() == QStringLiteral("INTERFACE") &&
+        !value_cell->text().isEmpty()) {
+      has_iface = true;
+    }
+  }
+  CHECK(has_iface);
+  if (argc > 3) {
+    net_dialog->grab().save(
+        QStringLiteral("/tmp/opencode/page-net-detail.png"));
+  }
+  auto* net_close =
+      net_dialog->findChild<QPushButton*>(QStringLiteral("netDetailClose"));
+  CHECK(net_close != nullptr);
+  net_close->click();
+  CHECK(!net_dialog->isVisible());
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   return 0;
 }

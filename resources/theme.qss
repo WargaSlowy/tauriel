@@ -117,12 +117,14 @@ QScrollBar::handle:horizontal { background: #404749; min-width: 30px; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 
 QDialog#procDetail,
-QDialog#cpuDetail {
+QDialog#cpuDetail,
+QDialog#netDetail {
   background: #232a2d;
 }
 QTableWidget#procDetailTable,
 QTableWidget#cpuDetailTable,
-QTableWidget#cpuCoreTable {
+QTableWidget#cpuCoreTable,
+QTableWidget#netDetailTable {
   gridline-color: #404749;
   background: #232a2d;
   color: #dadada;
@@ -131,7 +133,9 @@ QTableWidget#cpuCoreTable {
 }
 QPushButton#procDetailClose,
 QPushButton#cpuDetailClose,
-QPushButton#cpuDetailOpen {
+QPushButton#cpuDetailOpen,
+QPushButton#netDetailClose,
+QPushButton#netDetailOpen {
   background: #232a2d;
   color: #dadada;
   border: 1px solid #404749;
@@ -141,7 +145,9 @@ QPushButton#cpuDetailOpen {
 }
 QPushButton#procDetailClose:hover,
 QPushButton#cpuDetailClose:hover,
-QPushButton#cpuDetailOpen:hover {
+QPushButton#cpuDetailOpen:hover,
+QPushButton#netDetailClose:hover,
+QPushButton#netDetailOpen:hover {
   background: #8ccf7e;
   color: #141b1e;
   border-color: #8ccf7e;

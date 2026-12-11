@@ -133,6 +133,8 @@ void DashboardPage::SetCompact(bool compact) {
   set_vis(gpu_vram_, !kHideNames);
   set_vis(gpu_temp_, !kHideNames);
   set_vis(gpu_clock_, !kHideNames);
+  set_vis(rx_name_, !kHideNames);
+  set_vis(tx_name_, !kHideNames);
   set_vis(storage_used_name_, !kHideNames);
   set_vis(storage_free_name_, !kHideNames);
   set_vis(storage_system_name_, !kHideNames);
@@ -314,9 +316,16 @@ QGridLayout* DashboardPage::BuildBottomRow() {
   network.body->addWidget(net_chart_, 1);
   AddAxis(network.body, {"-1h", "-45m", "-30m", "-15m", "now"});
   auto* network_legend = new QHBoxLayout;
-  rx_value_ = AddLegendValue(network_legend, "Download");
-  tx_value_ = AddLegendValue(network_legend, "Upload");
+  rx_value_ = AddLegendValue(network_legend, "Download", &rx_name_);
+  tx_value_ = AddLegendValue(network_legend, "Upload", &tx_name_);
   network_legend->addStretch(1);
+  auto* net_detail = new QPushButton(QStringLiteral("DETAIL"));
+  net_detail->setObjectName(QStringLiteral("netDetailOpen"));
+  net_detail->setCursor(Qt::PointingHandCursor);
+  net_detail->setMinimumWidth(net_detail->sizeHint().width());
+  connect(net_detail, &QPushButton::clicked, this,
+          &DashboardPage::ShowNetDetail);
+  network_legend->addWidget(net_detail);
   network.body->addLayout(network_legend);
   row->addWidget(network.widget, 0, 0);
 
@@ -452,6 +461,7 @@ void DashboardPage::RefreshStorage() {
 
 void DashboardPage::RefreshNetwork() {
   const NetRate kNet = info_.GetNetworkIo();
+  net_iface_name_ = kNet.interface;
   network_sub_->setText(QString::fromStdString(kNet.interface).toUpper());
   PushClamped(net_rx_history_, kNet.rx_mb_s);
   PushClamped(net_tx_history_, kNet.tx_mb_s);
@@ -640,6 +650,75 @@ void DashboardPage::ShowCpuDetail() {
   dialog->show();
   table->resizeRowsToContents();
   core_table->resizeRowsToContents();
+}
+
+void DashboardPage::ShowNetDetail() {
+  const tauriel::NetStaticInfo kNet =
+      SystemInfo::GetNetStaticInfo(net_iface_name_);
+
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName(QStringLiteral("netDetail"));
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setWindowModality(Qt::ApplicationModal);
+  dialog->resize(640, 500);
+  dialog->setMinimumSize(480, 320);
+
+  auto* main_layout = new QVBoxLayout(dialog);
+
+  auto* table = new QTableWidget(dialog);
+  table->setObjectName(QStringLiteral("netDetailTable"));
+  table->setColumnCount(2);
+  table->setHorizontalHeaderLabels({
+      QStringLiteral("FIELD"),
+      QStringLiteral("VALUE"),
+  });
+  table->setShowGrid(true);
+  table->verticalHeader()->setVisible(false);
+  table->setAlternatingRowColors(true);
+  table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  table->setWordWrap(true);
+  table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  table->horizontalHeader()->setSectionResizeMode(
+      0, QHeaderView::ResizeToContents);
+  table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+
+  // Absent sysfs fields stay (not available), never an empty cell.
+  auto avail = [](const std::string& v) {
+    return v.empty() ? QStringLiteral("(not available)")
+                     : QString::fromStdString(v);
+  };
+  auto add_row = [table, &avail](const QString& key,
+                                 const std::string& value) {
+    const int kRow = table->rowCount();
+    table->insertRow(kRow);
+    table->setItem(kRow, 0, new QTableWidgetItem(key));
+    table->setItem(kRow, 1, new QTableWidgetItem(avail(value)));
+  };
+
+  add_row(QStringLiteral("INTERFACE"), kNet.interface);
+  add_row(QStringLiteral("DRIVER"), kNet.driver);
+  add_row(QStringLiteral("TYPE"), kNet.type);
+  add_row(QStringLiteral("BUS"), kNet.bus);
+  add_row(QStringLiteral("VENDOR ID"), kNet.vendor_id);
+  add_row(QStringLiteral("DEVICE ID"), kNet.device_id);
+  add_row(QStringLiteral("MAC"), kNet.mac);
+  add_row(QStringLiteral("MTU"), kNet.mtu);
+  add_row(QStringLiteral("OPERSTATE"), kNet.operstate);
+  add_row(QStringLiteral("SPEED"), kNet.speed);
+  add_row(QStringLiteral("DUPLEX"), kNet.duplex);
+  main_layout->addWidget(table, 1);
+
+  auto* footer = new QHBoxLayout;
+  auto* close_btn = new QPushButton(QStringLiteral("CLOSE"));
+  close_btn->setObjectName(QStringLiteral("netDetailClose"));
+  connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
+  footer->addStretch(1);
+  footer->addWidget(close_btn);
+  main_layout->addLayout(footer);
+
+  // Same lesson as the CPU dialog: measure wraps only after show().
+  dialog->show();
+  table->resizeRowsToContents();
 }
 
 }  // namespace tauriel

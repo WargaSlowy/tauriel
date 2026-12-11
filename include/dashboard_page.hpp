@@ -30,12 +30,14 @@ class DashboardPage : public QWidget {
   void RefreshGpu();
   void RefreshSystem();
   void ShowCpuDetail();
+  void ShowNetDetail();
   [[nodiscard]] static std::vector<std::vector<double>> BuildHeatCells(
       const std::vector<std::vector<double>>& history, std::size_t rows);
   static void SetLegend(QLabel* label, double value);
 
   SystemInfo info_;
 
+  std::string net_iface_name_;  // last charted interface, feeds the dialog
   std::deque<double> cpu_history_;
   std::deque<double> net_rx_history_;
   std::deque<double> net_tx_history_;
@@ -77,6 +79,10 @@ class DashboardPage : public QWidget {
   QLabel* network_sub_ = nullptr;
   QLabel* rx_value_ = nullptr;
   QLabel* tx_value_ = nullptr;
+  // Hidden at the 800x600 floor like the CPU legend names: the network
+  // card can't fit Download/Upload names next to the DETAIL button.
+  QLabel* rx_name_ = nullptr;
+  QLabel* tx_name_ = nullptr;
   QLabel* system_sub_ = nullptr;
   QLabel* distro_value_ = nullptr;
   QLabel* packages_value_ = nullptr;

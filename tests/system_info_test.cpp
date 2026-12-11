@@ -442,4 +442,46 @@ TEST(GpuInfo, LiveReaderNeverFakes) {
   }
 }
 
+TEST(ParseNetTypeLabel, Mapping) {
+  EXPECT_EQ(SystemInfo::ParseNetTypeLabel("1", false), "Ethernet");
+  EXPECT_EQ(SystemInfo::ParseNetTypeLabel("772", false), "Loopback");
+  EXPECT_EQ(SystemInfo::ParseNetTypeLabel("1", true), "Wi-Fi");
+  EXPECT_EQ(SystemInfo::ParseNetTypeLabel("801", false), "801");
+  EXPECT_EQ(SystemInfo::ParseNetTypeLabel("", false), "");
+  EXPECT_EQ(SystemInfo::ParseNetTypeLabel("", true), "Wi-Fi");
+}
+
+TEST(PathBase, BasenameExtraction) {
+  EXPECT_EQ(SystemInfo::PathBase("../../../../bus/pci/drivers/rtw89_8852be"),
+            "rtw89_8852be");
+  EXPECT_EQ(SystemInfo::PathBase("../../../0000:02:00.0"), "0000:02:00.0");
+  EXPECT_EQ(SystemInfo::PathBase("eth0"), "eth0");
+  EXPECT_EQ(SystemInfo::PathBase(""), "");
+  EXPECT_EQ(SystemInfo::PathBase("/"), "");
+}
+
+TEST(GetNetStaticInfo, LoopbackHasNoDevice) {
+  const tauriel::NetStaticInfo kInfo = SystemInfo::GetNetStaticInfo("lo");
+  EXPECT_EQ(kInfo.interface, "lo");
+  EXPECT_EQ(kInfo.type, "Loopback");
+  EXPECT_TRUE(kInfo.driver.empty());
+  EXPECT_TRUE(kInfo.bus.empty());
+  EXPECT_TRUE(kInfo.vendor_id.empty());
+  EXPECT_TRUE(kInfo.device_id.empty());
+  EXPECT_FALSE(kInfo.mac.empty());
+  EXPECT_FALSE(kInfo.mtu.empty());
+  EXPECT_FALSE(kInfo.operstate.empty());
+}
+
+TEST(GetNetStaticInfo, MissingInterfaceYieldsEmpty) {
+  const tauriel::NetStaticInfo kInfo =
+      SystemInfo::GetNetStaticInfo("tauriel-nope0");
+  EXPECT_EQ(kInfo.interface, "tauriel-nope0");
+  EXPECT_TRUE(kInfo.driver.empty());
+  EXPECT_TRUE(kInfo.type.empty());
+  EXPECT_TRUE(kInfo.bus.empty());
+  EXPECT_TRUE(kInfo.mac.empty());
+  EXPECT_TRUE(kInfo.speed.empty());
+}
+
 }  // namespace

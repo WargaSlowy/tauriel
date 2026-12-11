@@ -71,6 +71,17 @@ std::string ReadSysfsLine(const std::string& path) {
   return line;
 }
 
+// Target of a symlink, or "" when unreadable/not a symlink.
+std::string SymlinkTarget(const std::string& path) {
+  std::array<char, 4096> buf{};
+  const ssize_t kLen = readlink(path.c_str(), buf.data(), buf.size() - 1);
+  if (kLen <= 0) {
+    return {};
+  }
+  buf[static_cast<std::size_t>(kLen)] = '\0';
+  return {buf.data()};
+}
+
 // First /sys/class/drm/cardN/device exposing gpu_busy_percent (amdgpu);
 // "" when no GPU reports utilization (e.g. Intel iGPU).
 std::string FindGpuDevice() {
@@ -502,6 +513,50 @@ NetRate SystemInfo::GetNetworkIo() {
   };
   net_primed_ = true;
   return rate;
+}
+
+std::string SystemInfo::PathBase(const std::string& path) {
+  if (path.empty() || path.back() == '/') {
+    return {};
+  }
+  const std::size_t kSlash = path.find_last_of('/');
+  return kSlash == std::string::npos ? path : path.substr(kSlash + 1);
+}
+
+std::string SystemInfo::ParseNetTypeLabel(const std::string& arphrd_code,
+                                          bool has_wireless) {
+  if (has_wireless) {
+    return "Wi-Fi";
+  }
+  if (arphrd_code == "1") {
+    return "Ethernet";
+  }
+  if (arphrd_code == "772") {
+    return "Loopback";
+  }
+  return arphrd_code;
+}
+
+NetStaticInfo SystemInfo::GetNetStaticInfo(const std::string& iface) {
+  NetStaticInfo info;
+  info.interface = iface;
+  if (iface.empty()) {
+    return info;
+  }
+  const std::string kBase = "/sys/class/net/" + iface;
+  info.driver = PathBase(SymlinkTarget(kBase + "/device/driver"));
+  info.type = ParseNetTypeLabel(
+      ReadSysfsLine(kBase + "/type"),
+      access((kBase + "/wireless").c_str(), F_OK) == 0);
+  info.bus = PathBase(SymlinkTarget(kBase + "/device"));
+  info.vendor_id = ReadSysfsLine(kBase + "/device/vendor");
+  info.device_id = ReadSysfsLine(kBase + "/device/device");
+  info.mac = ReadSysfsLine(kBase + "/address");
+  info.mtu = ReadSysfsLine(kBase + "/mtu");
+  info.operstate = ReadSysfsLine(kBase + "/operstate");
+  info.speed = ReadSysfsLine(kBase + "/speed");
+  info.duplex = ReadSysfsLine(kBase + "/duplex");
+  return info;
 }
 
 LoadAverage SystemInfo::GetLoad() {
