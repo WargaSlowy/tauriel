@@ -4,7 +4,7 @@
 
 A Linux system monitor dashboard, all black and white so it fits any desktop. It's split into two pages you can switch from the header:
 
-- **Dashboard**: system activity, resources, core heatmap, memory, storage, and network I/O, refreshed every second.
+- **Dashboard**: system activity, resources, core heatmap, memory, storage, and network I/O, refreshed every 5 seconds.
 - **Apps**: every package you've got installed (distro auto-detected from `/etc/os-release`) plus a btop-style process list (PID, user, CPU%, memory%, name).
 
 More optimizer tools are coming later.
