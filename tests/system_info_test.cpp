@@ -29,22 +29,22 @@ TEST(SelectPackageManager, FamilyMapping) {
     std::string_view want;
   };
   const std::vector<Case> kCases = {
-      {"arch", "", "pacman"},
-      {"endeavouros", "arch", "pacman"},
-      {"manjaro", "", "pacman"},
-      {"artix", "arch", "pacman"},
-      {"debian", "", "dpkg"},
-      {"ubuntu", "debian", "dpkg"},
-      {"linuxmint", "ubuntu debian", "dpkg"},
-      {"pop", "ubuntu debian", "dpkg"},
-      {"fedora", "", "rpm"},
-      {"rhel", "fedora", "rpm"},
-      {"centos", "rhel fedora", "rpm"},
-      {"opensuse-leap", "suse opensuse", "rpm"},
-      {"opensuse-tumbleweed", "", "rpm"},
-      {"gentoo", "", ""},
-      {"alpine", "", ""},  // apk unsupported: honest empty, not a guess
-      {"", "", ""},
+      {.id="arch", .id_like="", .want="pacman"},
+      {.id="endeavouros", .id_like="arch", .want="pacman"},
+      {.id="manjaro", .id_like="", .want="pacman"},
+      {.id="artix", .id_like="arch", .want="pacman"},
+      {.id="debian", .id_like="", .want="dpkg"},
+      {.id="ubuntu", .id_like="debian", .want="dpkg"},
+      {.id="linuxmint", .id_like="ubuntu debian", .want="dpkg"},
+      {.id="pop", .id_like="ubuntu debian", .want="dpkg"},
+      {.id="fedora", .id_like="", .want="rpm"},
+      {.id="rhel", .id_like="fedora", .want="rpm"},
+      {.id="centos", .id_like="rhel fedora", .want="rpm"},
+      {.id="opensuse-leap", .id_like="suse opensuse", .want="rpm"},
+      {.id="opensuse-tumbleweed", .id_like="", .want="rpm"},
+      {.id="gentoo", .id_like="", .want=""},
+      {.id="alpine", .id_like="", .want=""},  // apk unsupported: honest empty, not a guess
+      {.id="", .id_like="", .want=""},
   };
   for (const Case& c : kCases) {
     EXPECT_EQ(SystemInfo::SelectPackageManager(c.id, c.id_like), c.want)
@@ -53,30 +53,30 @@ TEST(SelectPackageManager, FamilyMapping) {
 }
 
 TEST(ParseOsRelease, QuotedValues) {
-  const DistroInfo d = SystemInfo::ParseOsRelease(
+  const DistroInfo kD = SystemInfo::ParseOsRelease(
       "NAME=\"EndeavourOS\"\nID=endeavouros\nID_LIKE=arch\n"
       "PRETTY_NAME=\"EndeavourOS\"\n");
-  EXPECT_EQ(d.id, "endeavouros");
-  EXPECT_EQ(d.id_like, "arch");
-  EXPECT_EQ(d.pretty_name, "EndeavourOS");
-  EXPECT_TRUE(d.package_tool.empty());
+  EXPECT_EQ(kD.id, "endeavouros");
+  EXPECT_EQ(kD.id_like, "arch");
+  EXPECT_EQ(kD.pretty_name, "EndeavourOS");
+  EXPECT_TRUE(kD.package_tool.empty());
 }
 
 TEST(ParseOsRelease, UnquotedAndPartial) {
-  const DistroInfo d =
+  const DistroInfo kD =
       SystemInfo::ParseOsRelease("ID=ubuntu\nPRETTY_NAME=Ubuntu 24.04 LTS\n");
-  EXPECT_EQ(d.id, "ubuntu");
-  EXPECT_EQ(d.pretty_name, "Ubuntu 24.04 LTS");
-  EXPECT_TRUE(d.id_like.empty());
+  EXPECT_EQ(kD.id, "ubuntu");
+  EXPECT_EQ(kD.pretty_name, "Ubuntu 24.04 LTS");
+  EXPECT_TRUE(kD.id_like.empty());
 }
 
 TEST(ParseOsRelease, GarbageYieldsEmpty) {
-  const DistroInfo empty = SystemInfo::ParseOsRelease("");
-  EXPECT_TRUE(empty.id.empty());
-  EXPECT_TRUE(empty.pretty_name.empty());
-  const DistroInfo noise = SystemInfo::ParseOsRelease("no equals\n# comment\n");
-  EXPECT_TRUE(noise.id.empty());
-  EXPECT_TRUE(noise.id_like.empty());
+  const DistroInfo kEmpty = SystemInfo::ParseOsRelease("");
+  EXPECT_TRUE(kEmpty.id.empty());
+  EXPECT_TRUE(kEmpty.pretty_name.empty());
+  const DistroInfo kNoise = SystemInfo::ParseOsRelease("no equals\n# comment\n");
+  EXPECT_TRUE(kNoise.id.empty());
+  EXPECT_TRUE(kNoise.id_like.empty());
 }
 
 TEST(ParseProcStat, ValidLine) {
@@ -172,64 +172,64 @@ TEST(StatefulIo, RatesPrimeToZeroThenNonNegative) {
 }
 
 TEST(MemoryUsage, PercentagesAreConsistent) {
-  const tauriel::MemoryUsage m = SystemInfo::GetMemoryUsage();
-  EXPECT_GT(m.total_gb, 0.0);
-  EXPECT_GE(m.used_percent, 0.0);
-  EXPECT_LE(m.used_percent, 100.0);
-  EXPECT_GE(m.free_percent, 0.0);
-  EXPECT_LE(m.free_percent, 100.0);
-  EXPECT_GE(m.cached_percent, 0.0);
-  EXPECT_LE(m.cached_percent, 100.0);
-  EXPECT_GE(m.buffers_percent, 0.0);
-  EXPECT_LE(m.buffers_percent, 100.0);
-  EXPECT_GE(m.swap_percent, 0.0);
-  EXPECT_LE(m.swap_percent, 100.0);
-  EXPECT_NEAR(m.used_percent + m.free_percent + m.cached_percent, 100.0, 0.5);
+  const tauriel::MemoryUsage kM = SystemInfo::GetMemoryUsage();
+  EXPECT_GT(kM.total_gb, 0.0);
+  EXPECT_GE(kM.used_percent, 0.0);
+  EXPECT_LE(kM.used_percent, 100.0);
+  EXPECT_GE(kM.free_percent, 0.0);
+  EXPECT_LE(kM.free_percent, 100.0);
+  EXPECT_GE(kM.cached_percent, 0.0);
+  EXPECT_LE(kM.cached_percent, 100.0);
+  EXPECT_GE(kM.buffers_percent, 0.0);
+  EXPECT_LE(kM.buffers_percent, 100.0);
+  EXPECT_GE(kM.swap_percent, 0.0);
+  EXPECT_LE(kM.swap_percent, 100.0);
+  EXPECT_NEAR(kM.used_percent + kM.free_percent + kM.cached_percent, 100.0, 0.5);
 }
 
 TEST(DiskUsage, RootSplitAddsUpAndBadPathIsZero) {
-  const tauriel::DiskUsage root = SystemInfo::GetDiskUsage("/");
-  EXPECT_GE(root.used_percent, 0.0);
-  EXPECT_LE(root.used_percent, 100.0);
-  EXPECT_GE(root.free_percent, 0.0);
-  EXPECT_GE(root.system_percent, 0.0);
-  EXPECT_NEAR(root.used_percent + root.free_percent + root.system_percent,
+  const tauriel::DiskUsage kRoot = SystemInfo::GetDiskUsage("/");
+  EXPECT_GE(kRoot.used_percent, 0.0);
+  EXPECT_LE(kRoot.used_percent, 100.0);
+  EXPECT_GE(kRoot.free_percent, 0.0);
+  EXPECT_GE(kRoot.system_percent, 0.0);
+  EXPECT_NEAR(kRoot.used_percent + kRoot.free_percent + kRoot.system_percent,
               100.0, 0.5);
-  EXPECT_FALSE(root.fstype.empty());
-  EXPECT_GE(root.total_gb, 0);
+  EXPECT_FALSE(kRoot.fstype.empty());
+  EXPECT_GE(kRoot.total_gb, 0);
 
-  const tauriel::DiskUsage bad = SystemInfo::GetDiskUsage("/no/such/path");
-  EXPECT_EQ(bad.used_percent, 0.0);
-  EXPECT_EQ(bad.free_percent, 0.0);
-  EXPECT_EQ(bad.system_percent, 0.0);
-  EXPECT_EQ(bad.fstype, "n/a");
-  EXPECT_EQ(bad.total_gb, 0);
+  const tauriel::DiskUsage kBad = SystemInfo::GetDiskUsage("/no/such/path");
+  EXPECT_EQ(kBad.used_percent, 0.0);
+  EXPECT_EQ(kBad.free_percent, 0.0);
+  EXPECT_EQ(kBad.system_percent, 0.0);
+  EXPECT_EQ(kBad.fstype, "n/a");
+  EXPECT_EQ(kBad.total_gb, 0);
 }
 
 TEST(KernelReaders, UptimeLoadAndKernelPresent) {
   EXPECT_FALSE(SystemInfo::GetUptime().empty());
   EXPECT_FALSE(SystemInfo::GetKernel().empty());
-  const tauriel::LoadAverage load = SystemInfo::GetLoad();
-  EXPECT_GE(load.m1, 0.0);
-  EXPECT_GE(load.m5, 0.0);
-  EXPECT_GE(load.m15, 0.0);
+  const tauriel::LoadAverage kLoad = SystemInfo::GetLoad();
+  EXPECT_GE(kLoad.m1, 0.0);
+  EXPECT_GE(kLoad.m5, 0.0);
+  EXPECT_GE(kLoad.m15, 0.0);
 }
 
 TEST(Distro, DetectsToolAndPackages) {
-  const DistroInfo distro = SystemInfo::GetDistro();
-  EXPECT_FALSE(distro.package_tool.empty());  // running on a known distro
-  EXPECT_FALSE(distro.pretty_name.empty());
+  const DistroInfo kDistro = SystemInfo::GetDistro();
+  EXPECT_FALSE(kDistro.package_tool.empty());  // running on a known distro
+  EXPECT_FALSE(kDistro.pretty_name.empty());
 
-  const std::vector<tauriel::PackageInfo> pkgs =
+  const std::vector<tauriel::PackageInfo> kPkgs =
       SystemInfo::GetInstalledPackages();
-  ASSERT_FALSE(pkgs.empty());
-  EXPECT_GT(pkgs.size(), 100U);
-  for (const tauriel::PackageInfo& p : pkgs) {
+  ASSERT_FALSE(kPkgs.empty());
+  EXPECT_GT(kPkgs.size(), 100U);
+  for (const tauriel::PackageInfo& p : kPkgs) {
     EXPECT_FALSE(p.name.empty());
     EXPECT_FALSE(p.version.empty());
   }
   // Second call must hit the static cache, not re-run the query.
-  EXPECT_EQ(SystemInfo::GetInstalledPackages().size(), pkgs.size());
+  EXPECT_EQ(SystemInfo::GetInstalledPackages().size(), kPkgs.size());
 }
 
 TEST(Processes, DeltaFloorUniquePidsAndSelf) {
@@ -281,19 +281,19 @@ TEST(Processes, DeltaFloorUniquePidsAndSelf) {
 }
 
 TEST(Processes, DetailForSelfGoneAndKernelThread) {
-  const tauriel::ProcessDetail self = SystemInfo::GetProcessDetail(getpid());
-  EXPECT_TRUE(self.exists);
-  EXPECT_TRUE(self.cmdline_readable);
-  EXPECT_NE(self.cmdline.find("system_info_test"), std::string::npos);
-  EXPECT_FALSE(self.state.empty());
-  EXPECT_GT(self.vm_rss_kb, 0);
+  const tauriel::ProcessDetail kSelf = SystemInfo::GetProcessDetail(getpid());
+  EXPECT_TRUE(kSelf.exists);
+  EXPECT_TRUE(kSelf.cmdline_readable);
+  EXPECT_NE(kSelf.cmdline.find("system_info_test"), std::string::npos);
+  EXPECT_FALSE(kSelf.state.empty());
+  EXPECT_GT(kSelf.vm_rss_kb, 0);
 
   EXPECT_FALSE(SystemInfo::GetProcessDetail(0).exists);
   EXPECT_FALSE(SystemInfo::GetProcessDetail(-1).exists);
 
-  const tauriel::ProcessDetail kthread = SystemInfo::GetProcessDetail(2);
-  EXPECT_TRUE(kthread.exists);
-  EXPECT_TRUE(kthread.cmdline.empty());
+  const tauriel::ProcessDetail kThread = SystemInfo::GetProcessDetail(2);
+  EXPECT_TRUE(kThread.exists);
+  EXPECT_TRUE(kThread.cmdline.empty());
 
   bool found_self = false;
   for (const tauriel::ProcessChild& child :
@@ -308,71 +308,71 @@ TEST(Processes, DetailForSelfGoneAndKernelThread) {
 TEST(CpuStaticInfo, ParsesValuesAndSkipsColonTerminatedLines) {
   // A colon as the last character (seen on CI runners' cpuinfo) must be
   // skipped, never a substr() out_of_range crash.
-  const tauriel::CpuStaticInfo info = SystemInfo::ParseCpuInfo(
+  const tauriel::CpuStaticInfo kInfo = SystemInfo::ParseCpuInfo(
       "processor\t: 0\n"
       "bugs\t\t:\n"
       "vendor_id\t: GenuineIntel\n"
       "model name\t: Test CPU 9000\n");
-  EXPECT_EQ(info.model, "Test CPU 9000");
-  EXPECT_EQ(info.vendor, "GenuineIntel");
+  EXPECT_EQ(kInfo.model, "Test CPU 9000");
+  EXPECT_EQ(kInfo.vendor, "GenuineIntel");
 }
 
 TEST(CpuStaticInfo, MissingVendorIsUnknown) {
-  const tauriel::CpuStaticInfo info =
+  const tauriel::CpuStaticInfo kInfo =
       SystemInfo::ParseCpuInfo("model name : ARMv8 Processor rev 4\n");
-  EXPECT_EQ(info.model, "ARMv8 Processor rev 4");
-  EXPECT_EQ(info.vendor, "unknown");
+  EXPECT_EQ(kInfo.model, "ARMv8 Processor rev 4");
+  EXPECT_EQ(kInfo.vendor, "unknown");
 }
 
 TEST(CpuStaticInfo, CountsLogicalCores) {
-  const tauriel::CpuStaticInfo info = SystemInfo::ParseCpuInfo(
+  const tauriel::CpuStaticInfo kInfo = SystemInfo::ParseCpuInfo(
       "processor\t: 0\n"
       "model name\t: Test CPU\n"
       "processor\t: 1\n"
       "processor\t: 2\n"
       "processor\t: 3\n");
-  EXPECT_EQ(info.core_count, 4);
+  EXPECT_EQ(kInfo.core_count, 4);
 }
 
 TEST(CpuStaticInfo, ZeroCoresWhenNoProcessorLines) {
-  const tauriel::CpuStaticInfo info =
+  const tauriel::CpuStaticInfo kInfo =
       SystemInfo::ParseCpuInfo("model name : Test CPU\n");
-  EXPECT_EQ(info.core_count, 0);
+  EXPECT_EQ(kInfo.core_count, 0);
 }
 
 TEST(SystemReaders, ShellFromEnvOrNA) {
-  const std::string shell = SystemInfo::GetShell();
+  const std::string kShell = SystemInfo::GetShell();
   // Either a basename from $SHELL or "n/a" when unset.
-  EXPECT_FALSE(shell.empty());
-  EXPECT_EQ(shell.find('/'), std::string::npos);  // basename only
+  EXPECT_FALSE(kShell.empty());
+  EXPECT_EQ(kShell.find('/'), std::string::npos);  // basename only
 }
 
 TEST(CpuReaders, StaticInfoCachesSensorsHonest) {
-  const tauriel::CpuStaticInfo cpu = SystemInfo::GetCpuStaticInfo();
-  EXPECT_FALSE(cpu.model.empty());
-  EXPECT_FALSE(cpu.vendor.empty());
-  EXPECT_FALSE(cpu.architecture.empty());
-  EXPECT_GE(cpu.max_freq_mhz, 0);
+  const tauriel::CpuStaticInfo kCpu = SystemInfo::GetCpuStaticInfo();
+  EXPECT_FALSE(kCpu.model.empty());
+  EXPECT_FALSE(kCpu.vendor.empty());
+  EXPECT_FALSE(kCpu.architecture.empty());
+  EXPECT_GE(kCpu.max_freq_mhz, 0);
   // Static info caches: second call returns the same values.
-  EXPECT_EQ(SystemInfo::GetCpuStaticInfo().model, cpu.model);
-  EXPECT_EQ(SystemInfo::GetCpuStaticInfo().max_freq_mhz, cpu.max_freq_mhz);
+  EXPECT_EQ(SystemInfo::GetCpuStaticInfo().model, kCpu.model);
+  EXPECT_EQ(SystemInfo::GetCpuStaticInfo().max_freq_mhz, kCpu.max_freq_mhz);
 
-  const std::vector<tauriel::CpuTemperature> temps =
+  const std::vector<tauriel::CpuTemperature> kTemps =
       SystemInfo::GetCpuTemperature();
-  for (const tauriel::CpuTemperature& t : temps) {
+  for (const tauriel::CpuTemperature& t : kTemps) {
     EXPECT_FALSE(t.label.empty());
     EXPECT_GT(t.celsius, -100.0);
     EXPECT_LT(t.celsius, 200.0);
   }
 
-  const std::vector<double> freqs = SystemInfo::GetPerCoreFrequency();
-  for (double mhz : freqs) {
+  const std::vector<double> kFreqs = SystemInfo::GetPerCoreFrequency();
+  for (double mhz : kFreqs) {
     EXPECT_GT(mhz, 0.0);
   }
 
-  const tauriel::ThrottlingInfo throttle = SystemInfo::GetThrottling();
+  const tauriel::ThrottlingInfo kThrottle = SystemInfo::GetThrottling();
   // Sensor availability is stable between two immediate calls.
-  EXPECT_EQ(SystemInfo::GetThrottling().available, throttle.available);
+  EXPECT_EQ(SystemInfo::GetThrottling().available, kThrottle.available);
 }
 
 TEST(Kill, GuardsAndSignals) {
@@ -380,30 +380,30 @@ TEST(Kill, GuardsAndSignals) {
   EXPECT_EQ(SystemInfo::KillProcess(0, SIGTERM), "pid invalid");
 
   // SIGTERM: our child dies from the signal, waitpid proves it.
-  const pid_t child = fork();
-  if (child == 0) {
+  const pid_t kChild = fork();
+  if (kChild == 0) {
     execlp("sleep", "sleep", "30", static_cast<char*>(nullptr));
     _exit(127);
   }
-  ASSERT_GT(child, 0);
-  EXPECT_TRUE(SystemInfo::KillProcess(child, SIGTERM).empty());
+  ASSERT_GT(kChild, 0);
+  EXPECT_TRUE(SystemInfo::KillProcess(kChild, SIGTERM).empty());
   int status = 0;
-  ASSERT_EQ(waitpid(child, &status, 0), child);
+  ASSERT_EQ(waitpid(kChild, &status, 0), kChild);
   EXPECT_TRUE(WIFSIGNALED(status));
   EXPECT_EQ(WTERMSIG(status), SIGTERM);
 
   // Reaped pid: ESRCH mapped to the pinned reason string.
-  EXPECT_EQ(SystemInfo::KillProcess(child, SIGTERM), "process gone");
+  EXPECT_EQ(SystemInfo::KillProcess(kChild, SIGTERM), "process gone");
 
   // SIGKILL: separate child, separate signal.
-  const pid_t child2 = fork();
-  if (child2 == 0) {
+  const pid_t kChild2 = fork();
+  if (kChild2 == 0) {
     execlp("sleep", "sleep", "30", static_cast<char*>(nullptr));
     _exit(127);
   }
-  ASSERT_GT(child2, 0);
-  EXPECT_TRUE(SystemInfo::KillProcess(child2, SIGKILL).empty());
-  ASSERT_EQ(waitpid(child2, &status, 0), child2);
+  ASSERT_GT(kChild2, 0);
+  EXPECT_TRUE(SystemInfo::KillProcess(kChild2, SIGKILL).empty());
+  ASSERT_EQ(waitpid(kChild2, &status, 0), kChild2);
   EXPECT_TRUE(WIFSIGNALED(status));
   EXPECT_EQ(WTERMSIG(status), SIGKILL);
 }
@@ -427,27 +427,27 @@ TEST(GpuInfo, RatioPercentFromByteCounts) {
 }
 
 TEST(GpuInfo, LiveReaderNeverFakes) {
-  const tauriel::GpuInfo gpu = SystemInfo::GetGpuInfo();
-  if (!gpu.available) {
+  const tauriel::GpuInfo kGpu = SystemInfo::GetGpuInfo();
+  if (!kGpu.available) {
     // No sysfs gpu_busy_percent (e.g. Intel iGPU): everything is n/a.
-    EXPECT_DOUBLE_EQ(gpu.util_percent, -1.0);
-    EXPECT_TRUE(gpu.driver.empty());
+    EXPECT_DOUBLE_EQ(kGpu.util_percent, -1.0);
+    EXPECT_TRUE(kGpu.driver.empty());
     return;
   }
-  EXPECT_GE(gpu.util_percent, 0.0);
-  EXPECT_LE(gpu.util_percent, 100.0);
-  for (const double pct : {gpu.vram_percent, gpu.gtt_percent}) {
-    if (pct >= 0) {
-      EXPECT_GE(pct, 0.0);
-      EXPECT_LE(pct, 100.0);
+  EXPECT_GE(kGpu.util_percent, 0.0);
+  EXPECT_LE(kGpu.util_percent, 100.0);
+  for (const double kPct : {kGpu.vram_percent, kGpu.gtt_percent}) {
+    if (kPct >= 0) {
+      EXPECT_GE(kPct, 0.0);
+      EXPECT_LE(kPct, 100.0);
     }
   }
-  if (gpu.temp_c >= 0) {
-    EXPECT_GT(gpu.temp_c, -50.0);
-    EXPECT_LT(gpu.temp_c, 150.0);
+  if (kGpu.temp_c >= 0) {
+    EXPECT_GT(kGpu.temp_c, -50.0);
+    EXPECT_LT(kGpu.temp_c, 150.0);
   }
-  if (gpu.clock_mhz >= 0) {
-    EXPECT_GT(gpu.clock_mhz, 0.0);
+  if (kGpu.clock_mhz >= 0) {
+    EXPECT_GT(kGpu.clock_mhz, 0.0);
   }
 }
 
@@ -551,6 +551,31 @@ struct XdgEnvGuard {
 
   XdgEnvGuard(const XdgEnvGuard&) = delete;
   XdgEnvGuard& operator=(const XdgEnvGuard&) = delete;
+};
+
+// Same deal for PATH: the uninstall stub tests prepend their own bin dir
+// and must put the real PATH back for whatever runs after them.
+struct PathEnvGuard {
+  std::string old_path;
+  bool had_path = false;
+
+  PathEnvGuard() {
+    if (const char* value = std::getenv("PATH"); value != nullptr) {
+      had_path = true;
+      old_path = value;
+    }
+  }
+
+  ~PathEnvGuard() {
+    if (had_path) {
+      setenv("PATH", old_path.c_str(), 1);
+    } else {
+      unsetenv("PATH");
+    }
+  }
+
+  PathEnvGuard(const PathEnvGuard&) = delete;
+  PathEnvGuard& operator=(const PathEnvGuard&) = delete;
 };
 
 // One test's isolated autostart world: user home at <root>/user_home,
@@ -776,6 +801,84 @@ TEST(StartupApps, UserEntryToggleRewritesHidden) {
   const std::string kSaved = ReadTextFile(kPath);
   EXPECT_NE(kSaved.find("Hidden=false\n"), std::string::npos);
   EXPECT_EQ(kSaved.find("Hidden=true"), std::string::npos);
+}
+
+TEST(UninstallCommandPrefix, Mapping) {
+  EXPECT_EQ(SystemInfo::UninstallCommandPrefix("pacman"),
+            "pacman -Rns --noconfirm");
+  EXPECT_EQ(SystemInfo::UninstallCommandPrefix("dpkg"), "apt-get remove -y");
+  EXPECT_EQ(SystemInfo::UninstallCommandPrefix("rpm"), "rpm -e");
+  EXPECT_EQ(SystemInfo::UninstallCommandPrefix("apk"), "");
+  EXPECT_EQ(SystemInfo::UninstallCommandPrefix(""), "");
+}
+
+TEST(UninstallPackage, RejectsBadNames) {
+  EXPECT_EQ(SystemInfo::UninstallPackage(""), "invalid package name");
+  EXPECT_EQ(SystemInfo::UninstallPackage("foo; echo tauriel"),
+            "invalid package name");
+  EXPECT_EQ(SystemInfo::UninstallPackage("-Rns"), "invalid package name");
+  EXPECT_EQ(SystemInfo::UninstallPackage("name with space"),
+            "invalid package name");
+  EXPECT_EQ(SystemInfo::UninstallCommandLine("foo; echo tauriel"), "");
+}
+
+TEST(PackageDetail, RejectsInjectedName) {
+  const tauriel::PackageDetail kDetail =
+      SystemInfo::GetPackageDetail("foo; echo Name: injected");
+  EXPECT_TRUE(kDetail.name.empty());  // guard held, nothing ran
+}
+
+TEST(UninstallPackage, CommandOutcomePropagates) {
+  // PATH stubs: the real package manager never runs, at any euid, no
+  // polkit popup. Needs Distro.* to have primed the cache with the real
+  // list first: the failure assert below only has teeth against a
+  // non-empty cache.
+  PathEnvGuard path_guard;
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  const std::string kBin = kRoot + "/bin";
+  std::filesystem::create_directories(kBin);
+  const std::string kOldPath =
+      std::getenv("PATH") != nullptr ? std::getenv("PATH") : "";
+  auto write_stub = [&kBin](const std::string& name, const std::string& body) {
+    WriteTextFile(kBin + "/" + name, body);
+    std::filesystem::permissions(
+        kBin + "/" + name,
+        std::filesystem::perms::owner_exec | std::filesystem::perms::owner_read,
+        std::filesystem::perm_options::add);
+  };
+  // Same binary answers both roles: fails only when invoked as an
+  // uninstall (first arg of each tool), stays silent for queries.
+  const std::string kFailOnUninstall =
+      "#!/bin/sh\n"
+      "case \"$1\" in\n"
+      "  -Rns|-e|remove) echo stub failure; exit 1 ;;\n"
+      "esac\n"
+      "exit 0\n";
+  write_stub("pacman", kFailOnUninstall);
+  write_stub("apt-get", kFailOnUninstall);
+  write_stub("rpm", kFailOnUninstall);
+  write_stub("dpkg", "#!/bin/sh\nexit 0\n");
+  write_stub("dpkg-query", "#!/bin/sh\nexit 0\n");
+  write_stub("pkexec", "#!/bin/sh\nexec \"$@\"\n");
+  ASSERT_EQ(setenv("PATH", (kBin + ":" + kOldPath).c_str(), 1), 0);
+
+  // Failed attempt: output propagates, and the attempt itself must drop
+  // the cached real list so the next read re-queries through the stubbed
+  // PATH and comes back empty (without invalidation the real list shows).
+  const std::string kErr = SystemInfo::UninstallPackage("tauriel-stub-test");
+  EXPECT_NE(kErr.find("stub failure"), std::string::npos) << kErr;
+  EXPECT_TRUE(SystemInfo::GetInstalledPackages().empty());
+
+  // Stub now succeeds: success returns "" and invalidates again, proven
+  // by re-querying through the restored real PATH for the non-empty list
+  // (a stale empty cache would fail this).
+  write_stub("pacman", "#!/bin/sh\nexit 0\n");
+  write_stub("apt-get", "#!/bin/sh\nexit 0\n");
+  write_stub("rpm", "#!/bin/sh\nexit 0\n");
+  EXPECT_EQ(SystemInfo::UninstallPackage("tauriel-stub-test"), "");
+  ASSERT_EQ(setenv("PATH", kOldPath.c_str(), 1), 0);
+  EXPECT_FALSE(SystemInfo::GetInstalledPackages().empty());
 }
 
 }  // namespace

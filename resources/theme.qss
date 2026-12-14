@@ -138,7 +138,8 @@ QPushButton#cpuDetailOpen,
 QPushButton#netDetailClose,
 QPushButton#netDetailOpen,
 QPushButton#startupSave,
-QPushButton#startupCancel {
+QPushButton#startupCancel,
+QPushButton#pkgDetailClose {
   background: #232a2d;
   color: #dadada;
   border: 1px solid #404749;
@@ -152,7 +153,8 @@ QPushButton#cpuDetailOpen:hover,
 QPushButton#netDetailClose:hover,
 QPushButton#netDetailOpen:hover,
 QPushButton#startupSave:hover,
-QPushButton#startupCancel:hover {
+QPushButton#startupCancel:hover,
+QPushButton#pkgDetailClose:hover {
   background: #8ccf7e;
   color: #141b1e;
   border-color: #8ccf7e;
@@ -169,7 +171,8 @@ QPushButton#procDetailSigterm {
   font-size: 12px;
   font-weight: 700;
 }
-QPushButton#procDetailSigkill {
+QPushButton#procDetailSigkill,
+QPushButton#pkgUninstall {
   background: #232a2d;
   color: #e57474;
   border: 1px solid #e57474;
@@ -182,24 +185,31 @@ QPushButton#procDetailSigterm:hover {
   color: #141b1e;
   border-color: #8ccf7e;
 }
-QPushButton#procDetailSigkill:hover {
+QPushButton#procDetailSigkill:hover,
+QPushButton#pkgUninstall:hover {
   background: #e57474;
   color: #141b1e;
   border-color: #e57474;
 }
 QMessageBox#procKillConfirm,
 QMessageBox#startupDeleteConfirm,
-QMessageBox#startupError {
+QMessageBox#startupError,
+QMessageBox#pkgUninstallConfirm,
+QMessageBox#pkgError {
   background: #232a2d;
 }
 QMessageBox#procKillConfirm QLabel,
 QMessageBox#startupDeleteConfirm QLabel,
-QMessageBox#startupError QLabel {
+QMessageBox#startupError QLabel,
+QMessageBox#pkgUninstallConfirm QLabel,
+QMessageBox#pkgError QLabel {
   color: #dadada;
 }
 QMessageBox#procKillConfirm QPushButton,
 QMessageBox#startupDeleteConfirm QPushButton,
-QMessageBox#startupError QPushButton {
+QMessageBox#startupError QPushButton,
+QMessageBox#pkgUninstallConfirm QPushButton,
+QMessageBox#pkgError QPushButton {
   background: #232a2d;
   color: #dadada;
   border: 1px solid #404749;
@@ -208,7 +218,9 @@ QMessageBox#startupError QPushButton {
 }
 QMessageBox#procKillConfirm QPushButton:hover,
 QMessageBox#startupDeleteConfirm QPushButton:hover,
-QMessageBox#startupError QPushButton:hover {
+QMessageBox#startupError QPushButton:hover,
+QMessageBox#pkgUninstallConfirm QPushButton:hover,
+QMessageBox#pkgError QPushButton:hover {
   background: #8ccf7e;
   color: #141b1e;
   border-color: #8ccf7e;

@@ -24,12 +24,13 @@ namespace {
 
 // Shown, not exec'd: the caller reloads straight after, and a modal that
 // blocks until dismissed would wedge any scripted click on the error path.
-void ShowStartupWarning(QWidget* parent, const std::string& message) {
+void ShowError(QWidget* parent, const std::string& message,
+               const QString& object_name) {
   auto* box = new QMessageBox(
       QMessageBox::Warning, QStringLiteral("ERROR"),
       QString::fromUtf8(message.data(), static_cast<qsizetype>(message.size())),
       QMessageBox::Ok, parent);
-  box->setObjectName(QStringLiteral("startupError"));
+  box->setObjectName(object_name);
   box->setAttribute(Qt::WA_DeleteOnClose);
   box->setWindowModality(Qt::ApplicationModal);
   // No icon: the amber Warning glyph would break the EB palette.
@@ -334,25 +335,34 @@ void AppsPage::Refresh() {
 void AppsPage::FillPackageTable(const QString& filter) {
   pkg_table_->setRowCount(0);
   int row = 0;
-  for (const auto& package : packages_) {
-    const QString kName = QString::fromStdString(package.name);
-    const QString kVersion = QString::fromStdString(package.version);
+  for (std::size_t i = 0; i < packages_.size(); ++i) {
+    const QString kName = QString::fromStdString(packages_[i].name);
+    const QString kVersion = QString::fromStdString(packages_[i].version);
     if (!filter.isEmpty() && !kName.contains(filter, Qt::CaseInsensitive) &&
         !kVersion.contains(filter, Qt::CaseInsensitive)) {
       continue;
     }
     pkg_table_->insertRow(row);
-    pkg_table_->setItem(row, 0, new QTableWidgetItem(kName));
+    auto* name_item = new QTableWidgetItem(kName);
+    // The table is a filtered view: the real packages_ index travels with
+    // the row so a double-click can never open a different package.
+    name_item->setData(Qt::UserRole, static_cast<int>(i));
+    pkg_table_->setItem(row, 0, name_item);
     pkg_table_->setItem(row, 1, new QTableWidgetItem(kVersion));
     ++row;
   }
 }
 
 void AppsPage::ShowPackageDetail(int row) {
-  if (row < 0 || static_cast<std::size_t>(row) >= packages_.size()) {
+  const QTableWidgetItem* item = row >= 0 ? pkg_table_->item(row, 0) : nullptr;
+  if (item == nullptr) {
     return;
   }
-  const tauriel::PackageInfo kPkg = packages_[static_cast<std::size_t>(row)];
+  const int kIndex = item->data(Qt::UserRole).toInt();
+  if (kIndex < 0 || static_cast<std::size_t>(kIndex) >= packages_.size()) {
+    return;
+  }
+  const tauriel::PackageInfo kPkg = packages_[static_cast<std::size_t>(kIndex)];
   const tauriel::PackageDetail kDetail =
       SystemInfo::GetPackageDetail(kPkg.name);
 
@@ -413,12 +423,52 @@ void AppsPage::ShowPackageDetail(int row) {
   main_layout->addWidget(table, 1);
 
   auto* footer = new QHBoxLayout;
+  auto* uninstall_btn = new QPushButton(QStringLiteral("UNINSTALL"));
+  uninstall_btn->setObjectName(QStringLiteral("pkgUninstall"));
   auto* close_btn = new QPushButton(QStringLiteral("CLOSE"));
   close_btn->setObjectName(QStringLiteral("pkgDetailClose"));
   connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
+  footer->addWidget(uninstall_btn);
   footer->addStretch(1);
   footer->addWidget(close_btn);
   main_layout->addLayout(footer);
+
+  connect(
+      uninstall_btn, &QPushButton::clicked, dialog, [dialog, this, kPkg](bool) {
+        const std::string kCmd = SystemInfo::UninstallCommandLine(kPkg.name);
+        if (kCmd.empty()) {
+          // Unknown tool: the button errors, not a blank confirm.
+          ShowError(dialog, "unsupported package manager",
+                    QStringLiteral("pkgError"));
+          return;
+        }
+        auto* box = new QMessageBox(
+            QMessageBox::Warning, QStringLiteral("ARE YOU SURE?"),
+            QStringLiteral("UNINSTALL %1?\n\n%2")
+                .arg(QString::fromStdString(kPkg.name).toUpper(),
+                     QString::fromStdString(kCmd)),
+            QMessageBox::Yes | QMessageBox::No, dialog);
+        box->setObjectName(QStringLiteral("pkgUninstallConfirm"));
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->setWindowModality(Qt::ApplicationModal);
+        // No icon: the amber Warning glyph would break the EB palette.
+        box->setIcon(QMessageBox::NoIcon);
+        connect(box->button(QMessageBox::Yes), &QAbstractButton::clicked,
+                dialog, [dialog, this, kPkg](bool) {
+                  const std::string kError =
+                      SystemInfo::UninstallPackage(kPkg.name);
+                  if (kError.empty()) {
+                    dialog->close();
+                  } else {
+                    ShowError(dialog, kError, QStringLiteral("pkgError"));
+                  }
+                  // Reload either way: the table must match disk even
+                  // when the removal failed halfway.
+                  packages_ = SystemInfo::GetInstalledPackages();
+                  FillPackageTable(pkg_filter_->text());
+                });
+        box->show();
+      });
 
   dialog->show();
   table->resizeRowsToContents();
@@ -470,7 +520,7 @@ void AppsPage::FillStartupTable() {
     connect(enabled, &QCheckBox::toggled, this, [this, app](bool checked) {
       const std::string kError = SystemInfo::SetStartupEnabled(app, checked);
       if (!kError.empty()) {
-        ShowStartupWarning(this, kError);
+        ShowError(this, kError, QStringLiteral("startupError"));
       }
       startup_apps_ = SystemInfo::GetStartupApps();
       FillStartupTable();
@@ -569,7 +619,7 @@ void AppsPage::ShowStartupEdit(int row) {
                 icon_edit->text().toStdString(),
                 exec_edit->text().toStdString());
             if (!kError.empty()) {
-              ShowStartupWarning(dialog, kError);
+              ShowError(dialog, kError, QStringLiteral("startupError"));
               // The failed save can still have touched disk (system copy
               // before the write), so the table must resync before bailing.
               startup_apps_ = SystemInfo::GetStartupApps();
@@ -603,7 +653,7 @@ void AppsPage::ConfirmStartupDelete(int row) {
           [this, kApp](bool) {
             const std::string kError = SystemInfo::DeleteStartupApp(kApp);
             if (!kError.empty()) {
-              ShowStartupWarning(this, kError);
+              ShowError(this, kError, QStringLiteral("startupError"));
             }
             startup_apps_ = SystemInfo::GetStartupApps();
             FillStartupTable();

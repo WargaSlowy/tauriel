@@ -223,13 +223,26 @@ class SystemInfo {
   // User's shell from $SHELL env var, basename only (e.g. "bash", "zsh").
   // Returns "n/a" when unset or unreadable.
   static std::string GetShell();
-  // All installed packages via the distro's package tool; cached after the
-  // first call, empty when the tool is unknown or the query fails.
+  // All installed packages via the distro's package tool; cached until an
+  // uninstall invalidates it, empty when the tool is unknown or the query
+  // fails.
   static std::vector<PackageInfo> GetInstalledPackages();
   // Detail for a single installed package: description, size, date, etc.
   // Returns all-empty fields when the tool is unknown or the package is not
   // found; never fabricates values.
   static PackageDetail GetPackageDetail(const std::string& name);
+  // Pure tool -> command mapping ("pacman -Rns --noconfirm", ...), "" for
+  // an unknown tool.
+  static std::string_view UninstallCommandPrefix(std::string_view tool);
+  // The exact line UninstallPackage would run, pkexec included when not
+  // root; "" when the name is invalid or the tool unknown. The confirm box
+  // shows this so display and execution cannot drift apart.
+  static std::string UninstallCommandLine(const std::string& name);
+  // Uninstall via the distro's native CLI. "" = success, otherwise the
+  // command's output; the package cache is invalidated after any executed
+  // attempt since even a failed one may have changed disk. Never runs an
+  // unvalidated name through the shell.
+  static std::string UninstallPackage(const std::string& name);
 
   // /proc readers. GetProcesses sorts by CPU% desc, caps at 200 rows, and
   // returns all-zero cpu_percent on the first call (delta baseline primed).
