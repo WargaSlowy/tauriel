@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Tauriel FX Beta
+Comment=Beta startup entry
+Exec=echo beta
+Hidden=true

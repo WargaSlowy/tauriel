@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Tauriel FX Alpha
+GenericName=Alpha Switcher
+Comment=Alpha startup entry
+Icon=alpha-icon
+Exec=echo alpha

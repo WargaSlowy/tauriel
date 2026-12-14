@@ -88,12 +88,15 @@ class Dashboard : public QWidget {
   }
 
  protected:
-  // resize(1180, 860) in the ctor runs before dash_page_ exists and Qt sends
-  // the resize event synchronously, so the guard is load-bearing.
+  // resize(1180, 860) in the ctor runs before either page exists and Qt
+  // sends the resize event synchronously, so the guards are load-bearing.
   void resizeEvent(QResizeEvent* event) override {
     QWidget::resizeEvent(event);
     if (dash_page_ != nullptr) {
       dash_page_->SetCompact(width() < 1000 || height() < 860);
+    }
+    if (apps_page_ != nullptr) {
+      apps_page_->SetCompact(width() < 1000 || height() < 860);
     }
   }
 

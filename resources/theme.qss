@@ -118,7 +118,8 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 
 QDialog#procDetail,
 QDialog#cpuDetail,
-QDialog#netDetail {
+QDialog#netDetail,
+QDialog#startupEdit {
   background: #232a2d;
 }
 QTableWidget#procDetailTable,
@@ -135,7 +136,9 @@ QPushButton#procDetailClose,
 QPushButton#cpuDetailClose,
 QPushButton#cpuDetailOpen,
 QPushButton#netDetailClose,
-QPushButton#netDetailOpen {
+QPushButton#netDetailOpen,
+QPushButton#startupSave,
+QPushButton#startupCancel {
   background: #232a2d;
   color: #dadada;
   border: 1px solid #404749;
@@ -147,7 +150,9 @@ QPushButton#procDetailClose:hover,
 QPushButton#cpuDetailClose:hover,
 QPushButton#cpuDetailOpen:hover,
 QPushButton#netDetailClose:hover,
-QPushButton#netDetailOpen:hover {
+QPushButton#netDetailOpen:hover,
+QPushButton#startupSave:hover,
+QPushButton#startupCancel:hover {
   background: #8ccf7e;
   color: #141b1e;
   border-color: #8ccf7e;
@@ -182,21 +187,75 @@ QPushButton#procDetailSigkill:hover {
   color: #141b1e;
   border-color: #e57474;
 }
-QMessageBox#procKillConfirm {
+QMessageBox#procKillConfirm,
+QMessageBox#startupDeleteConfirm,
+QMessageBox#startupError {
   background: #232a2d;
 }
-QMessageBox#procKillConfirm QLabel {
+QMessageBox#procKillConfirm QLabel,
+QMessageBox#startupDeleteConfirm QLabel,
+QMessageBox#startupError QLabel {
   color: #dadada;
 }
-QMessageBox#procKillConfirm QPushButton {
+QMessageBox#procKillConfirm QPushButton,
+QMessageBox#startupDeleteConfirm QPushButton,
+QMessageBox#startupError QPushButton {
   background: #232a2d;
   color: #dadada;
   border: 1px solid #404749;
   padding: 4px 14px;
   font-weight: 700;
 }
-QMessageBox#procKillConfirm QPushButton:hover {
+QMessageBox#procKillConfirm QPushButton:hover,
+QMessageBox#startupDeleteConfirm QPushButton:hover,
+QMessageBox#startupError QPushButton:hover {
   background: #8ccf7e;
   color: #141b1e;
   border-color: #8ccf7e;
+}
+
+/* Startup card: unmatched widgets would fall back to the light native
+   palette, so the checkbox and the row buttons carry the EB palette here. */
+QCheckBox {
+  color: #dadada;
+  spacing: 6px;
+  font-size: 11px;
+}
+QCheckBox::indicator {
+  width: 14px;
+  height: 14px;
+  border: 1px solid #404749;
+  background: #141b1e;
+}
+QCheckBox::indicator:checked {
+  background: #8ccf7e;
+  border-color: #8ccf7e;
+}
+QCheckBox::indicator:hover {
+  border-color: #8ccf7e;
+}
+QPushButton#startupEdit,
+QPushButton#startupDelete {
+  background: #232a2d;
+  border: 1px solid #404749;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+}
+QPushButton#startupEdit {
+  color: #dadada;
+}
+QPushButton#startupDelete {
+  color: #e57474;
+  border-color: #e57474;
+}
+QPushButton#startupEdit:hover {
+  background: #8ccf7e;
+  color: #141b1e;
+  border-color: #8ccf7e;
+}
+QPushButton#startupDelete:hover {
+  background: #e57474;
+  color: #141b1e;
+  border-color: #e57474;
 }

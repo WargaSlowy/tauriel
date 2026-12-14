@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Tauriel FX Alpha System
+GenericName=System Alpha
+Comment=System alpha startup entry
+Icon=alpha-system-icon
+Exec=echo alpha-system

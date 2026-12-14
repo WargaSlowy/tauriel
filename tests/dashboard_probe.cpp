@@ -5,6 +5,7 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QCheckBox>
 #include <QDialog>
 #include <QEvent>
 #include <QFile>
@@ -16,9 +17,13 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QStringList>
 #include <QTableWidget>
 #include <QThread>
 #include <csignal>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
 
 #include "chart.hpp"
 #include "dashboard.hpp"
@@ -65,6 +70,34 @@ void InstallThemeAndFont(QApplication& app) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  // Fixture world: copy the .desktop fixtures into a temp XDG tree and
+  // repoint the env at it before any widget exists, so the probe can
+  // never read or write the real ~/.config/autostart or /etc/xdg/autostart.
+  const std::filesystem::path kFixtureDir =
+      std::filesystem::path(__FILE__).parent_path() / "fixtures";
+  std::error_code ec;
+  std::filesystem::create_directories("/tmp/opencode", ec);
+  CHECK(!ec);  // mkdtemp needs the parent to already exist
+  std::string tmp_template = "/tmp/opencode/tauriel-probe-XXXXXX";
+  const char* made = mkdtemp(tmp_template.data());
+  CHECK(made != nullptr);
+  const std::filesystem::path kRoot{tmp_template};
+  const std::filesystem::path kConfigHome = kRoot / "config";
+  const std::filesystem::path kConfigDirs = kRoot / "system";
+  std::filesystem::create_directories(kConfigHome, ec);
+  CHECK(!ec);
+  std::filesystem::create_directories(kConfigDirs, ec);
+  CHECK(!ec);
+  std::filesystem::copy(kFixtureDir / "autostart", kConfigHome / "autostart",
+                        std::filesystem::copy_options::recursive, ec);
+  CHECK(!ec);
+  std::filesystem::copy(kFixtureDir / "system-autostart",
+                        kConfigDirs / "autostart",
+                        std::filesystem::copy_options::recursive, ec);
+  CHECK(!ec);
+  CHECK(setenv("XDG_CONFIG_HOME", kConfigHome.c_str(), 1) == 0);
+  CHECK(setenv("XDG_CONFIG_DIRS", kConfigDirs.c_str(), 1) == 0);
+
   QApplication app(argc, argv);
   InstallThemeAndFont(app);
   CHECK(!app.styleSheet().isEmpty());  // theme must be loaded
@@ -228,6 +261,123 @@ int main(int argc, char** argv) {
   CHECK(proc->isVisible());
   if (argc > 2) {
     dash->grab().save(QString::fromLocal8Bit(argv[2]));
+  }
+
+  // Startup Apps: everything below reads and writes only the temp XDG
+  // tree installed at the top of main, never the real autostart dirs.
+  auto* startup =
+      dash->findChild<QTableWidget*>(QStringLiteral("startupTable"));
+  CHECK(startup != nullptr);
+  CHECK(startup->rowCount() == 4);  // alpha, beta, delta, gamma
+  // The user copy of alpha carries a different Name than the system copy,
+  // so row 0 proves the merge let the user file win.
+  CHECK(startup->item(0, 0)->text() == QStringLiteral("Tauriel FX Alpha"));
+
+  const std::filesystem::path kUserAutostart = kRoot / "config" / "autostart";
+
+  // Toggle: gamma is system-only and enabled, so switching it off must
+  // drop a user override holding Hidden=true onto disk.
+  auto* gamma_check = qobject_cast<QCheckBox*>(startup->cellWidget(3, 2));
+  CHECK(gamma_check != nullptr);
+  gamma_check->click();
+  QApplication::processEvents();
+  QFile gamma_file(QString::fromStdString(
+      (kUserAutostart / "tauriel-fx-gamma.desktop").string()));
+  CHECK(gamma_file.open(QIODevice::ReadOnly | QIODevice::Text));
+  CHECK(QString::fromUtf8(gamma_file.readAll())
+            .contains(QStringLiteral("Hidden=true")));
+  gamma_file.close();
+
+  // Edit: the dialog opens with all five fields prefilled from the row,
+  // and saving rewrites the governing user file on disk.
+  auto* row0_actions = startup->cellWidget(0, 3);
+  CHECK(row0_actions != nullptr);
+  auto* edit_btn =
+      row0_actions->findChild<QPushButton*>(QStringLiteral("startupEdit"));
+  CHECK(edit_btn != nullptr);
+  edit_btn->click();
+  QApplication::processEvents();
+  auto* edit_dialog = dash->findChild<QDialog*>(QStringLiteral("startupEdit"));
+  CHECK(edit_dialog != nullptr);
+  CHECK(edit_dialog->isVisible());
+  const auto kFields = edit_dialog->findChildren<QLineEdit*>();
+  CHECK(kFields.size() == 5);
+  QStringList prefill;
+  for (QLineEdit* field : kFields) {
+    prefill << field->text();
+  }
+  prefill.sort();
+  QStringList expected{
+      QStringLiteral("Tauriel FX Alpha"),
+      QStringLiteral("Alpha Switcher"),
+      QStringLiteral("Alpha startup entry"),
+      QStringLiteral("alpha-icon"),
+      QStringLiteral("echo alpha"),
+  };
+  expected.sort();
+  CHECK(prefill == expected);
+  QLineEdit* name_field = nullptr;
+  for (QLineEdit* field : kFields) {
+    if (field->text() == QStringLiteral("Tauriel FX Alpha")) {
+      name_field = field;
+    }
+  }
+  CHECK(name_field != nullptr);
+  name_field->setText(QStringLiteral("Tauriel FX Alpha Edited"));
+  auto* save_btn =
+      edit_dialog->findChild<QPushButton*>(QStringLiteral("startupSave"));
+  CHECK(save_btn != nullptr);
+  save_btn->click();
+  QApplication::processEvents();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  QFile alpha_file(QString::fromStdString(
+      (kUserAutostart / "tauriel-fx-alpha.desktop").string()));
+  CHECK(alpha_file.open(QIODevice::ReadOnly | QIODevice::Text));
+  CHECK(QString::fromUtf8(alpha_file.readAll())
+            .contains(QStringLiteral("Name=Tauriel FX Alpha Edited")));
+  alpha_file.close();
+
+  // Delete: the confirm box names the row's file; No keeps it on disk,
+  // Yes removes it (read back from disk, not just widget state).
+  auto* row1_actions = startup->cellWidget(1, 3);
+  CHECK(row1_actions != nullptr);
+  auto* delete_btn =
+      row1_actions->findChild<QPushButton*>(QStringLiteral("startupDelete"));
+  CHECK(delete_btn != nullptr);
+  const std::filesystem::path kBetaFile =
+      kUserAutostart / "tauriel-fx-beta.desktop";
+  delete_btn->click();
+  QApplication::processEvents();
+  auto* del_confirm =
+      dash->findChild<QMessageBox*>(QStringLiteral("startupDeleteConfirm"));
+  CHECK(del_confirm != nullptr);
+  CHECK(del_confirm->isVisible());
+  CHECK(del_confirm->text().contains(QStringLiteral("tauriel-fx-beta.desktop")));
+  del_confirm->button(QMessageBox::No)->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(QFile::exists(
+      QString::fromStdString(kBetaFile.string())));  // No keeps it
+
+  delete_btn->click();  // the No path never reloaded the table
+  QApplication::processEvents();
+  del_confirm =
+      dash->findChild<QMessageBox*>(QStringLiteral("startupDeleteConfirm"));
+  CHECK(del_confirm != nullptr);
+  del_confirm->button(QMessageBox::Yes)->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(!QFile::exists(
+      QString::fromStdString(kBetaFile.string())));  // Yes removes it
+  CHECK(startup->rowCount() == 3);
+
+  // Compact floor: at 800x600 every apps-page table stays inside its card.
+  dash->resize(800, 600);
+  QApplication::processEvents();
+  QApplication::processEvents();
+  for (const char* name : {"pkgTable", "procTable", "startupTable"}) {
+    auto* table = dash->findChild<QTableWidget*>(QString::fromUtf8(name));
+    CHECK(table != nullptr);
+    CHECK(table->isVisible());
+    CHECK(table->geometry().bottom() <= table->parentWidget()->height());
   }
 
   const QString kPid0 = proc->item(0, 0)->text();

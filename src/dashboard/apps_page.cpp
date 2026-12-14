@@ -1,10 +1,12 @@
 #include "apps_page.hpp"
 
 #include <QAbstractButton>
+#include <QCheckBox>
 #include <QDialog>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -17,6 +19,26 @@
 #include "system_info.hpp"
 
 namespace tauriel {
+
+namespace {
+
+// Shown, not exec'd: the caller reloads straight after, and a modal that
+// blocks until dismissed would wedge any scripted click on the error path.
+void ShowStartupWarning(QWidget* parent, const std::string& message) {
+  auto* box = new QMessageBox(
+      QMessageBox::Warning, QStringLiteral("ERROR"),
+      QString::fromUtf8(message.data(),
+                        static_cast<qsizetype>(message.size())),
+      QMessageBox::Ok, parent);
+  box->setObjectName(QStringLiteral("startupError"));
+  box->setAttribute(Qt::WA_DeleteOnClose);
+  box->setWindowModality(Qt::ApplicationModal);
+  // No icon: the amber Warning glyph would break the EB palette.
+  box->setIcon(QMessageBox::NoIcon);
+  box->show();
+}
+
+}  // namespace
 
 AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
   auto* row = new QGridLayout(this);
@@ -99,6 +121,35 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
 
   connect(proc_table_, &QTableWidget::cellDoubleClicked, this,
           [this](int proc_row, int) { ShowProcessDetail(proc_row); });
+
+  startup_apps_ = SystemInfo::GetStartupApps();
+  auto startup = MakeCard("Startup Apps", QStringLiteral("…"), this);
+  startup_sub_ = startup.subtitle;
+  startup_table_ = new QTableWidget;
+  startup_table_->setObjectName("startupTable");
+  startup_table_->setColumnCount(4);
+  startup_table_->setShowGrid(false);
+  startup_table_->setHorizontalHeaderLabels({
+      QStringLiteral("NAME"),
+      QStringLiteral("COMMAND"),
+      QStringLiteral("ENABLED"),
+      QStringLiteral(""),
+  });
+  startup_table_->verticalHeader()->setVisible(false);
+  startup_table_->setAlternatingRowColors(true);
+  startup_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  startup_table_->horizontalHeader()->setSectionResizeMode(
+      0, QHeaderView::Stretch);
+  startup_table_->horizontalHeader()->setSectionResizeMode(
+      1, QHeaderView::Stretch);
+  startup_table_->horizontalHeader()->setSectionResizeMode(
+      2, QHeaderView::ResizeToContents);
+  startup_table_->horizontalHeader()->setSectionResizeMode(
+      3, QHeaderView::ResizeToContents);
+  startup_table_->setMinimumHeight(160);
+  startup.body->addWidget(startup_table_, 1);
+  row->addWidget(startup.widget, 1, 0, 1, 2);
+  FillStartupTable();
 }
 
 void AppsPage::ShowProcessDetail(int row) {
@@ -372,6 +423,200 @@ void AppsPage::ShowPackageDetail(int row) {
 
   dialog->show();
   table->resizeRowsToContents();
+}
+
+void AppsPage::FillStartupTable() {
+  // setRowCount(0) keeps cell widgets behind, and deleting them inline
+  // would free the checkbox still inside its own toggled() handler: they
+  // leave the table tree at once (no ghost rows for findChildren) and die
+  // on the next event-loop turn instead.
+  for (int row = 0; row < startup_table_->rowCount(); ++row) {
+    for (int column : {2, 3}) {
+      QWidget* cell = startup_table_->cellWidget(row, column);
+      if (cell != nullptr) {
+        cell->hide();
+        cell->setParent(nullptr);
+        cell->deleteLater();
+      }
+    }
+  }
+  startup_table_->setRowCount(0);
+  int disabled = 0;
+  int row = 0;
+  for (const auto& app : startup_apps_) {
+    if (app.hidden) {
+      ++disabled;
+    }
+    startup_table_->insertRow(row);
+
+    QString name = QString::fromStdString(app.name);
+    if (name.isEmpty()) {
+      name = QStringLiteral("(not available)");
+    }
+    QIcon row_icon;
+    if (!app.icon.empty()) {
+      const QString kIcon = QString::fromStdString(app.icon);
+      row_icon = QIcon::fromTheme(kIcon);
+      if (row_icon.isNull()) {
+        // A missing path stays null: no icon beats a fabricated one.
+        row_icon = QIcon(kIcon);
+      }
+    }
+    startup_table_->setItem(row, 0, new QTableWidgetItem(row_icon, name));
+    startup_table_->setItem(
+        row, 1, new QTableWidgetItem(QString::fromStdString(app.exec)));
+
+    auto* enabled = new QCheckBox;
+    enabled->setChecked(!app.hidden);
+    connect(enabled, &QCheckBox::toggled, this, [this, app](bool checked) {
+      const std::string kError = SystemInfo::SetStartupEnabled(app, checked);
+      if (!kError.empty()) {
+        ShowStartupWarning(this, kError);
+      }
+      startup_apps_ = SystemInfo::GetStartupApps();
+      FillStartupTable();
+    });
+    startup_table_->setCellWidget(row, 2, enabled);
+
+    auto* actions = new QWidget;
+    auto* buttons = new QHBoxLayout(actions);
+    buttons->setContentsMargins(0, 0, 0, 0);
+    buttons->setSpacing(6);
+    auto* edit = new QPushButton(QStringLiteral("EDIT"));
+    edit->setObjectName(QStringLiteral("startupEdit"));
+    connect(edit, &QPushButton::clicked, this, [this, row](bool) {
+      ShowStartupEdit(row);
+    });
+    buttons->addWidget(edit);
+    auto* del = new QPushButton(QStringLiteral("DELETE"));
+    del->setObjectName(QStringLiteral("startupDelete"));
+    // System files are read-only, so there is nothing this row could delete.
+    del->setVisible(!app.from_system);
+    connect(del, &QPushButton::clicked, this, [this, row](bool) {
+      ConfirmStartupDelete(row);
+    });
+    buttons->addWidget(del);
+    startup_table_->setCellWidget(row, 3, actions);
+
+    ++row;
+  }
+
+  if (startup_apps_.empty()) {
+    startup_sub_->setText(QStringLiteral("no startup apps").toUpper());
+  } else {
+    startup_sub_->setText(QStringLiteral("%1 entries · %2 disabled")
+                              .arg(startup_apps_.size())
+                              .arg(disabled)
+                              .toUpper());
+  }
+}
+
+void AppsPage::ShowStartupEdit(int row) {
+  if (row < 0 || static_cast<std::size_t>(row) >= startup_apps_.size()) {
+    return;
+  }
+  const tauriel::StartupApp kApp = startup_apps_[static_cast<std::size_t>(row)];
+
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName(QStringLiteral("startupEdit"));
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setWindowModality(Qt::ApplicationModal);
+  dialog->resize(560, 320);
+
+  auto* main_layout = new QVBoxLayout(dialog);
+  auto* form = new QGridLayout;
+  form->setHorizontalSpacing(12);
+  form->setVerticalSpacing(8);
+
+  auto add_field = [&form](const QString& label, const QString& value,
+                           int grid_row) {
+    auto* field_label = new QLabel(label);
+    auto* edit = new QLineEdit(value);
+    form->addWidget(field_label, grid_row, 0);
+    form->addWidget(edit, grid_row, 1);
+    return edit;
+  };
+  QLineEdit* name_edit =
+      add_field(QStringLiteral("NAME"), QString::fromStdString(kApp.name), 0);
+  QLineEdit* generic_edit = add_field(
+      QStringLiteral("GENERIC NAME"), QString::fromStdString(kApp.generic_name),
+      1);
+  QLineEdit* comment_edit = add_field(
+      QStringLiteral("COMMENT"), QString::fromStdString(kApp.comment), 2);
+  QLineEdit* icon_edit =
+      add_field(QStringLiteral("ICON"), QString::fromStdString(kApp.icon), 3);
+  QLineEdit* exec_edit =
+      add_field(QStringLiteral("EXEC"), QString::fromStdString(kApp.exec), 4);
+  form->setColumnStretch(1, 1);
+  main_layout->addLayout(form);
+  main_layout->addStretch(1);
+
+  auto* footer = new QHBoxLayout;
+  auto* save_btn = new QPushButton(QStringLiteral("SAVE"));
+  save_btn->setObjectName(QStringLiteral("startupSave"));
+  auto* cancel_btn = new QPushButton(QStringLiteral("CANCEL"));
+  cancel_btn->setObjectName(QStringLiteral("startupCancel"));
+  connect(cancel_btn, &QPushButton::clicked, dialog, &QDialog::close);
+  footer->addStretch(1);
+  footer->addWidget(save_btn);
+  footer->addWidget(cancel_btn);
+  main_layout->addLayout(footer);
+
+  connect(save_btn, &QPushButton::clicked, dialog,
+          [this, dialog, kApp, name_edit, generic_edit, comment_edit, icon_edit,
+           exec_edit](bool) {
+            const std::string kError = SystemInfo::SaveStartupApp(
+                kApp, name_edit->text().toStdString(),
+                generic_edit->text().toStdString(),
+                comment_edit->text().toStdString(),
+                icon_edit->text().toStdString(), exec_edit->text().toStdString());
+            if (!kError.empty()) {
+              ShowStartupWarning(dialog, kError);
+              // The failed save can still have touched disk (system copy
+              // before the write), so the table must resync before bailing.
+              startup_apps_ = SystemInfo::GetStartupApps();
+              FillStartupTable();
+              return;  // keep the dialog open so the values can be fixed
+            }
+            dialog->close();
+            startup_apps_ = SystemInfo::GetStartupApps();
+            FillStartupTable();
+          });
+
+  dialog->show();
+}
+
+void AppsPage::ConfirmStartupDelete(int row) {
+  if (row < 0 || static_cast<std::size_t>(row) >= startup_apps_.size()) {
+    return;
+  }
+  const tauriel::StartupApp kApp = startup_apps_[static_cast<std::size_t>(row)];
+
+  auto* box = new QMessageBox(
+      QMessageBox::Warning, QStringLiteral("ARE YOU SURE?"),
+      QStringLiteral("DELETE %1?").arg(QString::fromStdString(kApp.filename)),
+      QMessageBox::Yes | QMessageBox::No, this);
+  box->setObjectName(QStringLiteral("startupDeleteConfirm"));
+  box->setAttribute(Qt::WA_DeleteOnClose);
+  box->setWindowModality(Qt::ApplicationModal);
+  // No icon: the amber Warning glyph would break the EB palette.
+  box->setIcon(QMessageBox::NoIcon);
+  connect(box->button(QMessageBox::Yes), &QAbstractButton::clicked, this,
+          [this, kApp](bool) {
+            const std::string kError = SystemInfo::DeleteStartupApp(kApp);
+            if (!kError.empty()) {
+              ShowStartupWarning(this, kError);
+            }
+            startup_apps_ = SystemInfo::GetStartupApps();
+            FillStartupTable();
+          });
+  box->show();
+}
+
+void AppsPage::SetCompact(bool compact) {
+  pkg_table_->setMinimumHeight(compact ? 150 : 320);
+  proc_table_->setMinimumHeight(compact ? 150 : 320);
+  startup_table_->setMinimumHeight(compact ? 120 : 160);
 }
 
 }  // namespace tauriel

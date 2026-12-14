@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Tauriel FX Delta
+Comment=Delta startup entry
+Exec=echo delta
+Hidden=true
