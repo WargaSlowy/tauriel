@@ -308,10 +308,8 @@ int main(int argc, char** argv) {
   }
   prefill.sort();
   QStringList expected{
-      QStringLiteral("Tauriel FX Alpha"),
-      QStringLiteral("Alpha Switcher"),
-      QStringLiteral("Alpha startup entry"),
-      QStringLiteral("alpha-icon"),
+      QStringLiteral("Tauriel FX Alpha"),    QStringLiteral("Alpha Switcher"),
+      QStringLiteral("Alpha startup entry"), QStringLiteral("alpha-icon"),
       QStringLiteral("echo alpha"),
   };
   expected.sort();
@@ -352,7 +350,8 @@ int main(int argc, char** argv) {
       dash->findChild<QMessageBox*>(QStringLiteral("startupDeleteConfirm"));
   CHECK(del_confirm != nullptr);
   CHECK(del_confirm->isVisible());
-  CHECK(del_confirm->text().contains(QStringLiteral("tauriel-fx-beta.desktop")));
+  CHECK(
+      del_confirm->text().contains(QStringLiteral("tauriel-fx-beta.desktop")));
   del_confirm->button(QMessageBox::No)->click();
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   CHECK(QFile::exists(

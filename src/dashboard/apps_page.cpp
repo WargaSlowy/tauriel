@@ -27,8 +27,7 @@ namespace {
 void ShowStartupWarning(QWidget* parent, const std::string& message) {
   auto* box = new QMessageBox(
       QMessageBox::Warning, QStringLiteral("ERROR"),
-      QString::fromUtf8(message.data(),
-                        static_cast<qsizetype>(message.size())),
+      QString::fromUtf8(message.data(), static_cast<qsizetype>(message.size())),
       QMessageBox::Ok, parent);
   box->setObjectName(QStringLiteral("startupError"));
   box->setAttribute(Qt::WA_DeleteOnClose);
@@ -484,17 +483,15 @@ void AppsPage::FillStartupTable() {
     buttons->setSpacing(6);
     auto* edit = new QPushButton(QStringLiteral("EDIT"));
     edit->setObjectName(QStringLiteral("startupEdit"));
-    connect(edit, &QPushButton::clicked, this, [this, row](bool) {
-      ShowStartupEdit(row);
-    });
+    connect(edit, &QPushButton::clicked, this,
+            [this, row](bool) { ShowStartupEdit(row); });
     buttons->addWidget(edit);
     auto* del = new QPushButton(QStringLiteral("DELETE"));
     del->setObjectName(QStringLiteral("startupDelete"));
     // System files are read-only, so there is nothing this row could delete.
     del->setVisible(!app.from_system);
-    connect(del, &QPushButton::clicked, this, [this, row](bool) {
-      ConfirmStartupDelete(row);
-    });
+    connect(del, &QPushButton::clicked, this,
+            [this, row](bool) { ConfirmStartupDelete(row); });
     buttons->addWidget(del);
     startup_table_->setCellWidget(row, 3, actions);
 
@@ -538,11 +535,11 @@ void AppsPage::ShowStartupEdit(int row) {
   };
   QLineEdit* name_edit =
       add_field(QStringLiteral("NAME"), QString::fromStdString(kApp.name), 0);
-  QLineEdit* generic_edit = add_field(
-      QStringLiteral("GENERIC NAME"), QString::fromStdString(kApp.generic_name),
-      1);
-  QLineEdit* comment_edit = add_field(
-      QStringLiteral("COMMENT"), QString::fromStdString(kApp.comment), 2);
+  QLineEdit* generic_edit =
+      add_field(QStringLiteral("GENERIC NAME"),
+                QString::fromStdString(kApp.generic_name), 1);
+  QLineEdit* comment_edit = add_field(QStringLiteral("COMMENT"),
+                                      QString::fromStdString(kApp.comment), 2);
   QLineEdit* icon_edit =
       add_field(QStringLiteral("ICON"), QString::fromStdString(kApp.icon), 3);
   QLineEdit* exec_edit =
@@ -569,7 +566,8 @@ void AppsPage::ShowStartupEdit(int row) {
                 kApp, name_edit->text().toStdString(),
                 generic_edit->text().toStdString(),
                 comment_edit->text().toStdString(),
-                icon_edit->text().toStdString(), exec_edit->text().toStdString());
+                icon_edit->text().toStdString(),
+                exec_edit->text().toStdString());
             if (!kError.empty()) {
               ShowStartupWarning(dialog, kError);
               // The failed save can still have touched disk (system copy

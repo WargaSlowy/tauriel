@@ -252,9 +252,13 @@ TEST(Processes, DeltaFloorUniquePidsAndSelf) {
   usleep(150000);
   std::vector<tauriel::ProcessInfo> second = SystemInfo::GetProcesses();
   ASSERT_FALSE(second.empty());
+  // Per-process CPU% is per-core (htop semantics), so one busy process can
+  // reach 100 * core count, not 100.
+  const double kMaxCpu =
+      100.0 * static_cast<double>(sysconf(_SC_NPROCESSORS_ONLN));
   for (const tauriel::ProcessInfo& p : second) {
     EXPECT_GE(p.cpu_percent, 0.0);
-    EXPECT_LE(p.cpu_percent, 100.0);
+    EXPECT_LE(p.cpu_percent, kMaxCpu);
   }
 
   // Third call immediately after the second: every window is a few
