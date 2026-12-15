@@ -262,6 +262,17 @@ int main(int argc, char** argv) {
   nav_apps->click();  // end on the apps page
   QApplication::processEvents();
   CHECK(proc->isVisible());
+  {
+    // The action column must never clip its buttons: a stale cell-widget
+    // rect leaves DELETE narrower than its sizeHint and it renders as
+    // "ELET" in the painted table.
+    auto* st = dash->findChild<QTableWidget*>(QStringLiteral("startupTable"));
+    for (QPushButton* b : st->findChildren<QPushButton*>()) {
+      if (b->isVisible()) {
+        CHECK(b->width() >= b->sizeHint().width());
+      }
+    }
+  }
   if (argc > 2) {
     dash->grab().save(QString::fromLocal8Bit(argv[2]));
   }

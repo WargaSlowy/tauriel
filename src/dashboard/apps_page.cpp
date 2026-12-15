@@ -144,8 +144,14 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
       1, QHeaderView::Stretch);
   startup_table_->horizontalHeader()->setSectionResizeMode(
       2, QHeaderView::ResizeToContents);
-  startup_table_->horizontalHeader()->setSectionResizeMode(
-      3, QHeaderView::ResizeToContents);
+  // Fixed, not ResizeToContents: that column grows in deferred steps while
+  // the button hints settle, and Qt never reflows an already-placed cell
+  // widget, so the container keeps a narrower rect and DELETE renders as
+  // "ELET". 120 fits EDIT(45) + gap(6) + DELETE(58) with slack; the probe
+  // fails if any font pushes a button past its cell.
+  startup_table_->horizontalHeader()->setSectionResizeMode(3,
+                                                           QHeaderView::Fixed);
+  startup_table_->setColumnWidth(3, 120);
   startup_table_->setMinimumHeight(160);
   startup.body->addWidget(startup_table_, 1);
   row->addWidget(startup.widget, 1, 0, 1, 2);
@@ -544,6 +550,13 @@ void AppsPage::FillStartupTable() {
             [this, row](bool) { ConfirmStartupDelete(row); });
     buttons->addWidget(del);
     startup_table_->setCellWidget(row, 3, actions);
+    // Qt can hand the cell widget a rect narrower than its content while
+    // row and column sizes settle, and it never reflows an index widget
+    // afterwards: pin the container to its hinted size so the buttons keep
+    // their full width and DELETE never clips to "ELET".
+    edit->ensurePolished();
+    del->ensurePolished();
+    actions->setMinimumSize(actions->sizeHint());
 
     ++row;
   }
