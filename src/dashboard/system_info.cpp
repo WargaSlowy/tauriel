@@ -4,6 +4,7 @@
 #include <pwd.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -907,11 +908,34 @@ std::string SystemInfo::GetShell() {
                                                       : path);
 }
 
+namespace {
+
+// Installed-package cache. Invalidated by every executed uninstall attempt
+// so the list can never show a package an attempt already removed.
+std::vector<PackageInfo> g_installed_packages;
+bool g_installed_loaded = false;
+
+// Strict union of the pacman/dpkg/rpm naming rules, first char alnum: this
+// is what keeps a package name safe to concatenate into a shell command
+// (and blocks a leading dash from becoming an option).
+bool ValidPackageName(const std::string& name) {
+  if (name.empty() || std::isalnum(static_cast<unsigned char>(name[0])) == 0) {
+    return false;
+  }
+  return std::ranges::all_of(name, [](char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '@' ||
+           c == '.' || c == '_' || c == '+' || c == '-';
+  });
+}
+
+}  // namespace
+
 std::vector<PackageInfo> SystemInfo::GetInstalledPackages() {
-  // The installed set does not change while the app runs; query once.
-  static const std::vector<PackageInfo> kPackages =
-      QueryInstalledPackages(GetDistro().package_tool);
-  return kPackages;
+  if (!g_installed_loaded) {
+    g_installed_packages = QueryInstalledPackages(GetDistro().package_tool);
+    g_installed_loaded = true;
+  }
+  return g_installed_packages;
 }
 
 namespace {
@@ -996,6 +1020,9 @@ PackageDetail ParsePackageDetail(const std::string& output) {
 }  // namespace
 
 PackageDetail SystemInfo::GetPackageDetail(const std::string& name) {
+  if (!ValidPackageName(name)) {
+    return {};
+  }
   const tauriel::DistroInfo kDistro = GetDistro();
   const std::string kCommand =
       std::string(PackageDetailCommand(kDistro.package_tool)) + name;
@@ -1014,6 +1041,83 @@ PackageDetail SystemInfo::GetPackageDetail(const std::string& name) {
   }
   pclose(pipe);
   return ParsePackageDetail(buffer.str());
+}
+
+std::string_view SystemInfo::UninstallCommandPrefix(std::string_view tool) {
+  if (tool == "pacman") {
+    return "pacman -Rns --noconfirm";
+  }
+  if (tool == "dpkg") {
+    return "apt-get remove -y";
+  }
+  if (tool == "rpm") {
+    return "rpm -e";
+  }
+  return {};
+}
+
+namespace {
+
+// The line the shell gets, pkexec in front when we are not root so a
+// normal user gets the polkit password prompt instead of EPERM.
+std::string BuildUninstallCommand(std::string_view prefix,
+                                  const std::string& name) {
+  return (geteuid() == 0 ? std::string{} : std::string{"pkexec "}) +
+         std::string{prefix} + " " + name;
+}
+
+}  // namespace
+
+std::string SystemInfo::UninstallCommandLine(const std::string& name) {
+  if (!ValidPackageName(name)) {
+    return {};
+  }
+  const std::string_view kPrefix =
+      UninstallCommandPrefix(GetDistro().package_tool);
+  if (kPrefix.empty()) {
+    return {};
+  }
+  return BuildUninstallCommand(kPrefix, name);
+}
+
+std::string SystemInfo::UninstallPackage(const std::string& name) {
+  // ponytail: popen blocks the event loop while polkit prompts; async
+  // QProcess in SystemInfo is the upgrade path if users notice.
+  if (!ValidPackageName(name)) {
+    return "invalid package name";
+  }
+  const std::string_view kPrefix =
+      UninstallCommandPrefix(GetDistro().package_tool);
+  if (kPrefix.empty()) {
+    return "unsupported package manager";
+  }
+  const std::string kCommand = BuildUninstallCommand(kPrefix, name) + " 2>&1";
+  FILE* pipe = popen(  // NOLINT(bugprone-command-processor,cert-env33-c)
+      kCommand.c_str(), "r");
+  if (pipe == nullptr) {
+    return "cannot run command";
+  }
+  std::ostringstream buffer;
+  std::array<char, 4096> line{};
+  while (std::fgets(line.data(), line.size(), pipe) != nullptr) {
+    buffer << line.data();
+  }
+  const int kStatus = pclose(pipe);
+  // Any attempt may have changed disk (pacman can exit non-zero after
+  // removing), so the cache is stale either way; the next read re-queries.
+  g_installed_loaded = false;
+  std::string output = TrimStr(buffer.str());
+  if (kStatus >= 0 && WIFEXITED(kStatus) && WEXITSTATUS(kStatus) == 0) {
+    return "";
+  }
+  if (!output.empty()) {
+    return output;
+  }
+  if (kStatus >= 0 && WIFEXITED(kStatus)) {
+    return "uninstall failed (exit " + std::to_string(WEXITSTATUS(kStatus)) +
+           ")";
+  }
+  return "uninstall failed";
 }
 
 bool SystemInfo::ParseProcStat(const std::string& line, ProcStat& out) {

@@ -24,9 +24,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "chart.hpp"
 #include "dashboard.hpp"
+#include "system_info.hpp"
 
 #define CHECK(cond)                                                      \
   do {                                                                   \
@@ -104,7 +107,7 @@ int main(int argc, char** argv) {
 
   QWidget* dash = tauriel::CreateDashboard();
   dash->show();
-  app.processEvents();
+  QApplication::processEvents();
 
   auto* pkg = dash->findChild<QTableWidget*>(QStringLiteral("pkgTable"));
   CHECK(pkg != nullptr);
@@ -198,16 +201,16 @@ int main(int argc, char** argv) {
   }
   // No sibling widgets overlap inside any card at 800x600.
   for (QWidget* card : dash->findChildren<QWidget*>(QStringLiteral("card"))) {
-    const auto kids = card->findChildren<QWidget*>();
-    for (QWidget* a : kids) {
-      for (QWidget* b : kids) {
+    const auto kIds = card->findChildren<QWidget*>();
+    for (QWidget* a : kIds) {
+      for (QWidget* b : kIds) {
         if (a == b || a->isAncestorOf(b) || b->isAncestorOf(a) ||
             !a->isVisible() || !b->isVisible()) {
           continue;
         }
-        const QRect ra(a->mapToGlobal(QPoint(0, 0)), a->size());
-        const QRect rb(b->mapToGlobal(QPoint(0, 0)), b->size());
-        CHECK(!ra.intersects(rb));
+        const QRect kRa(a->mapToGlobal(QPoint(0, 0)), a->size());
+        const QRect kRb(b->mapToGlobal(QPoint(0, 0)), b->size());
+        CHECK(!kRa.intersects(kRb));
       }
     }
   }
@@ -237,7 +240,7 @@ int main(int argc, char** argv) {
   CHECK(nav_apps->objectName() == QStringLiteral("navOff"));
 
   nav_apps->click();
-  app.processEvents();
+  QApplication::processEvents();
   CHECK(proc->isVisible() && pkg->isVisible());
   CHECK(nav_apps->objectName() == QStringLiteral("navOn"));
   CHECK(nav_dash->objectName() == QStringLiteral("navOff"));
@@ -247,17 +250,17 @@ int main(int argc, char** argv) {
   }
 
   nav_apps->click();  // rapid double click must not corrupt state
-  app.processEvents();
+  QApplication::processEvents();
   CHECK(proc->isVisible());
   CHECK(nav_apps->objectName() == QStringLiteral("navOn"));
 
   nav_dash->click();
-  app.processEvents();
+  QApplication::processEvents();
   CHECK(!proc->isVisible());
   CHECK(pkg->rowCount() > 0);  // data survives the round trip
 
   nav_apps->click();  // end on the apps page
-  app.processEvents();
+  QApplication::processEvents();
   CHECK(proc->isVisible());
   if (argc > 2) {
     dash->grab().save(QString::fromLocal8Bit(argv[2]));
@@ -490,7 +493,7 @@ int main(int argc, char** argv) {
 
   // Cancel path: confirm opens, No changes nothing.
   sigterm->click();
-  QMessageBox* confirm =
+  auto* confirm =
       dash->findChild<QMessageBox*>(QStringLiteral("procKillConfirm"));
   CHECK(confirm != nullptr);
   CHECK(confirm->isVisible());
@@ -528,7 +531,7 @@ int main(int argc, char** argv) {
   kill(kWatchdog, SIGKILL);  // watchdog has nothing left to guard
 
   nav_dash->click();
-  app.processEvents();
+  QApplication::processEvents();
   CHECK(cpu_open->isVisible());
   cpu_open->click();
   auto* cpu_dialog = dash->findChild<QDialog*>(QStringLiteral("cpuDetail"));
@@ -592,5 +595,87 @@ int main(int argc, char** argv) {
   net_close->click();
   CHECK(!net_dialog->isVisible());
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+  // Uninstall flow behind PATH stubs: no real package manager, no polkit.
+  const char* env_path = std::getenv("PATH");
+  const std::string kOldPath = env_path != nullptr ? env_path : "";
+  const std::filesystem::path kStubBin = kRoot / "stub-bin";
+  std::filesystem::create_directories(kStubBin, ec);
+  CHECK(!ec);
+  const std::string kOkStub = "#!/bin/sh\nexit 0\n";
+  const std::vector<std::pair<std::string, std::string>> kStubs = {
+      {"pacman", kOkStub},     {"apt-get", kOkStub},
+      {"rpm", kOkStub},        {"dpkg", kOkStub},
+      {"dpkg-query", kOkStub}, {"pkexec", "#!/bin/sh\nexec \"$@\"\n"},
+  };
+  for (const auto& [kName, kBody] : kStubs) {
+    QFile out(QString::fromStdString((kStubBin / kName).string()));
+    CHECK(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    CHECK(out.write(kBody.c_str(), static_cast<qint64>(kBody.size())) > 0);
+    out.close();
+    std::filesystem::permissions(
+        kStubBin / kName,
+        std::filesystem::perms::owner_exec | std::filesystem::perms::owner_read,
+        std::filesystem::perm_options::add);
+  }
+  CHECK(setenv("PATH", (kStubBin.string() + ":" + kOldPath).c_str(), 1) == 0);
+
+  nav_apps->click();
+  QCoreApplication::processEvents();
+  // Wrong-package hazard: with a filter active the clicked row is not
+  // packages_[0], the dialog must still show the clicked package.
+  CHECK(pkg->rowCount() >= 2);
+  const QString kFirst = pkg->item(0, 0)->text();
+  filter->setText(pkg->item(1, 0)->text());
+  const QString kClicked = pkg->item(0, 0)->text();
+  // If the filter leaves row 0 untouched, the NAME-row check below would
+  // pass even with the old broken indexing; fail loudly instead.
+  CHECK(kClicked != kFirst);
+  pkg->cellDoubleClicked(0, 0);
+  auto* pkg_dialog = dash->findChild<QDialog*>(QStringLiteral("pkgDetail"));
+  CHECK(pkg_dialog != nullptr);
+  CHECK(pkg_dialog->isVisible());
+  auto* uninstall =
+      pkg_dialog->findChild<QPushButton*>(QStringLiteral("pkgUninstall"));
+  CHECK(uninstall != nullptr);
+  CHECK(uninstall->isVisible());
+  detail_table =
+      pkg_dialog->findChild<QTableWidget*>(QStringLiteral("pkgDetailTable"));
+  CHECK(detail_table != nullptr);
+  CHECK(detail_table->item(0, 1)->text() == kClicked);  // NAME row = clicked
+
+  filter->setText(QString());
+  uninstall->click();
+  confirm =
+      dash->findChild<QMessageBox*>(QStringLiteral("pkgUninstallConfirm"));
+  CHECK(confirm != nullptr);
+  CHECK(confirm->isVisible());
+  CHECK(confirm->text().contains(kClicked.toUpper()));
+  const std::string kCmd =
+      tauriel::SystemInfo::UninstallCommandLine(kClicked.toStdString());
+  if (geteuid() != 0) {
+    CHECK(kCmd.starts_with("pkexec "));  // non-root must go through polkit
+  }
+  CHECK(confirm->text().contains(QString::fromStdString(kCmd)));
+  CHECK(confirm->icon() == QMessageBox::NoIcon);
+  confirm->button(QMessageBox::No)->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(dash->findChild<QMessageBox*>(QStringLiteral("pkgUninstallConfirm")) ==
+        nullptr);
+  CHECK(pkg_dialog->isVisible());
+  CHECK(dash->findChild<QMessageBox*>(QStringLiteral("pkgError")) == nullptr);
+
+  uninstall->click();
+  confirm =
+      dash->findChild<QMessageBox*>(QStringLiteral("pkgUninstallConfirm"));
+  CHECK(confirm != nullptr);
+  confirm->button(QMessageBox::Yes)->click();
+  // Checks before any DeferredDelete flush: close() hides synchronously,
+  // flushing first would free pkg_dialog under us (WA_DeleteOnClose).
+  CHECK(!pkg_dialog->isVisible());  // success closes it
+  CHECK(dash->findChild<QMessageBox*>(QStringLiteral("pkgError")) == nullptr);
+  CHECK(pkg->rowCount() == 0);  // cache invalidated, stub query is empty
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(setenv("PATH", kOldPath.c_str(), 1) == 0);
   return 0;
 }
