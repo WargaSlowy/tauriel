@@ -1,11 +1,11 @@
 
 ![banner](.github/banner.png)
-![dashboard_screen_vm](.github/dashboard_screen_vm.png)
+![apps_section_window](.github/apps_section_window.png)
 
 A Linux system monitor dashboard, all black and white so it fits any desktop. It's split into two pages you can switch from the header:
 
 - **Dashboard**: system activity, resources, core heatmap, memory, storage, and network I/O, refreshed every 5 seconds.
-- **Apps**: every package you've got installed (distro auto-detected from `/etc/os-release`) plus a btop-style process list (PID, user, CPU%, memory%, name).
+- **Apps**: every package you've got installed (distro auto-detected from `/etc/os-release`) with an uninstall button in the package detail, a btop-style process list (PID, user, CPU%, memory%, name), and a Startup Apps card to toggle, edit, or delete autostart entries.
 
 More optimizer tools are coming later.
 
