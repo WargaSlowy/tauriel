@@ -17,7 +17,7 @@ namespace {
 
 constexpr std::size_t kHistoryLimit = 300;  // 5 minutes at 1 s cadence
 constexpr std::size_t kHeatCols = 24;
-constexpr int kHeatSampleEvery = 10;  // seconds per heatmap column
+constexpr int kHeatSampleEvery = 1;  // refreshes per column (5 s timer)
 
 QHBoxLayout* AddAxis(QVBoxLayout* body, const QStringList& labels) {
   auto* row = new QHBoxLayout;
@@ -241,7 +241,7 @@ QGridLayout* DashboardPage::BuildMiddleRow() {
   auto cpu_card = MakeCard("CPU", cpu_sub, this);
   core_heat_ = new HeatmapGrid;
   cpu_card.body->addWidget(core_heat_);
-  AddAxis(cpu_card.body, {"-4m", "-3m", "-2m", "-1m", "now"});
+  AddAxis(cpu_card.body, {"-2m", "-1m30s", "-1m", "-30s", "now"});
   auto* cpu_legend = new QHBoxLayout;
   cpu_legend->setSpacing(12);
   cpu_temp_ = AddLegendValue(cpu_legend, "Temp", &cpu_temp_name_);
@@ -346,7 +346,7 @@ QGridLayout* DashboardPage::BuildBottomRow() {
   gpu_sub_ = gpu.subtitle;
   gpu_heat_ = new HeatmapGrid;
   gpu.body->addWidget(gpu_heat_);
-  AddAxis(gpu.body, {"-4m", "-3m", "-2m", "-1m", "now"});
+  AddAxis(gpu.body, {"-2m", "-1m30s", "-1m", "-30s", "now"});
   auto* gpu_legend = new QHBoxLayout;
   gpu_util_ = AddLegendValue(gpu_legend, "UTIL", &gpu_util_name_);
   gpu_vram_ = AddLegendValue(gpu_legend, "VRAM", &gpu_vram_name_);
