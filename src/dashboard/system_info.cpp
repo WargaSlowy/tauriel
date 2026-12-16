@@ -67,6 +67,24 @@ bool IsWholeDisk(const std::string& name) {
          (std::isalpha(static_cast<unsigned char>(name.back())) != 0);
 }
 
+// Whole-disk names in /proc/diskstats order, or empty when unreadable.
+std::vector<std::string> WholeDiskNames() {
+  std::vector<std::string> names;
+  std::ifstream diskstats("/proc/diskstats");
+  std::string line;
+  while (std::getline(diskstats, line)) {
+    std::istringstream ss(line);
+    std::string major;
+    std::string minor;
+    std::string name;
+    ss >> major >> minor >> name;
+    if (IsWholeDisk(name)) {
+      names.push_back(name);
+    }
+  }
+  return names;
+}
+
 std::string ReadSysfsLine(const std::string& path) {
   std::ifstream in(path);
   std::string line;
@@ -422,25 +440,30 @@ std::string SystemInfo::FilesystemType(const std::string& path) {
   return best_type;
 }
 
+std::vector<std::string> SystemInfo::ListWholeDisks() {
+  return WholeDiskNames();
+}
+
+void SystemInfo::SetDiskDevice(const std::string& name) {
+  disk_name_ = name;
+  if (!disk_name_.empty()) {
+    const auto kNames = WholeDiskNames();
+    if (std::ranges::find(kNames, disk_name_) == kNames.end()) {
+      disk_name_.clear();  // gone or mistyped: fall back to the auto pick
+    }
+  }
+  disk_primed_ = false;
+  disk_prev_ = {};
+}
+
 IoRate SystemInfo::GetDiskIo() {
   IoRate rate;
   if (disk_name_.empty()) {
-    std::ifstream diskstats("/proc/diskstats");
-    std::string line;
-    while (std::getline(diskstats, line)) {
-      std::istringstream ss(line);
-      std::string major;
-      std::string minor;
-      std::string name;
-      ss >> major >> minor >> name;
-      if (IsWholeDisk(name)) {
-        disk_name_ = name;
-        break;
-      }
-    }
-    if (disk_name_.empty()) {
+    const auto kNames = WholeDiskNames();
+    if (kNames.empty()) {
       return rate;
     }
+    disk_name_ = kNames.front();
   }
   rate.device = disk_name_;
 
@@ -504,8 +527,8 @@ NetRate SystemInfo::GetNetworkIo() {
   }
   rate.interface = net_iface_;
 
-  std::vector<std::uint64_t> kCounters = ReadNetCounters(net_iface_);
-  if (kCounters.empty()) {
+  std::vector<std::uint64_t> counters = ReadNetCounters(net_iface_);
+  if (counters.empty()) {
     // The interface vanished (USB unplug, driver reload): fall back to the
     // next one and re-prime, so no delta is ever computed across two
     // different interfaces' counter bases.
@@ -516,8 +539,8 @@ NetRate SystemInfo::GetNetworkIo() {
       return rate;
     }
     rate.interface = net_iface_;
-    kCounters = ReadNetCounters(net_iface_);
-    if (kCounters.empty()) {
+    counters = ReadNetCounters(net_iface_);
+    if (counters.empty()) {
       net_iface_.clear();
       rate.interface.clear();
       return rate;
@@ -527,17 +550,17 @@ NetRate SystemInfo::GetNetworkIo() {
   const auto kNow = std::chrono::steady_clock::now();
   if (net_primed_) {
     const double kElapsed = ElapsedSeconds(net_prev_.time);
-    if (kElapsed > 0 && kCounters[0] >= net_prev_.rx_bytes &&
-        kCounters[8] >= net_prev_.tx_bytes) {
-      rate.rx_mb_s = static_cast<double>(kCounters[0] - net_prev_.rx_bytes) /
+    if (kElapsed > 0 && counters[0] >= net_prev_.rx_bytes &&
+        counters[8] >= net_prev_.tx_bytes) {
+      rate.rx_mb_s = static_cast<double>(counters[0] - net_prev_.rx_bytes) /
                      kElapsed / kBytesPerMb;
-      rate.tx_mb_s = static_cast<double>(kCounters[8] - net_prev_.tx_bytes) /
+      rate.tx_mb_s = static_cast<double>(counters[8] - net_prev_.tx_bytes) /
                      kElapsed / kBytesPerMb;
     }
   }
   net_prev_ = {
-      .rx_bytes = kCounters[0],
-      .tx_bytes = kCounters[8],
+      .rx_bytes = counters[0],
+      .tx_bytes = counters[8],
       .time = kNow,
   };
   net_primed_ = true;
@@ -1105,8 +1128,8 @@ std::string SystemInfo::UninstallCommandLine(const std::string& name) {
 }
 
 std::string SystemInfo::UninstallPackage(const std::string& name) {
-  // ponytail: popen blocks the event loop while polkit prompts; async
-  // QProcess in SystemInfo is the upgrade path if users notice.
+  // popen blocks the event loop while polkit prompts; async QProcess
+  // is the upgrade path if users notice.
   if (!ValidPackageName(name)) {
     return "invalid package name";
   }

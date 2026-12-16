@@ -177,6 +177,13 @@ class SystemInfo {
   IoRate GetDiskIo();
   NetRate GetNetworkIo();
 
+  // Whole disks in /proc/diskstats order (partitions and pseudo devices
+  // rejected). SetDiskDevice("") means auto-pick the first whole disk; a
+  // name absent from this list falls back to that auto pick. Every call
+  // re-primes the delta baseline, so the next GetDiskIo reports 0.
+  static std::vector<std::string> ListWholeDisks();
+  void SetDiskDevice(const std::string& name);
+
   // Stateless readers: no sampling baseline, so they hold no instance state.
   static MemoryUsage GetMemoryUsage();
   static DiskUsage GetDiskUsage(const std::string& path = "/");

@@ -97,7 +97,10 @@ std::vector<double> ToVector(const std::deque<double>& history) {
 
 }  // namespace
 
-DashboardPage::DashboardPage(QWidget* parent) : QWidget(parent) {
+DashboardPage::DashboardPage(QWidget* parent) : QWidget(parent) { Build(); }
+
+void DashboardPage::Build() {
+  setObjectName(QStringLiteral("dashboardPage"));
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(14);
@@ -106,7 +109,24 @@ DashboardPage::DashboardPage(QWidget* parent) : QWidget(parent) {
   layout->addLayout(BuildBottomRow());
 }
 
+void DashboardPage::Retranslate() {
+  // Rebuild the content: every label re-evaluates tr() under the newly
+  // installed translator. Layouts own child layouts, not widgets, so
+  // drop the layout tree first, then the direct widget children. Build()
+  // reassigns every member pointer before anything uses them again.
+  delete layout();
+  const auto kKids =
+      findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly);
+  for (QWidget* kid : kKids) {
+    delete kid;
+  }
+  Build();
+  SetCompact(compact_);
+  Refresh();
+}
+
 void DashboardPage::SetCompact(bool compact) {
+  compact_ = compact;
   const auto kSubs = findChildren<QLabel*>(QStringLiteral("cardSub"));
   for (QLabel* sub : kSubs) {
     sub->setVisible(!compact);
@@ -171,6 +191,10 @@ void DashboardPage::SetCompact(bool compact) {
   donut_->SetMinSide(compact ? 84 : 96);
 }
 
+void DashboardPage::SetDiskDevice(const std::string& name) {
+  info_.SetDiskDevice(name);
+}
+
 void DashboardPage::Refresh() {
   RefreshCpu();
   RefreshMemory();
@@ -192,18 +216,19 @@ QGridLayout* DashboardPage::BuildTopRow() {
   row->setColumnStretch(0, 2);
   row->setColumnStretch(1, 1);
 
-  auto activity = MakeCard("System Activity", "CPU usage over time", this);
+  auto activity =
+      MakeCard(tr("System Activity"), tr("CPU usage over time"), this);
   cpu_chart_ = new AreaChart;
   activity.body->addWidget(cpu_chart_, 1);
   AddAxis(activity.body, {"-5m", "-4m", "-3m", "-2m", "-1m", "now"});
   row->addWidget(activity.widget, 0, 0);
 
-  auto resources = MakeCard("Resources", "live", this);
+  auto resources = MakeCard(tr("Resources"), tr("live"), this);
   auto* stats = new QHBoxLayout;
   stats->setSpacing(22);
-  cpu_value_ = AddStat(stats, "CPU");
-  mem_value_ = AddStat(stats, "MEMORY");
-  disk_value_ = AddStat(stats, "DISK");
+  cpu_value_ = AddStat(stats, tr("CPU"));
+  mem_value_ = AddStat(stats, tr("MEMORY"));
+  disk_value_ = AddStat(stats, tr("DISK"));
   resources.body->addLayout(stats);
 
   auto* load_row = new QHBoxLayout;
@@ -239,17 +264,18 @@ QGridLayout* DashboardPage::BuildMiddleRow() {
   } else {
     cpu_sub = QStringLiteral("n/a");
   }
-  auto cpu_card = MakeCard("CPU", cpu_sub, this);
+  auto cpu_card = MakeCard(tr("CPU"), cpu_sub, this);
   core_heat_ = new HeatmapGrid;
   cpu_card.body->addWidget(core_heat_);
   AddAxis(cpu_card.body, {"-2m", "-1m30s", "-1m", "-30s", "now"});
   auto* cpu_legend = new QHBoxLayout;
   cpu_legend->setSpacing(12);
-  cpu_temp_ = AddLegendValue(cpu_legend, "Temp", &cpu_temp_name_);
-  cpu_throttle_ = AddLegendValue(cpu_legend, "Throttle", &cpu_throttle_name_);
-  cpu_freq_ = AddLegendValue(cpu_legend, "Freq", &cpu_freq_name_);
+  cpu_temp_ = AddLegendValue(cpu_legend, tr("Temp"), &cpu_temp_name_);
+  cpu_throttle_ =
+      AddLegendValue(cpu_legend, tr("Throttle"), &cpu_throttle_name_);
+  cpu_freq_ = AddLegendValue(cpu_legend, tr("Freq"), &cpu_freq_name_);
   cpu_legend->addStretch(1);
-  auto* cpu_detail = new QPushButton(QStringLiteral("DETAIL"));
+  auto* cpu_detail = new QPushButton(tr("DETAIL"));
   cpu_detail->setObjectName(QStringLiteral("cpuDetailOpen"));
   cpu_detail->setCursor(Qt::PointingHandCursor);
   cpu_detail->setMinimumWidth(cpu_detail->sizeHint().width());
@@ -259,24 +285,24 @@ QGridLayout* DashboardPage::BuildMiddleRow() {
   cpu_card.body->addLayout(cpu_legend);
   row->addWidget(cpu_card.widget, 0, 0);
 
-  auto memory = MakeCard("Memory", "", this);
+  auto memory = MakeCard(tr("Memory"), "", this);
   memory_sub_ = memory.subtitle;
   auto* split = new QHBoxLayout;
   split->setSpacing(14);
-  mem_used_ = AddStat(split, "Used");
-  mem_cached_ = AddStat(split, "Cached");
-  mem_free_ = AddStat(split, "Free");
+  mem_used_ = AddStat(split, tr("Used"));
+  mem_cached_ = AddStat(split, tr("Cached"));
+  mem_free_ = AddStat(split, tr("Free"));
   memory.body->addLayout(split);
   hair_ = new HairBar;
   memory.body->addWidget(hair_);
   auto* memory_legend = new QHBoxLayout;
-  memory_swap_ = AddLegendValue(memory_legend, "Swap");
-  memory_buffers_ = AddLegendValue(memory_legend, "Buffers");
+  memory_swap_ = AddLegendValue(memory_legend, tr("Swap"));
+  memory_buffers_ = AddLegendValue(memory_legend, tr("Buffers"));
   memory_legend->addStretch(1);
   memory.body->addLayout(memory_legend);
   row->addWidget(memory.widget, 0, 1);
 
-  auto storage = MakeCard("Storage", "/ · root filesystem", this);
+  auto storage = MakeCard(tr("Storage"), tr("/ · root filesystem"), this);
   donut_ = new DonutChart;
   donut_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
   auto* donut_row = new QHBoxLayout;
@@ -286,16 +312,18 @@ QGridLayout* DashboardPage::BuildMiddleRow() {
   storage.body->addLayout(donut_row);
   auto* storage_stats = new QHBoxLayout;
   storage_stats->setSpacing(14);
-  disk_total_value_ = AddStat(storage_stats, "Total GB");
-  disk_used_value_ = AddStat(storage_stats, "Used GB");
-  disk_free_value_ = AddStat(storage_stats, "Free GB");
-  disk_type_value_ = AddStat(storage_stats, "Type");
+  disk_total_value_ = AddStat(storage_stats, tr("Total GB"));
+  disk_used_value_ = AddStat(storage_stats, tr("Used GB"));
+  disk_free_value_ = AddStat(storage_stats, tr("Free GB"));
+  disk_type_value_ = AddStat(storage_stats, tr("Type"));
   storage.body->addLayout(storage_stats);
   auto* storage_legend = new QHBoxLayout;
-  storage_used_ = AddLegendValue(storage_legend, "Used", &storage_used_name_);
-  storage_free_ = AddLegendValue(storage_legend, "Free", &storage_free_name_);
+  storage_used_ =
+      AddLegendValue(storage_legend, tr("Used"), &storage_used_name_);
+  storage_free_ =
+      AddLegendValue(storage_legend, tr("Free"), &storage_free_name_);
   storage_system_ =
-      AddLegendValue(storage_legend, "System", &storage_system_name_);
+      AddLegendValue(storage_legend, tr("System"), &storage_system_name_);
   storage_legend->addStretch(1);
   storage.body->addLayout(storage_legend);
   row->addWidget(storage.widget, 0, 2);
@@ -311,7 +339,7 @@ QGridLayout* DashboardPage::BuildBottomRow() {
   row->setColumnStretch(1, 1);
   row->setColumnStretch(2, 1);
 
-  auto network = MakeCard("Network I/O", "", this);
+  auto network = MakeCard(tr("Network I/O"), "", this);
   network_sub_ = network.subtitle;
   net_chart_ = new AreaChart;
   net_chart_->setObjectName(QStringLiteral("netChart"));
@@ -320,10 +348,10 @@ QGridLayout* DashboardPage::BuildBottomRow() {
   network.body->addWidget(net_chart_, 1);
   AddAxis(network.body, {"-1h", "-45m", "-30m", "-15m", "now"});
   auto* network_legend = new QHBoxLayout;
-  rx_value_ = AddLegendValue(network_legend, "Download", &rx_name_);
-  tx_value_ = AddLegendValue(network_legend, "Upload", &tx_name_);
+  rx_value_ = AddLegendValue(network_legend, tr("Download"), &rx_name_);
+  tx_value_ = AddLegendValue(network_legend, tr("Upload"), &tx_name_);
   network_legend->addStretch(1);
-  auto* net_detail = new QPushButton(QStringLiteral("DETAIL"));
+  auto* net_detail = new QPushButton(tr("DETAIL"));
   net_detail->setObjectName(QStringLiteral("netDetailOpen"));
   net_detail->setCursor(Qt::PointingHandCursor);
   net_detail->setMinimumWidth(net_detail->sizeHint().width());
@@ -333,29 +361,29 @@ QGridLayout* DashboardPage::BuildBottomRow() {
   network.body->addLayout(network_legend);
   row->addWidget(network.widget, 0, 0);
 
-  auto system = MakeCard("System Info", "", this);
+  auto system = MakeCard(tr("System Info"), "", this);
   system_sub_ = system.subtitle;
   auto* system_grid = new QGridLayout;
   system_grid->setSpacing(14);
   system_grid->setHorizontalSpacing(20);
-  distro_value_ = AddStat(system_grid, "Distro", 0, 0);
-  packages_value_ = AddStat(system_grid, "Packages", 0, 1);
-  kernel_value_ = AddStat(system_grid, "Kernel", 0, 2);
-  arch_value_ = AddStat(system_grid, "Arch", 1, 0);
-  shell_value_ = AddStat(system_grid, "Shell", 1, 1);
+  distro_value_ = AddStat(system_grid, tr("Distro"), 0, 0);
+  packages_value_ = AddStat(system_grid, tr("Packages"), 0, 1);
+  kernel_value_ = AddStat(system_grid, tr("Kernel"), 0, 2);
+  arch_value_ = AddStat(system_grid, tr("Arch"), 1, 0);
+  shell_value_ = AddStat(system_grid, tr("Shell"), 1, 1);
   system.body->addLayout(system_grid);
   row->addWidget(system.widget, 0, 1);
 
-  auto gpu = MakeCard("GPU", "", this);
+  auto gpu = MakeCard(tr("GPU"), "", this);
   gpu_sub_ = gpu.subtitle;
   gpu_heat_ = new HeatmapGrid;
   gpu.body->addWidget(gpu_heat_);
   AddAxis(gpu.body, {"-2m", "-1m30s", "-1m", "-30s", "now"});
   auto* gpu_legend = new QHBoxLayout;
-  gpu_util_ = AddLegendValue(gpu_legend, "UTIL", &gpu_util_name_);
-  gpu_vram_ = AddLegendValue(gpu_legend, "VRAM", &gpu_vram_name_);
-  gpu_temp_ = AddLegendValue(gpu_legend, "TEMP", &gpu_temp_name_);
-  gpu_clock_ = AddLegendValue(gpu_legend, "CLOCK", &gpu_clock_name_);
+  gpu_util_ = AddLegendValue(gpu_legend, tr("UTIL"), &gpu_util_name_);
+  gpu_vram_ = AddLegendValue(gpu_legend, tr("VRAM"), &gpu_vram_name_);
+  gpu_temp_ = AddLegendValue(gpu_legend, tr("TEMP"), &gpu_temp_name_);
+  gpu_clock_ = AddLegendValue(gpu_legend, tr("CLOCK"), &gpu_clock_name_);
   gpu_legend->addStretch(1);
   gpu.body->addLayout(gpu_legend);
   row->addWidget(gpu.widget, 0, 2);
@@ -555,8 +583,8 @@ void DashboardPage::ShowCpuDetail() {
   table->setObjectName(QStringLiteral("cpuDetailTable"));
   table->setColumnCount(2);
   table->setHorizontalHeaderLabels({
-      QStringLiteral("FIELD"),
-      QStringLiteral("VALUE"),
+      tr("FIELD"),
+      tr("VALUE"),
   });
   table->setShowGrid(true);
   table->verticalHeader()->setVisible(false);
@@ -575,17 +603,16 @@ void DashboardPage::ShowCpuDetail() {
     table->setItem(kRow, 1, new QTableWidgetItem(value));
   };
 
-  add_row(QStringLiteral("MODEL"), QString::fromStdString(kStatic.model));
-  add_row(QStringLiteral("VENDOR"), QString::fromStdString(kStatic.vendor));
-  add_row(QStringLiteral("ARCHITECTURE"),
-          QString::fromStdString(kStatic.architecture));
-  add_row(QStringLiteral("MAX FREQUENCY"),
+  add_row(tr("MODEL"), QString::fromStdString(kStatic.model));
+  add_row(tr("VENDOR"), QString::fromStdString(kStatic.vendor));
+  add_row(tr("ARCHITECTURE"), QString::fromStdString(kStatic.architecture));
+  add_row(tr("MAX FREQUENCY"),
           kStatic.max_freq_mhz > 0
               ? QStringLiteral("%1 MHz").arg(kStatic.max_freq_mhz)
-              : QStringLiteral("(not available)"));
+              : tr("(not available)"));
   QString temp_value;
   if (kTemps.empty()) {
-    temp_value = QStringLiteral("(not available)");
+    temp_value = tr("(not available)");
   } else {
     QStringList parts;
     for (const tauriel::CpuTemperature& t : kTemps) {
@@ -595,14 +622,14 @@ void DashboardPage::ShowCpuDetail() {
     }
     temp_value = parts.join(QStringLiteral(", "));
   }
-  add_row(QStringLiteral("TEMPERATURE"), temp_value);
-  add_row(QStringLiteral("THROTTLING"),
-          kThrottle.available ? QString::number(kThrottle.count)
-                              : QStringLiteral("(not available)"));
-  add_row(QStringLiteral("LOAD (1M/5M/15M)"), QStringLiteral("%1 / %2 / %3")
-                                                  .arg(kLoad.m1, 0, 'f', 2)
-                                                  .arg(kLoad.m5, 0, 'f', 2)
-                                                  .arg(kLoad.m15, 0, 'f', 2));
+  add_row(tr("TEMPERATURE"), temp_value);
+  add_row(tr("THROTTLING"), kThrottle.available
+                                ? QString::number(kThrottle.count)
+                                : tr("(not available)"));
+  add_row(tr("LOAD (1M/5M/15M)"), QStringLiteral("%1 / %2 / %3")
+                                      .arg(kLoad.m1, 0, 'f', 2)
+                                      .arg(kLoad.m5, 0, 'f', 2)
+                                      .arg(kLoad.m15, 0, 'f', 2));
   // 2:1 lifts Temperature above the fold; Throttling/Load scroll (same UX
   // as the process dialog). Rows are tall at 45px, so every row above the
   // fold has to be earned by stretch.
@@ -612,9 +639,9 @@ void DashboardPage::ShowCpuDetail() {
   core_table->setObjectName(QStringLiteral("cpuCoreTable"));
   core_table->setColumnCount(3);
   core_table->setHorizontalHeaderLabels({
-      QStringLiteral("CORE"),
-      QStringLiteral("USAGE"),
-      QStringLiteral("FREQUENCY"),
+      tr("CORE"),
+      tr("USAGE"),
+      tr("FREQUENCY"),
   });
   core_table->setShowGrid(true);
   core_table->verticalHeader()->setVisible(false);
@@ -628,8 +655,7 @@ void DashboardPage::ShowCpuDetail() {
   for (std::size_t i = 0; i < kCores.size(); ++i) {
     const int kRow = core_table->rowCount();
     core_table->insertRow(kRow);
-    core_table->setItem(kRow, 0,
-                        new QTableWidgetItem(QStringLiteral("CORE %1").arg(i)));
+    core_table->setItem(kRow, 0, new QTableWidgetItem(tr("CORE %1").arg(i)));
     core_table->setItem(
         kRow, 1,
         new QTableWidgetItem(QStringLiteral("%1%").arg(kCores[i], 0, 'f', 1)));
@@ -642,7 +668,7 @@ void DashboardPage::ShowCpuDetail() {
   main_layout->addWidget(core_table, 1);
 
   auto* footer = new QHBoxLayout;
-  auto* close_btn = new QPushButton(QStringLiteral("CLOSE"));
+  auto* close_btn = new QPushButton(tr("CLOSE"));
   close_btn->setObjectName(QStringLiteral("cpuDetailClose"));
   connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
   footer->addStretch(1);
@@ -673,8 +699,8 @@ void DashboardPage::ShowNetDetail() {
   table->setObjectName(QStringLiteral("netDetailTable"));
   table->setColumnCount(2);
   table->setHorizontalHeaderLabels({
-      QStringLiteral("FIELD"),
-      QStringLiteral("VALUE"),
+      tr("FIELD"),
+      tr("VALUE"),
   });
   table->setShowGrid(true);
   table->verticalHeader()->setVisible(false);
@@ -688,8 +714,7 @@ void DashboardPage::ShowNetDetail() {
 
   // Absent sysfs fields stay (not available), never an empty cell.
   auto avail = [](const std::string& v) {
-    return v.empty() ? QStringLiteral("(not available)")
-                     : QString::fromStdString(v);
+    return v.empty() ? tr("(not available)") : QString::fromStdString(v);
   };
   auto add_row = [table, &avail](const QString& key, const std::string& value) {
     const int kRow = table->rowCount();
@@ -698,21 +723,21 @@ void DashboardPage::ShowNetDetail() {
     table->setItem(kRow, 1, new QTableWidgetItem(avail(value)));
   };
 
-  add_row(QStringLiteral("INTERFACE"), kNet.interface);
-  add_row(QStringLiteral("DRIVER"), kNet.driver);
-  add_row(QStringLiteral("TYPE"), kNet.type);
-  add_row(QStringLiteral("BUS"), kNet.bus);
-  add_row(QStringLiteral("VENDOR ID"), kNet.vendor_id);
-  add_row(QStringLiteral("DEVICE ID"), kNet.device_id);
-  add_row(QStringLiteral("MAC"), kNet.mac);
-  add_row(QStringLiteral("MTU"), kNet.mtu);
-  add_row(QStringLiteral("OPERSTATE"), kNet.operstate);
-  add_row(QStringLiteral("SPEED"), kNet.speed);
-  add_row(QStringLiteral("DUPLEX"), kNet.duplex);
+  add_row(tr("INTERFACE"), kNet.interface);
+  add_row(tr("DRIVER"), kNet.driver);
+  add_row(tr("TYPE"), kNet.type);
+  add_row(tr("BUS"), kNet.bus);
+  add_row(tr("VENDOR ID"), kNet.vendor_id);
+  add_row(tr("DEVICE ID"), kNet.device_id);
+  add_row(tr("MAC"), kNet.mac);
+  add_row(tr("MTU"), kNet.mtu);
+  add_row(tr("OPERSTATE"), kNet.operstate);
+  add_row(tr("SPEED"), kNet.speed);
+  add_row(tr("DUPLEX"), kNet.duplex);
   main_layout->addWidget(table, 1);
 
   auto* footer = new QHBoxLayout;
-  auto* close_btn = new QPushButton(QStringLiteral("CLOSE"));
+  auto* close_btn = new QPushButton(tr("CLOSE"));
   close_btn->setObjectName(QStringLiteral("netDetailClose"));
   connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
   footer->addStretch(1);

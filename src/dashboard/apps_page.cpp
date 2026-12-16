@@ -2,6 +2,7 @@
 
 #include <QAbstractButton>
 #include <QCheckBox>
+#include <QCoreApplication>
 #include <QDialog>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -27,7 +28,8 @@ namespace {
 void ShowError(QWidget* parent, const std::string& message,
                const QString& object_name) {
   auto* box = new QMessageBox(
-      QMessageBox::Warning, QStringLiteral("ERROR"),
+      QMessageBox::Warning,
+      QCoreApplication::translate("tauriel::AppsPage", "ERROR"),
       QString::fromUtf8(message.data(), static_cast<qsizetype>(message.size())),
       QMessageBox::Ok, parent);
   box->setObjectName(object_name);
@@ -40,7 +42,10 @@ void ShowError(QWidget* parent, const std::string& message,
 
 }  // namespace
 
-AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
+AppsPage::AppsPage(QWidget* parent) : QWidget(parent) { Build(); }
+
+void AppsPage::Build() {
+  setObjectName(QStringLiteral("appsPage"));
   auto* row = new QGridLayout(this);
   row->setContentsMargins(0, 0, 0, 0);
   row->setHorizontalSpacing(14);
@@ -48,10 +53,10 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
   row->setColumnStretch(0, 1);
   row->setColumnStretch(1, 1);
 
-  auto packages = MakeCard("Installed Packages", "…", this);
+  auto packages = MakeCard(tr("Installed Packages"), "…", this);
   pkg_filter_ = new QLineEdit;
   pkg_filter_->setObjectName("pkgFilter");
-  pkg_filter_->setPlaceholderText(QStringLiteral("FILTER PACKAGES…"));
+  pkg_filter_->setPlaceholderText(tr("FILTER PACKAGES…"));
   packages.body->addWidget(pkg_filter_);
 
   pkg_table_ = new QTableWidget;
@@ -59,8 +64,8 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
   pkg_table_->setColumnCount(2);
   pkg_table_->setShowGrid(false);
   pkg_table_->setHorizontalHeaderLabels({
-      QStringLiteral("NAME"),
-      QStringLiteral("VERSION"),
+      tr("NAME"),
+      tr("VERSION"),
   });
   pkg_table_->verticalHeader()->setVisible(false);
   pkg_table_->setAlternatingRowColors(true);
@@ -75,11 +80,11 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
   packages_ = SystemInfo::GetInstalledPackages();
   FillPackageTable(QString());
   if (packages_.empty()) {
-    packages.subtitle->setText(QStringLiteral("no package data").toUpper());
+    packages.subtitle->setText(tr("no package data").toUpper());
   } else {
     const tauriel::DistroInfo kDistro = SystemInfo::GetDistro();
     packages.subtitle->setText(
-        QStringLiteral("%1 packages · %2 · %3")
+        tr("%1 packages · %2 · %3")
             .arg(packages_.size())
             .arg(QString::fromStdString(kDistro.pretty_name),
                  QString::fromStdString(kDistro.package_tool))
@@ -90,17 +95,17 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
   connect(pkg_table_, &QTableWidget::cellDoubleClicked, this,
           [this](int pkg_row, int) { ShowPackageDetail(pkg_row); });
 
-  auto processes = MakeCard("Running Processes", "live", this);
+  auto processes = MakeCard(tr("Running Processes"), tr("live"), this);
   proc_table_ = new QTableWidget;
   proc_table_->setObjectName("procTable");
   proc_table_->setColumnCount(5);
   proc_table_->setShowGrid(false);
   proc_table_->setHorizontalHeaderLabels({
-      QStringLiteral("PID"),
-      QStringLiteral("USER"),
+      tr("PID"),
+      tr("USER"),
       QStringLiteral("CPU%"),
       QStringLiteral("MEM%"),
-      QStringLiteral("NAME"),
+      tr("NAME"),
   });
   proc_table_->verticalHeader()->setVisible(false);
   proc_table_->setAlternatingRowColors(true);
@@ -123,16 +128,16 @@ AppsPage::AppsPage(QWidget* parent) : QWidget(parent) {
           [this](int proc_row, int) { ShowProcessDetail(proc_row); });
 
   startup_apps_ = SystemInfo::GetStartupApps();
-  auto startup = MakeCard("Startup Apps", QStringLiteral("…"), this);
+  auto startup = MakeCard(tr("Startup Apps"), QStringLiteral("…"), this);
   startup_sub_ = startup.subtitle;
   startup_table_ = new QTableWidget;
   startup_table_->setObjectName("startupTable");
   startup_table_->setColumnCount(4);
   startup_table_->setShowGrid(false);
   startup_table_->setHorizontalHeaderLabels({
-      QStringLiteral("NAME"),
-      QStringLiteral("COMMAND"),
-      QStringLiteral("ENABLED"),
+      tr("NAME"),
+      tr("COMMAND"),
+      tr("ENABLED"),
       QStringLiteral(""),
   });
   startup_table_->verticalHeader()->setVisible(false);
@@ -182,8 +187,8 @@ void AppsPage::ShowProcessDetail(int row) {
   table->setObjectName(QStringLiteral("procDetailTable"));
   table->setColumnCount(2);
   table->setHorizontalHeaderLabels({
-      QStringLiteral("FIELD"),
-      QStringLiteral("VALUE"),
+      tr("FIELD"),
+      tr("VALUE"),
   });
   table->setShowGrid(true);
   table->verticalHeader()->setVisible(false);
@@ -203,49 +208,49 @@ void AppsPage::ShowProcessDetail(int row) {
     table->setItem(kRow, 1, new QTableWidgetItem(value));
   };
 
-  add_row(QStringLiteral("NAME"), QString::fromStdString(kInfo.name));
-  add_row(QStringLiteral("PID"), QString::number(kInfo.pid));
-  add_row(QStringLiteral("PPID"), QString::number(kInfo.ppid));
-  add_row(QStringLiteral("USER"), QString::fromStdString(kInfo.user));
+  add_row(tr("NAME"), QString::fromStdString(kInfo.name));
+  add_row(tr("PID"), QString::number(kInfo.pid));
+  add_row(tr("PPID"), QString::number(kInfo.ppid));
+  add_row(tr("USER"), QString::fromStdString(kInfo.user));
   QString state_value;
   if (!kDetail.exists) {
-    state_value = QStringLiteral("(gone)");
+    state_value = tr("(gone)");
   } else if (kDetail.state.empty()) {
-    state_value = QStringLiteral("(unreadable)");
+    state_value = tr("(unreadable)");
   } else {
     state_value = QString::fromStdString(kDetail.state);
   }
-  add_row(QStringLiteral("STATE"), state_value);
+  add_row(tr("STATE"), state_value);
   add_row(QStringLiteral("CPU%"), QString::number(kInfo.cpu_percent, 'f', 1));
   add_row(QStringLiteral("MEM%"), QString::number(kInfo.mem_percent, 'f', 1));
   add_row(QStringLiteral("RSS"),
-          !kDetail.exists ? QStringLiteral("(gone)")
+          !kDetail.exists ? tr("(gone)")
                           : QString::fromStdString(
                                 std::to_string(kDetail.vm_rss_kb) + " kB"));
   add_row(QStringLiteral("VSZ"),
-          !kDetail.exists ? QStringLiteral("(gone)")
+          !kDetail.exists ? tr("(gone)")
                           : QString::fromStdString(
                                 std::to_string(kDetail.vm_size_kb) + " kB"));
   QString cmd_value;
   if (!kDetail.exists) {
-    cmd_value = QStringLiteral("(gone)");
+    cmd_value = tr("(gone)");
   } else if (!kDetail.cmdline_readable) {
-    cmd_value = QStringLiteral("(unreadable)");
+    cmd_value = tr("(unreadable)");
   } else if (kDetail.cmdline.empty()) {
     cmd_value = QStringLiteral("[%1]").arg(QString::fromStdString(kInfo.name));
   } else {
     cmd_value = QString::fromStdString(kDetail.cmdline);
   }
-  add_row(QStringLiteral("CMD"), cmd_value);
+  add_row(tr("CMD"), cmd_value);
 
   QStringList child_lines;
   for (const tauriel::ProcessChild& child : kChildren) {
     child_lines.append(QStringLiteral("%1  %2").arg(child.pid).arg(
         QString::fromStdString(child.name)));
   }
-  add_row(QStringLiteral("CHILDREN"),
-          child_lines.isEmpty() ? QStringLiteral("(no child processes)")
-                                : child_lines.join(QLatin1Char('\n')));
+  add_row(tr("CHILDREN"), child_lines.isEmpty()
+                              ? tr("(no child processes)")
+                              : child_lines.join(QLatin1Char('\n')));
 
   main_layout->addWidget(table, 1);
 
@@ -254,11 +259,11 @@ void AppsPage::ShowProcessDetail(int row) {
   main_layout->addWidget(status);
 
   auto* footer = new QHBoxLayout;
-  auto* sigterm = new QPushButton(QStringLiteral("STOP IT"));
+  auto* sigterm = new QPushButton(tr("STOP IT"));
   sigterm->setObjectName(QStringLiteral("procDetailSigterm"));
-  auto* sigkill = new QPushButton(QStringLiteral("FORCE KILL"));
+  auto* sigkill = new QPushButton(tr("FORCE KILL"));
   sigkill->setObjectName(QStringLiteral("procDetailSigkill"));
-  auto* close_btn = new QPushButton(QStringLiteral("CLOSE"));
+  auto* close_btn = new QPushButton(tr("CLOSE"));
   close_btn->setObjectName(QStringLiteral("procDetailClose"));
   connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
   footer->addWidget(sigterm);
@@ -272,14 +277,14 @@ void AppsPage::ShowProcessDetail(int row) {
   auto confirm_kill = [dialog, status, kPid, kName](int sig) {
     const bool kTerm = sig == SIGTERM;
     const QString kConfirmText =
-        (kTerm ? QStringLiteral("Stop %1 (pid %2) with SIGTERM?")
-               : QStringLiteral("Force kill %1 (pid %2) with SIGKILL?"))
+        (kTerm ? tr("Stop %1 (pid %2) with SIGTERM?")
+               : tr("Force kill %1 (pid %2) with SIGKILL?"))
             .arg(kName)
             .arg(kPid)
             .toUpper();
-    auto* box = new QMessageBox(QMessageBox::Warning,
-                                QStringLiteral("ARE YOU SURE?"), kConfirmText,
-                                QMessageBox::Yes | QMessageBox::No, dialog);
+    auto* box =
+        new QMessageBox(QMessageBox::Warning, tr("ARE YOU SURE?"), kConfirmText,
+                        QMessageBox::Yes | QMessageBox::No, dialog);
     box->setObjectName(QStringLiteral("procKillConfirm"));
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setWindowModality(Qt::ApplicationModal);
@@ -385,8 +390,8 @@ void AppsPage::ShowPackageDetail(int row) {
   table->setObjectName(QStringLiteral("pkgDetailTable"));
   table->setColumnCount(2);
   table->setHorizontalHeaderLabels({
-      QStringLiteral("FIELD"),
-      QStringLiteral("VALUE"),
+      tr("FIELD"),
+      tr("VALUE"),
   });
   table->setShowGrid(true);
   table->verticalHeader()->setVisible(false);
@@ -407,31 +412,30 @@ void AppsPage::ShowPackageDetail(int row) {
 
   const QString kName = QString::fromStdString(kPkg.name);
   const QString kVersion = QString::fromStdString(kPkg.version);
-  add_row(QStringLiteral("NAME"), kName);
-  add_row(QStringLiteral("VERSION"), kVersion);
-  add_row(QStringLiteral("DESCRIPTION"),
-          QString::fromStdString(kDetail.description.empty()
-                                     ? "(no description)"
-                                     : kDetail.description));
-  add_row(QStringLiteral("ARCHITECTURE"),
+  add_row(tr("NAME"), kName);
+  add_row(tr("VERSION"), kVersion);
+  add_row(tr("DESCRIPTION"), QString::fromStdString(kDetail.description.empty()
+                                                        ? "(no description)"
+                                                        : kDetail.description));
+  add_row(tr("ARCHITECTURE"),
           QString::fromStdString(
               kDetail.architecture.empty() ? "n/a" : kDetail.architecture));
-  add_row(QStringLiteral("INSTALLED SIZE"),
+  add_row(tr("INSTALLED SIZE"),
           QString::fromStdString(
               kDetail.installed_size.empty() ? "n/a" : kDetail.installed_size));
-  add_row(QStringLiteral("INSTALL DATE"),
+  add_row(tr("INSTALL DATE"),
           QString::fromStdString(
               kDetail.install_date.empty() ? "n/a" : kDetail.install_date));
-  add_row(QStringLiteral("LICENSE"),
+  add_row(tr("LICENSE"),
           QString::fromStdString(kDetail.license.empty() ? "n/a"
                                                          : kDetail.license));
 
   main_layout->addWidget(table, 1);
 
   auto* footer = new QHBoxLayout;
-  auto* uninstall_btn = new QPushButton(QStringLiteral("UNINSTALL"));
+  auto* uninstall_btn = new QPushButton(tr("UNINSTALL"));
   uninstall_btn->setObjectName(QStringLiteral("pkgUninstall"));
-  auto* close_btn = new QPushButton(QStringLiteral("CLOSE"));
+  auto* close_btn = new QPushButton(tr("CLOSE"));
   close_btn->setObjectName(QStringLiteral("pkgDetailClose"));
   connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
   footer->addWidget(uninstall_btn);
@@ -444,13 +448,13 @@ void AppsPage::ShowPackageDetail(int row) {
         const std::string kCmd = SystemInfo::UninstallCommandLine(kPkg.name);
         if (kCmd.empty()) {
           // Unknown tool: the button errors, not a blank confirm.
-          ShowError(dialog, "unsupported package manager",
+          ShowError(dialog, tr("unsupported package manager").toStdString(),
                     QStringLiteral("pkgError"));
           return;
         }
         auto* box = new QMessageBox(
-            QMessageBox::Warning, QStringLiteral("ARE YOU SURE?"),
-            QStringLiteral("UNINSTALL %1?\n\n%2")
+            QMessageBox::Warning, tr("ARE YOU SURE?"),
+            tr("UNINSTALL %1?\n\n%2")
                 .arg(QString::fromStdString(kPkg.name).toUpper(),
                      QString::fromStdString(kCmd)),
             QMessageBox::Yes | QMessageBox::No, dialog);
@@ -506,7 +510,7 @@ void AppsPage::FillStartupTable() {
 
     QString name = QString::fromStdString(app.name);
     if (name.isEmpty()) {
-      name = QStringLiteral("(not available)");
+      name = tr("(not available)");
     }
     QIcon row_icon;
     if (!app.icon.empty()) {
@@ -537,12 +541,12 @@ void AppsPage::FillStartupTable() {
     auto* buttons = new QHBoxLayout(actions);
     buttons->setContentsMargins(0, 0, 0, 0);
     buttons->setSpacing(6);
-    auto* edit = new QPushButton(QStringLiteral("EDIT"));
+    auto* edit = new QPushButton(tr("EDIT"));
     edit->setObjectName(QStringLiteral("startupEdit"));
     connect(edit, &QPushButton::clicked, this,
             [this, row](bool) { ShowStartupEdit(row); });
     buttons->addWidget(edit);
-    auto* del = new QPushButton(QStringLiteral("DELETE"));
+    auto* del = new QPushButton(tr("DELETE"));
     del->setObjectName(QStringLiteral("startupDelete"));
     // System files are read-only, so there is nothing this row could delete.
     del->setVisible(!app.from_system);
@@ -562,9 +566,9 @@ void AppsPage::FillStartupTable() {
   }
 
   if (startup_apps_.empty()) {
-    startup_sub_->setText(QStringLiteral("no startup apps").toUpper());
+    startup_sub_->setText(tr("no startup apps").toUpper());
   } else {
-    startup_sub_->setText(QStringLiteral("%1 entries · %2 disabled")
+    startup_sub_->setText(tr("%1 entries · %2 disabled")
                               .arg(startup_apps_.size())
                               .arg(disabled)
                               .toUpper());
@@ -597,24 +601,23 @@ void AppsPage::ShowStartupEdit(int row) {
     return edit;
   };
   QLineEdit* name_edit =
-      add_field(QStringLiteral("NAME"), QString::fromStdString(kApp.name), 0);
-  QLineEdit* generic_edit =
-      add_field(QStringLiteral("GENERIC NAME"),
-                QString::fromStdString(kApp.generic_name), 1);
-  QLineEdit* comment_edit = add_field(QStringLiteral("COMMENT"),
-                                      QString::fromStdString(kApp.comment), 2);
+      add_field(tr("NAME"), QString::fromStdString(kApp.name), 0);
+  QLineEdit* generic_edit = add_field(
+      tr("GENERIC NAME"), QString::fromStdString(kApp.generic_name), 1);
+  QLineEdit* comment_edit =
+      add_field(tr("COMMENT"), QString::fromStdString(kApp.comment), 2);
   QLineEdit* icon_edit =
-      add_field(QStringLiteral("ICON"), QString::fromStdString(kApp.icon), 3);
+      add_field(tr("ICON"), QString::fromStdString(kApp.icon), 3);
   QLineEdit* exec_edit =
-      add_field(QStringLiteral("EXEC"), QString::fromStdString(kApp.exec), 4);
+      add_field(tr("EXEC"), QString::fromStdString(kApp.exec), 4);
   form->setColumnStretch(1, 1);
   main_layout->addLayout(form);
   main_layout->addStretch(1);
 
   auto* footer = new QHBoxLayout;
-  auto* save_btn = new QPushButton(QStringLiteral("SAVE"));
+  auto* save_btn = new QPushButton(tr("SAVE"));
   save_btn->setObjectName(QStringLiteral("startupSave"));
-  auto* cancel_btn = new QPushButton(QStringLiteral("CANCEL"));
+  auto* cancel_btn = new QPushButton(tr("CANCEL"));
   cancel_btn->setObjectName(QStringLiteral("startupCancel"));
   connect(cancel_btn, &QPushButton::clicked, dialog, &QDialog::close);
   footer->addStretch(1);
@@ -654,8 +657,8 @@ void AppsPage::ConfirmStartupDelete(int row) {
   const tauriel::StartupApp kApp = startup_apps_[static_cast<std::size_t>(row)];
 
   auto* box = new QMessageBox(
-      QMessageBox::Warning, QStringLiteral("ARE YOU SURE?"),
-      QStringLiteral("DELETE %1?").arg(QString::fromStdString(kApp.filename)),
+      QMessageBox::Warning, tr("ARE YOU SURE?"),
+      tr("DELETE %1?").arg(QString::fromStdString(kApp.filename)),
       QMessageBox::Yes | QMessageBox::No, this);
   box->setObjectName(QStringLiteral("startupDeleteConfirm"));
   box->setAttribute(Qt::WA_DeleteOnClose);
@@ -675,9 +678,30 @@ void AppsPage::ConfirmStartupDelete(int row) {
 }
 
 void AppsPage::SetCompact(bool compact) {
+  compact_ = compact;
   pkg_table_->setMinimumHeight(compact ? 150 : 320);
   proc_table_->setMinimumHeight(compact ? 150 : 320);
   startup_table_->setMinimumHeight(compact ? 120 : 160);
+}
+
+void AppsPage::Retranslate() {
+  // Rebuild the content: every label re-evaluates tr() under the newly
+  // installed translator. Layouts own child layouts, not widgets, so
+  // drop the layout tree first, then the direct widget children.
+  // Build() reassigns every member pointer before anything uses them.
+  const QString kFilter = pkg_filter_->text();
+  delete layout();
+  const auto kKids =
+      findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly);
+  for (QWidget* kid : kKids) {
+    delete kid;
+  }
+  Build();
+  if (!kFilter.isEmpty()) {
+    pkg_filter_->setText(kFilter);  // textChanged refilters
+  }
+  SetCompact(compact_);
+  Refresh();
 }
 
 }  // namespace tauriel

@@ -61,10 +61,16 @@ find_package(GTest REQUIRED)
 add_executable(tauriel
   src/main.cpp
   src/dashboard/apps_page.cpp
+  src/dashboard/config.cpp
+  src/dashboard/i18n_table.cpp
   src/dashboard/dashboard.cpp
   src/dashboard/dashboard_page.cpp
+  src/dashboard/settings_page.cpp
   src/dashboard/system_info.cpp
   src/dashboard/chart.cpp
+  include/apps_page.hpp
+  include/dashboard_page.hpp
+  include/settings_page.hpp
   resources/theme.qrc
 )
 
@@ -82,10 +88,16 @@ add_test(NAME system_info_test COMMAND system_info_test)
 add_executable(dashboard_probe
   tests/dashboard_probe.cpp
   src/dashboard/apps_page.cpp
+  src/dashboard/config.cpp
+  src/dashboard/i18n_table.cpp
   src/dashboard/dashboard.cpp
   src/dashboard/dashboard_page.cpp
+  src/dashboard/settings_page.cpp
   src/dashboard/chart.cpp
   src/dashboard/system_info.cpp
+  include/apps_page.hpp
+  include/dashboard_page.hpp
+  include/settings_page.hpp
   resources/theme.qrc
 )
 target_include_directories(dashboard_probe PRIVATE include)

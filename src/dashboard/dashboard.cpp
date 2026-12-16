@@ -1,9 +1,11 @@
 #include "dashboard.hpp"
 
+#include <QCoreApplication>
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QList>
 #include <QPainter>
 #include <QPen>
 #include <QPixmap>
@@ -17,10 +19,26 @@
 #include <QWidget>
 
 #include "apps_page.hpp"
+#include "config.hpp"
 #include "dashboard_page.hpp"
+#include "settings_page.hpp"
 #include "system_info.hpp"
 
 namespace tauriel {
+
+// Nav labels through an explicit context: they are picked by index, not
+// written at the call site, and the translation table keys every row by
+// context plus source, so both paths share this one source.
+QString NavText(int index) {
+  switch (index) {
+    case 0:
+      return QCoreApplication::translate("tauriel::Dashboard", "DASHBOARD");
+    case 1:
+      return QCoreApplication::translate("tauriel::Dashboard", "APPS");
+    default:
+      return QCoreApplication::translate("tauriel::Dashboard", "SETTINGS");
+  }
+}
 
 namespace {
 
@@ -46,8 +64,12 @@ QPixmap StripePixmap() {
 }  // namespace
 
 class Dashboard : public QWidget {
+  Q_OBJECT
  public:
   explicit Dashboard(QWidget* parent = nullptr) : QWidget(parent) {
+    // Saved language first: every tr() below (header, pages, settings)
+    // must resolve under the right translator from the first widget on.
+    ApplyLanguage(AppSettings().value("language", "en").toString());
     setWindowTitle("Tauriel");
     setWindowIcon(QIcon(BrandPixmap(256)));
     setObjectName("root");
@@ -75,6 +97,20 @@ class Dashboard : public QWidget {
 
     apps_page_ = new AppsPage;
     stack_->addWidget(apps_page_);
+
+    settings_page_ = new SettingsPage;
+    stack_->addWidget(settings_page_);
+    dash_page_->SetDiskDevice(
+        AppSettings().value("disk").toString().toStdString());
+    connect(settings_page_, &SettingsPage::LanguageChanged, this,
+            [this](const QString& code) {
+              ApplyLanguage(code);
+              Retranslate();
+            });
+    connect(settings_page_, &SettingsPage::DiskChanged, this,
+            [this](const QString& device) {
+              dash_page_->SetDiskDevice(device.toStdString());
+            });
 
     root->addWidget(stack_, 1);
 
@@ -134,18 +170,16 @@ class Dashboard : public QWidget {
 
     auto* nav = new QHBoxLayout;
     nav->setSpacing(22);
-    nav_dashboard_ = new QPushButton(QStringLiteral("DASHBOARD"));
-    nav_dashboard_->setObjectName("navOn");
-    nav_apps_ = new QPushButton(QStringLiteral("APPS"));
-    nav_apps_->setObjectName("navOff");
-    for (QPushButton* nav_button : {nav_dashboard_, nav_apps_}) {
+    for (int i = 0; i < 3; ++i) {
+      auto* nav_button = new QPushButton(NavText(i));
+      nav_button->setObjectName(i == 0 ? "navOn" : "navOff");
       nav_button->setCursor(Qt::PointingHandCursor);
       nav_button->setFocusPolicy(Qt::NoFocus);
       nav->addWidget(nav_button);
+      nav_buttons_.push_back(nav_button);
+      connect(nav_button, &QPushButton::clicked, this,
+              [this, i] { SwitchPage(i); });
     }
-    connect(nav_dashboard_, &QPushButton::clicked, this,
-            [this] { SwitchPage(0); });
-    connect(nav_apps_, &QPushButton::clicked, this, [this] { SwitchPage(1); });
     header->addLayout(nav);
     header->addStretch(1);
 
@@ -159,25 +193,42 @@ class Dashboard : public QWidget {
 
   void SwitchPage(int index) {
     stack_->setCurrentIndex(index);
-    nav_dashboard_->setObjectName(index == 0 ? "navOn" : "navOff");
-    nav_apps_->setObjectName(index == 1 ? "navOn" : "navOff");
-    // QSS objectName rules resolve at polish time; re-polish applies them.
-    nav_dashboard_->style()->unpolish(nav_dashboard_);
-    nav_dashboard_->style()->polish(nav_dashboard_);
-    nav_apps_->style()->unpolish(nav_apps_);
-    nav_apps_->style()->polish(nav_apps_);
+    for (int i = 0; i < nav_buttons_.size(); ++i) {
+      QPushButton* nav_button = nav_buttons_.at(i);
+      nav_button->setObjectName(i == index ? "navOn" : "navOff");
+      // QSS objectName rules resolve at polish time; re-polish applies them.
+      nav_button->style()->unpolish(nav_button);
+      nav_button->style()->polish(nav_button);
+    }
+  }
+
+  void Retranslate() {
+    // The nav lives in the header (not a page), so re-set its texts
+    // directly; meta_ re-renders with the next Refresh tick. Pages
+    // rebuild their content so every label re-evaluates tr().
+    for (int i = 0; i < nav_buttons_.size(); ++i) {
+      nav_buttons_.at(i)->setText(NavText(i));
+    }
+    dash_page_->Retranslate();
+    apps_page_->Retranslate();
   }
 
   void Refresh() {
     // Only the visible page samples. A hidden page would burn /proc scans
-    // and table rebuilds for pixels nobody sees.
-    if (stack_->currentIndex() == 0) {
-      dash_page_->Refresh();
-    } else {
-      apps_page_->Refresh();
+    // and table rebuilds for pixels nobody sees. Settings samples nothing,
+    // hence the empty default branch.
+    switch (stack_->currentIndex()) {
+      case 0:
+        dash_page_->Refresh();
+        break;
+      case 1:
+        apps_page_->Refresh();
+        break;
+      default:
+        break;
     }
 
-    meta_->setText(QStringLiteral("UP %1\nkernel %2")
+    meta_->setText(tr("UP %1\nkernel %2")
                        .arg(QString::fromStdString(SystemInfo::GetUptime()),
                             QString::fromStdString(SystemInfo::GetKernel()))
                        .toUpper());
@@ -189,10 +240,12 @@ class Dashboard : public QWidget {
   QStackedWidget* stack_ = nullptr;
   DashboardPage* dash_page_ = nullptr;
   AppsPage* apps_page_ = nullptr;
-  QPushButton* nav_dashboard_ = nullptr;
-  QPushButton* nav_apps_ = nullptr;
+  SettingsPage* settings_page_ = nullptr;
+  QList<QPushButton*> nav_buttons_;
 };
 
 QWidget* CreateDashboard(QWidget* parent) { return new Dashboard(parent); }
 
 }  // namespace tauriel
+
+#include "dashboard.moc"

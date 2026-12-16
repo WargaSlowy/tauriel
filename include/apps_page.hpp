@@ -12,12 +12,19 @@
 namespace tauriel {
 
 class AppsPage : public QWidget {
+  Q_OBJECT
+
  public:
   explicit AppsPage(QWidget* parent = nullptr);
   void Refresh();
   void SetCompact(bool compact);
+  // Rebuilds the page content so every label re-evaluates tr() under the
+  // newly installed translator, re-applies the filter text and compact
+  // state, then re-renders. Member state (packages_, tables) survives.
+  void Retranslate();
 
  private:
+  void Build();
   void ShowProcessDetail(int row);
   void ShowPackageDetail(int row);
   void FillPackageTable(const QString& filter);
@@ -33,6 +40,7 @@ class AppsPage : public QWidget {
   QTableWidget* startup_table_ = nullptr;
   QLabel* startup_sub_ = nullptr;
   std::vector<tauriel::StartupApp> startup_apps_;
+  bool compact_ = false;
 };
 
 }  // namespace tauriel

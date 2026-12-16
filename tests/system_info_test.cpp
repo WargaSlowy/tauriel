@@ -29,22 +29,24 @@ TEST(SelectPackageManager, FamilyMapping) {
     std::string_view want;
   };
   const std::vector<Case> kCases = {
-      {.id="arch", .id_like="", .want="pacman"},
-      {.id="endeavouros", .id_like="arch", .want="pacman"},
-      {.id="manjaro", .id_like="", .want="pacman"},
-      {.id="artix", .id_like="arch", .want="pacman"},
-      {.id="debian", .id_like="", .want="dpkg"},
-      {.id="ubuntu", .id_like="debian", .want="dpkg"},
-      {.id="linuxmint", .id_like="ubuntu debian", .want="dpkg"},
-      {.id="pop", .id_like="ubuntu debian", .want="dpkg"},
-      {.id="fedora", .id_like="", .want="rpm"},
-      {.id="rhel", .id_like="fedora", .want="rpm"},
-      {.id="centos", .id_like="rhel fedora", .want="rpm"},
-      {.id="opensuse-leap", .id_like="suse opensuse", .want="rpm"},
-      {.id="opensuse-tumbleweed", .id_like="", .want="rpm"},
-      {.id="gentoo", .id_like="", .want=""},
-      {.id="alpine", .id_like="", .want=""},  // apk unsupported: honest empty, not a guess
-      {.id="", .id_like="", .want=""},
+      {.id = "arch", .id_like = "", .want = "pacman"},
+      {.id = "endeavouros", .id_like = "arch", .want = "pacman"},
+      {.id = "manjaro", .id_like = "", .want = "pacman"},
+      {.id = "artix", .id_like = "arch", .want = "pacman"},
+      {.id = "debian", .id_like = "", .want = "dpkg"},
+      {.id = "ubuntu", .id_like = "debian", .want = "dpkg"},
+      {.id = "linuxmint", .id_like = "ubuntu debian", .want = "dpkg"},
+      {.id = "pop", .id_like = "ubuntu debian", .want = "dpkg"},
+      {.id = "fedora", .id_like = "", .want = "rpm"},
+      {.id = "rhel", .id_like = "fedora", .want = "rpm"},
+      {.id = "centos", .id_like = "rhel fedora", .want = "rpm"},
+      {.id = "opensuse-leap", .id_like = "suse opensuse", .want = "rpm"},
+      {.id = "opensuse-tumbleweed", .id_like = "", .want = "rpm"},
+      {.id = "gentoo", .id_like = "", .want = ""},
+      {.id = "alpine",
+       .id_like = "",
+       .want = ""},  // apk unsupported: honest empty, not a guess
+      {.id = "", .id_like = "", .want = ""},
   };
   for (const Case& c : kCases) {
     EXPECT_EQ(SystemInfo::SelectPackageManager(c.id, c.id_like), c.want)
@@ -74,7 +76,8 @@ TEST(ParseOsRelease, GarbageYieldsEmpty) {
   const DistroInfo kEmpty = SystemInfo::ParseOsRelease("");
   EXPECT_TRUE(kEmpty.id.empty());
   EXPECT_TRUE(kEmpty.pretty_name.empty());
-  const DistroInfo kNoise = SystemInfo::ParseOsRelease("no equals\n# comment\n");
+  const DistroInfo kNoise =
+      SystemInfo::ParseOsRelease("no equals\n# comment\n");
   EXPECT_TRUE(kNoise.id.empty());
   EXPECT_TRUE(kNoise.id_like.empty());
 }
@@ -171,6 +174,29 @@ TEST(StatefulIo, RatesPrimeToZeroThenNonNegative) {
   }
 }
 
+TEST(StatefulIo, DiskDeviceSwitchRePrimes) {
+  tauriel::SystemInfo info;
+  const std::vector<std::string> kDisks = tauriel::SystemInfo::ListWholeDisks();
+  if (kDisks.empty()) {
+    return;  // VM without a whole disk: nothing to switch to
+  }
+  info.SetDiskDevice(kDisks.front());
+  const tauriel::IoRate kFirst = info.GetDiskIo();
+  EXPECT_EQ(kFirst.device, kDisks.front());
+  EXPECT_EQ(kFirst.read_mb_s, 0.0);   // re-primed, never a cross-device
+  EXPECT_EQ(kFirst.write_mb_s, 0.0);  // delta
+
+  info.SetDiskDevice("zzz_not_a_real_disk");
+  const tauriel::IoRate kInvalid = info.GetDiskIo();
+  EXPECT_EQ(kInvalid.device, kDisks.front());  // invalid falls back to auto
+  EXPECT_EQ(kInvalid.read_mb_s, 0.0);          // re-primed again
+
+  info.SetDiskDevice("");
+  const tauriel::IoRate kAuto = info.GetDiskIo();
+  EXPECT_EQ(kAuto.device, kDisks.front());
+  EXPECT_EQ(kAuto.read_mb_s, 0.0);
+}
+
 TEST(MemoryUsage, PercentagesAreConsistent) {
   const tauriel::MemoryUsage kM = SystemInfo::GetMemoryUsage();
   EXPECT_GT(kM.total_gb, 0.0);
@@ -184,7 +210,8 @@ TEST(MemoryUsage, PercentagesAreConsistent) {
   EXPECT_LE(kM.buffers_percent, 100.0);
   EXPECT_GE(kM.swap_percent, 0.0);
   EXPECT_LE(kM.swap_percent, 100.0);
-  EXPECT_NEAR(kM.used_percent + kM.free_percent + kM.cached_percent, 100.0, 0.5);
+  EXPECT_NEAR(kM.used_percent + kM.free_percent + kM.cached_percent, 100.0,
+              0.5);
 }
 
 TEST(DiskUsage, RootSplitAddsUpAndBadPathIsZero) {

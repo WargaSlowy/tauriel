@@ -7,20 +7,25 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QColor>
+#include <QComboBox>
 #include <QDialog>
 #include <QEvent>
 #include <QFile>
 #include <QFontDatabase>
 #include <QImage>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSettings>
 #include <QStackedWidget>
 #include <QStringList>
 #include <QTableWidget>
 #include <QThread>
+#include <QTimer>
+#include <array>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -29,6 +34,7 @@
 #include <vector>
 
 #include "chart.hpp"
+#include "config.hpp"
 #include "dashboard.hpp"
 #include "system_info.hpp"
 
@@ -640,6 +646,17 @@ int main(int argc, char** argv) {
   CHECK(!net_dialog->isVisible());
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 
+  // Language pipeline: translations must come from the compiled-in
+  // table with no resource files, and an unknown code must fail loudly
+  // instead of pretending.
+  CHECK(tauriel::ApplyLanguage(QStringLiteral("fr")));
+  CHECK(QGuiApplication::layoutDirection() == Qt::LeftToRight);
+  CHECK(tauriel::ApplyLanguage(QStringLiteral("ar")));
+  CHECK(QGuiApplication::layoutDirection() == Qt::RightToLeft);
+  CHECK(!tauriel::ApplyLanguage(QStringLiteral("zz")));
+  CHECK(tauriel::ApplyLanguage(QStringLiteral("en")));
+  CHECK(QGuiApplication::layoutDirection() == Qt::LeftToRight);
+
   // Uninstall flow behind PATH stubs: no real package manager, no polkit.
   const char* env_path = std::getenv("PATH");
   const std::string kOldPath = env_path != nullptr ? env_path : "";
@@ -721,5 +738,172 @@ int main(int argc, char** argv) {
   CHECK(pkg->rowCount() == 0);  // cache invalidated, stub query is empty
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   CHECK(setenv("PATH", kOldPath.c_str(), 1) == 0);
+
+  // Settings section: third nav entry, complete at the 800x600 floor.
+  QPushButton* settings_btn = nullptr;
+  for (QPushButton* b : dash->findChildren<QPushButton*>()) {
+    if (b->text() == QStringLiteral("SETTINGS")) {
+      settings_btn = b;
+    }
+  }
+  CHECK(settings_btn != nullptr);
+  settings_btn->click();
+  CHECK(stack->currentIndex() == 2);
+  CHECK(settings_btn->objectName() == QStringLiteral("navOn"));
+  CHECK(nav_dash->objectName() == QStringLiteral("navOff"));
+  CHECK(settings_btn->width() >= settings_btn->sizeHint().width());
+  auto* meta_label = dash->findChild<QLabel*>(QStringLiteral("meta"));
+  CHECK(meta_label != nullptr);
+  CHECK(settings_btn->geometry().right() <= meta_label->geometry().left());
+
+  auto* lang_combo = dash->findChild<QComboBox*>(QStringLiteral("langCombo"));
+  CHECK(lang_combo != nullptr);
+  CHECK(lang_combo->count() == 6);
+  CHECK(lang_combo->currentIndex() == 0);  // fresh config, default en
+  auto* disk_combo = dash->findChild<QComboBox*>(QStringLiteral("diskCombo"));
+  CHECK(disk_combo != nullptr);
+  CHECK(disk_combo->itemText(0) == QStringLiteral("Auto"));
+  const auto kDisks = tauriel::SystemInfo::ListWholeDisks();
+  CHECK(disk_combo->count() == static_cast<int>(kDisks.size()) + 1);
+  for (int i = 0; i < disk_combo->count() - 1; ++i) {
+    CHECK(disk_combo->itemText(i + 1) ==
+          QString::fromStdString(kDisks[static_cast<std::size_t>(i)]));
+  }
+
+  // Every language: nav + first dashboard card title must follow. Page
+  // children are replaced by the language-switch rebuild, so find fresh.
+  struct LangSample {
+    int index;
+    const char* nav;
+    const char* dash_card;
+    const char* apps_card;
+    const char* filter;
+    const char* apps_sub;
+  };
+  const std::array kLangSamples = {
+      LangSample{1, "PENGATURAN", "AKTIVITAS SISTEM", "PAKET TERPASANG",
+                 "FILTER PAKET…", "TIDAK ADA DATA PAKET"},
+      LangSample{4, "INSTELLINGEN", "SYSTEEMACTIVITEIT",
+                 "GEÏNSTALLEERDE PAKKETTEN", "PAKKETTEN FILTEREN…",
+                 "GEEN PAKKETDATA"},
+      LangSample{5, "CONFIGURACIÓN", "ACTIVIDAD DEL SISTEMA",
+                 "PAQUETES INSTALADOS", "FILTRAR PAQUETES…",
+                 "SIN DATOS DE PAQUETES"},
+      LangSample{3, "PARAMÈTRES", "ACTIVITÉ SYSTÈME", "PAQUETS INSTALLÉS",
+                 "FILTRER LES PAQUETS…", "AUCUNE DONNÉE DE PAQUET"},
+      LangSample{2, "الإعدادات", "نشاط النظام", "الحزم المثبتة", "تصفية الحزم…",
+                 "لا توجد بيانات حزم"},
+  };
+  for (const LangSample& sample : kLangSamples) {
+    lang_combo->setCurrentIndex(sample.index);
+    CHECK(settings_btn->text() == QString::fromUtf8(sample.nav));
+    // Scope to the page by objectName: the loaded Darkly style inserts a
+    // TransitionWidget into the stack and reparents pages during nav
+    // animations, so QObject child order is not stable (layout order is).
+    auto* dash_page_w =
+        dash->findChild<QWidget*>(QStringLiteral("dashboardPage"));
+    CHECK(dash_page_w != nullptr);
+    auto* dash_title =
+        dash_page_w->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(dash_title != nullptr);
+    CHECK(dash_title->text() == QString::fromUtf8(sample.dash_card));
+    // Apps page: installed card title (uppercased by MakeCard), filter
+    // placeholder (raw), and the empty-state subtitle (uppercased; the
+    // sandbox has no packages, so the "no package data" branch renders).
+    auto* apps_page_w = dash->findChild<QWidget*>(QStringLiteral("appsPage"));
+    CHECK(apps_page_w != nullptr);
+    auto* apps_title =
+        apps_page_w->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(apps_title != nullptr);
+    CHECK(apps_title->text() == QString::fromUtf8(sample.apps_card));
+    auto* pkg_filter =
+        apps_page_w->findChild<QLineEdit*>(QStringLiteral("pkgFilter"));
+    CHECK(pkg_filter != nullptr);
+    CHECK(pkg_filter->placeholderText() == QString::fromUtf8(sample.filter));
+    auto* apps_sub = apps_page_w->findChild<QLabel*>(QStringLiteral("cardSub"));
+    CHECK(apps_sub != nullptr);
+    CHECK(apps_sub->text() == QString::fromUtf8(sample.apps_sub));
+    if (sample.index == 5) {  // longest strings: header must still fit
+      dash->layout()->activate();
+      CHECK(settings_btn->geometry().right() <= meta_label->geometry().left());
+    }
+    if (sample.index == 3) {  // visual proof: dashboard fully in French
+      nav_dash->click();
+      CHECK(stack->currentIndex() == 0);
+      // meta_ is dynamic: force one Refresh tick so the screenshot shows
+      // it re-rendered in French, not the previous language's text.
+      auto* timer = dash->findChild<QTimer*>();
+      CHECK(timer != nullptr);
+      QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection);
+      CHECK(meta_label->text().contains(QStringLiteral("NOYAU")));
+      dash->grab().save(QStringLiteral("/tmp/opencode/page-dashboard-fr.png"));
+      settings_btn->click();
+      CHECK(stack->currentIndex() == 2);
+    }
+  }
+  lang_combo->setCurrentIndex(0);
+  CHECK(settings_btn->text() == QStringLiteral("SETTINGS"));
+  {
+    auto* dash_page_w =
+        dash->findChild<QWidget*>(QStringLiteral("dashboardPage"));
+    CHECK(dash_page_w != nullptr);
+    auto* dash_title =
+        dash_page_w->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(dash_title != nullptr);
+    CHECK(dash_title->text() == QStringLiteral("SYSTEM ACTIVITY"));
+    auto* apps_page_w = dash->findChild<QWidget*>(QStringLiteral("appsPage"));
+    CHECK(apps_page_w != nullptr);
+    auto* apps_title =
+        apps_page_w->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(apps_title != nullptr);
+    CHECK(apps_title->text() == QStringLiteral("INSTALLED PACKAGES"));
+    auto* pkg_filter =
+        apps_page_w->findChild<QLineEdit*>(QStringLiteral("pkgFilter"));
+    CHECK(pkg_filter != nullptr);
+    CHECK(pkg_filter->placeholderText() == QStringLiteral("FILTER PACKAGES…"));
+    auto* apps_sub = apps_page_w->findChild<QLabel*>(QStringLiteral("cardSub"));
+    CHECK(apps_sub != nullptr);
+    CHECK(apps_sub->text() == QStringLiteral("NO PACKAGE DATA"));
+  }
+
+  // Persistence: picking fr lands in QSettings, picking ar flips the
+  // whole app to RTL and retranslates, en restores both. diskCombo
+  // item 0 is the retranslate sentinel (its text is a tr() string).
+  lang_combo->setCurrentIndex(3);  // Français
+  CHECK(tauriel::AppSettings().value("language").toString() ==
+        QStringLiteral("fr"));
+  lang_combo->setCurrentIndex(2);  // العربية
+  CHECK(QGuiApplication::layoutDirection() == Qt::RightToLeft);
+  CHECK(disk_combo->itemText(0) == QStringLiteral("تلقائي"));
+  lang_combo->setCurrentIndex(0);  // English
+  CHECK(QGuiApplication::layoutDirection() == Qt::LeftToRight);
+  CHECK(disk_combo->itemText(0) == QStringLiteral("Auto"));
+  CHECK(tauriel::AppSettings().value("language").toString() ==
+        QStringLiteral("en"));
+
+  if (!kDisks.empty()) {
+    disk_combo->setCurrentIndex(1);
+    CHECK(tauriel::AppSettings().value("disk").toString() ==
+          QString::fromStdString(kDisks.front()));
+  }
+  disk_combo->setCurrentIndex(0);
+  CHECK(tauriel::AppSettings().value("disk").toString().isEmpty());
+
+  if (argc > 3) {
+    dash->grab().save(QStringLiteral("/tmp/opencode/page-settings.png"));
+  }
+
+  // Monitoring rule 1: with Settings visible the timer must route to the
+  // default branch (no sampling of either other page). No deterministic
+  // observable exists for "the other page refreshed", so this exercises
+  // the branch for crashes and state loss; the invariant itself is the
+  // explicit switch in Dashboard::Refresh (see Review Focus 5).
+  auto* timer = dash->findChild<QTimer*>();
+  CHECK(timer != nullptr);
+  QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection);
+  CHECK(stack->currentIndex() == 2);
+  CHECK(lang_combo->count() == 6);
+  nav_dash->click();  // back to the dashboard for any later grabs
+  CHECK(stack->currentIndex() == 0);
   return 0;
 }

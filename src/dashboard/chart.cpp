@@ -5,6 +5,7 @@
 #include <QPainterPath>
 #include <QPen>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <utility>
 
@@ -28,7 +29,9 @@ double NiceCeil(double max) {
     return 1.0;
   }
   const double kMag = std::pow(10.0, std::floor(std::log10(max)));
-  constexpr double kRungs[] = {1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0};
+  constexpr std::array kRungs = {
+      1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0,
+  };
   for (const double kRung : kRungs) {
     if (kMag * kRung >= max) {
       return kMag * kRung;
