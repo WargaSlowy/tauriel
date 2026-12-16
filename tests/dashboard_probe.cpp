@@ -6,6 +6,7 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
+#include <QColor>
 #include <QDialog>
 #include <QEvent>
 #include <QFile>
@@ -196,6 +197,38 @@ int main(int argc, char** argv) {
         fits && qAlpha(img.pixel(heat->width() - 4, heat->height() - 2)) == 255;
   }
   CHECK(fits);
+  // The chart ceiling must cover BOTH series: with an upload-heavy sample
+  // (tx >> rx) the dashed upload line has to stay inside the plot area,
+  // not scale off the top of the widget.
+  tauriel::AreaChart plot;
+  plot.resize(300, 150);
+  plot.SetSeries({0.5, 0.5});
+  plot.SetSecondarySeries({50.0, 50.0});
+  QImage plot_img(plot.size(), QImage::Format_ARGB32);
+  plot_img.fill(Qt::transparent);
+  plot.render(&plot_img);
+  bool upload_line_seen = false;
+  for (int y = 0; y < plot_img.height() / 4 && !upload_line_seen; ++y) {
+    for (int x = 0; x < plot_img.width(); ++x) {
+      const QColor kPixel = plot_img.pixelColor(x, y);
+      // The dashed upload stroke (#b3b9b8) blends toward the opaque panel
+      // background but stays a light neutral gray; the panel, grid lines
+      // and the green download series are all darker or tinted.
+      if (kPixel.red() > 90 && qAbs(kPixel.red() - kPixel.green()) < 15 &&
+          qAbs(kPixel.green() - kPixel.blue()) < 15) {
+        upload_line_seen = true;
+      }
+    }
+  }
+  CHECK(upload_line_seen);
+  // The network card's badge reads MB/s, not the CPU card's percent sign.
+  auto* net_chart_widget =
+      dash->findChild<QWidget*>(QStringLiteral("netChart"));
+  CHECK(net_chart_widget != nullptr);
+  auto* net_chart = dynamic_cast<tauriel::AreaChart*>(net_chart_widget);
+  CHECK(net_chart != nullptr);
+  CHECK(!net_chart->BadgeText().contains(QLatin1Char('%')));
+  CHECK(net_chart->BadgeText().contains(QStringLiteral("MB/s")));
   if (argc > 4) {
     dash->grab().save(QString::fromLocal8Bit(argv[4]));
   }

@@ -178,23 +178,32 @@ bool Contains(const std::vector<std::string>& tokens,
   return std::ranges::find(tokens, wanted) != tokens.end();
 }
 
-// First non-loopback interface listed in /proc/net/dev, or empty.
+// First interface that carries traffic: a link-up one if any exists (an
+// idle Ethernet with the cable out reports "down" and must not shadow the
+// Wi-Fi that is actually in use), else the first non-loopback entry.
 std::string FindNetInterface() {
   std::ifstream netdev("/proc/net/dev");
   std::string line;
   std::getline(netdev, line);  // column header
   std::getline(netdev, line);  // column header
+  std::string fallback;
   while (std::getline(netdev, line)) {
     const auto kColon = line.find(':');
     if (kColon == std::string::npos) {
       continue;
     }
     const std::string kName = NetInterfaceName(line, kColon);
-    if (!kName.empty() && kName != "lo") {
+    if (kName.empty() || kName == "lo") {
+      continue;
+    }
+    if (ReadSysfsLine("/sys/class/net/" + kName + "/operstate") == "up") {
       return kName;
     }
+    if (fallback.empty()) {
+      fallback = kName;
+    }
   }
-  return {};
+  return fallback;
 }
 
 // The 16 rx/tx counters of one interface, or an empty vector if the
@@ -489,15 +498,30 @@ NetRate SystemInfo::GetNetworkIo() {
   NetRate rate;
   if (net_iface_.empty()) {
     net_iface_ = FindNetInterface();
-    if (net_iface_.empty()) {
-      return rate;
-    }
+  }
+  if (net_iface_.empty()) {
+    return rate;
   }
   rate.interface = net_iface_;
 
-  const auto kCounters = ReadNetCounters(net_iface_);
+  std::vector<std::uint64_t> kCounters = ReadNetCounters(net_iface_);
   if (kCounters.empty()) {
-    return rate;
+    // The interface vanished (USB unplug, driver reload): fall back to the
+    // next one and re-prime, so no delta is ever computed across two
+    // different interfaces' counter bases.
+    net_iface_ = FindNetInterface();
+    net_primed_ = false;
+    if (net_iface_.empty()) {
+      rate.interface.clear();
+      return rate;
+    }
+    rate.interface = net_iface_;
+    kCounters = ReadNetCounters(net_iface_);
+    if (kCounters.empty()) {
+      net_iface_.clear();
+      rate.interface.clear();
+      return rate;
+    }
   }
 
   const auto kNow = std::chrono::steady_clock::now();
