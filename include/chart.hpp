@@ -13,6 +13,11 @@ class AreaChart : public QWidget {
   void SetSeries(std::vector<double> values);
   void SetSecondarySeries(std::vector<double> values);
   void SetMinHeight(int px);
+  // Lowest ceiling the Y scale may use: 10 keeps the percent chart from
+  // exaggerating idle values, the network chart sets 1 for MB/s rates.
+  void SetScaleFloor(double floor);
+  void SetBadgeSuffix(const QString& suffix);
+  [[nodiscard]] QString BadgeText() const;
   [[nodiscard]] QSize minimumSizeHint() const override;
 
  protected:
@@ -22,6 +27,8 @@ class AreaChart : public QWidget {
   std::vector<double> values_;
   std::vector<double> secondary_;
   int min_height_ = 150;
+  double scale_floor_ = 10.0;
+  QString badge_suffix_ = QStringLiteral("%");
 };
 
 class HeatmapGrid : public QWidget {

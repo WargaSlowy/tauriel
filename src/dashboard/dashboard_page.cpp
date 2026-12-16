@@ -15,7 +15,8 @@ namespace tauriel {
 
 namespace {
 
-constexpr std::size_t kHistoryLimit = 300;  // 5 minutes at 1 s cadence
+constexpr std::size_t kCpuHistory = 60;   // 5 min at the 5 s refresh cadence
+constexpr std::size_t kNetHistory = 720;  // 1 h at the 5 s refresh cadence
 constexpr std::size_t kHeatCols = 24;
 constexpr int kHeatSampleEvery = 1;  // refreshes per column (5 s timer)
 
@@ -83,9 +84,9 @@ QLabel* AddLegendValue(QHBoxLayout* row, const QString& name,
   return value;
 }
 
-void PushClamped(std::deque<double>& history, double value) {
+void PushClamped(std::deque<double>& history, double value, std::size_t limit) {
   history.push_back(value);
-  if (history.size() > kHistoryLimit) {
+  if (history.size() > limit) {
     history.pop_front();
   }
 }
@@ -313,6 +314,9 @@ QGridLayout* DashboardPage::BuildBottomRow() {
   auto network = MakeCard("Network I/O", "", this);
   network_sub_ = network.subtitle;
   net_chart_ = new AreaChart;
+  net_chart_->setObjectName(QStringLiteral("netChart"));
+  net_chart_->SetScaleFloor(1.0);  // rates are MB/s, not percent
+  net_chart_->SetBadgeSuffix(QStringLiteral(" MB/s"));
   network.body->addWidget(net_chart_, 1);
   AddAxis(network.body, {"-1h", "-45m", "-30m", "-15m", "now"});
   auto* network_legend = new QHBoxLayout;
@@ -361,7 +365,7 @@ QGridLayout* DashboardPage::BuildBottomRow() {
 
 void DashboardPage::RefreshCpu() {
   const double kCpu = info_.GetCpuUsage();
-  PushClamped(cpu_history_, kCpu);
+  PushClamped(cpu_history_, kCpu, kCpuHistory);
   cpu_chart_->SetSeries(ToVector(cpu_history_));
   cpu_value_->setText(QStringLiteral("%1%").arg(kCpu, 0, 'f', 0));
 
@@ -463,8 +467,8 @@ void DashboardPage::RefreshNetwork() {
   const NetRate kNet = info_.GetNetworkIo();
   net_iface_name_ = kNet.interface;
   network_sub_->setText(QString::fromStdString(kNet.interface).toUpper());
-  PushClamped(net_rx_history_, kNet.rx_mb_s);
-  PushClamped(net_tx_history_, kNet.tx_mb_s);
+  PushClamped(net_rx_history_, kNet.rx_mb_s, kNetHistory);
+  PushClamped(net_tx_history_, kNet.tx_mb_s, kNetHistory);
   net_chart_->SetSeries(ToVector(net_rx_history_));
   net_chart_->SetSecondarySeries(ToVector(net_tx_history_));
   rx_value_->setText(QStringLiteral("%1 MB/s").arg(kNet.rx_mb_s, 0, 'f', 1));

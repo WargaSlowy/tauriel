@@ -5,6 +5,7 @@
 #include <QPainterPath>
 #include <QPen>
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace tauriel {
@@ -20,6 +21,22 @@ QColor Ramp(double value) {
   return {kLerp(0x23, 0x8c), kLerp(0x2a, 0xcf), kLerp(0x2d, 0x7e)};
 }
 
+// Smallest "nice" ceiling (1/1.5/2/3/4/5/6/8/10 ladder) at or above max, so
+// the chart keeps most of its height whether the unit is percent or MB/s.
+double NiceCeil(double max) {
+  if (max <= 0.0) {
+    return 1.0;
+  }
+  const double kMag = std::pow(10.0, std::floor(std::log10(max)));
+  constexpr double kRungs[] = {1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0};
+  for (const double kRung : kRungs) {
+    if (kMag * kRung >= max) {
+      return kMag * kRung;
+    }
+  }
+  return kMag * 10.0;
+}
+
 }  // namespace
 
 AreaChart::AreaChart(QWidget* parent) : QWidget(parent) { SetMinHeight(150); }
@@ -28,6 +45,21 @@ void AreaChart::SetMinHeight(int px) {
   min_height_ = px;
   setMinimumHeight(px);
   updateGeometry();
+}
+
+void AreaChart::SetScaleFloor(double floor) {
+  scale_floor_ = floor;
+  update();
+}
+
+void AreaChart::SetBadgeSuffix(const QString& suffix) {
+  badge_suffix_ = suffix;
+  update();
+}
+
+QString AreaChart::BadgeText() const {
+  const double kCurrent = values_.empty() ? 0.0 : values_.back();
+  return QStringLiteral("%1%2").arg(kCurrent, 0, 'f', 1).arg(badge_suffix_);
 }
 
 void AreaChart::SetSeries(std::vector<double> values) {
@@ -58,8 +90,12 @@ void AreaChart::paintEvent(QPaintEvent* event) {
     return;
   }
 
-  const double kMax = *std::ranges::max_element(values_);
-  const double kCeiling = std::max(10.0, std::ceil(kMax / 10.0) * 10.0);
+  // The ceiling must fit BOTH series: an upload-heavy sample otherwise
+  // scales the dashed upload line off the top of the widget.
+  const double kMaxTx =
+      secondary_.empty() ? 0.0 : *std::ranges::max_element(secondary_);
+  const double kMax = std::max(*std::ranges::max_element(values_), kMaxTx);
+  const double kCeiling = std::max(scale_floor_, NiceCeil(kMax));
   const auto kYFor = [&](double value) {
     return kArea.bottom() - ((value / kCeiling) * kArea.height());
   };
@@ -110,7 +146,7 @@ void AreaChart::paintEvent(QPaintEvent* event) {
                    QPointF(kArea.right(), kCurrentY));
 
   // "now" badge pinned to the right edge at the current value.
-  const QString kBadgeText = QStringLiteral("%1%").arg(kCurrent, 0, 'f', 1);
+  const QString kBadgeText = BadgeText();
   const QFontMetricsF kFm(painter.font());
   const double kBadgeW = kFm.horizontalAdvance(kBadgeText) + 16;
   const double kBadgeH = 22;
