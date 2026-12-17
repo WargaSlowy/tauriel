@@ -76,6 +76,8 @@ add_executable(tauriel
 
 target_include_directories(tauriel PRIVATE include)
 target_link_libraries(tauriel PRIVATE Qt6::Widgets)
+target_compile_definitions(tauriel PRIVATE
+  TAURIEL_VERSION="${PROJECT_VERSION}")
 
 enable_testing()
 add_executable(system_info_test tests/system_info_test.cpp
@@ -102,6 +104,8 @@ add_executable(dashboard_probe
 )
 target_include_directories(dashboard_probe PRIVATE include)
 target_link_libraries(dashboard_probe PRIVATE Qt6::Widgets)
+target_compile_definitions(dashboard_probe PRIVATE
+  TAURIEL_VERSION="${PROJECT_VERSION}")
 add_test(NAME dashboard_probe COMMAND dashboard_probe)
 set_tests_properties(dashboard_probe PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
