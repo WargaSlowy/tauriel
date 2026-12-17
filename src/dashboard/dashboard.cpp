@@ -22,6 +22,7 @@
 #include "config.hpp"
 #include "dashboard_page.hpp"
 #include "settings_page.hpp"
+#include "storage_page.hpp"
 #include "system_info.hpp"
 
 namespace tauriel {
@@ -35,6 +36,8 @@ QString NavText(int index) {
       return QCoreApplication::translate("tauriel::Dashboard", "DASHBOARD");
     case 1:
       return QCoreApplication::translate("tauriel::Dashboard", "APPS");
+    case 2:
+      return QCoreApplication::translate("tauriel::Dashboard", "STORAGE");
     default:
       return QCoreApplication::translate("tauriel::Dashboard", "SETTINGS");
   }
@@ -98,6 +101,9 @@ class Dashboard : public QWidget {
     apps_page_ = new AppsPage;
     stack_->addWidget(apps_page_);
 
+    storage_page_ = new StoragePage;
+    stack_->addWidget(storage_page_);
+
     settings_page_ = new SettingsPage;
     stack_->addWidget(settings_page_);
     dash_page_->SetDiskDevice(
@@ -124,7 +130,7 @@ class Dashboard : public QWidget {
   }
 
  protected:
-  // resize(1180, 860) in the ctor runs before either page exists and Qt
+  // resize(1180, 860) in the ctor runs before the pages exist and Qt
   // sends the resize event synchronously, so the guards are load-bearing.
   void resizeEvent(QResizeEvent* event) override {
     QWidget::resizeEvent(event);
@@ -170,7 +176,7 @@ class Dashboard : public QWidget {
 
     auto* nav = new QHBoxLayout;
     nav->setSpacing(22);
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
       auto* nav_button = new QPushButton(NavText(i));
       nav_button->setObjectName(i == 0 ? "navOn" : "navOff");
       nav_button->setCursor(Qt::PointingHandCursor);
@@ -211,6 +217,7 @@ class Dashboard : public QWidget {
     }
     dash_page_->Retranslate();
     apps_page_->Retranslate();
+    storage_page_->Retranslate();
   }
 
   void Refresh() {
@@ -223,6 +230,9 @@ class Dashboard : public QWidget {
         break;
       case 1:
         apps_page_->Refresh();
+        break;
+      case 2:
+        storage_page_->Refresh();
         break;
       default:
         break;
@@ -240,6 +250,7 @@ class Dashboard : public QWidget {
   QStackedWidget* stack_ = nullptr;
   DashboardPage* dash_page_ = nullptr;
   AppsPage* apps_page_ = nullptr;
+  StoragePage* storage_page_ = nullptr;
   SettingsPage* settings_page_ = nullptr;
   QList<QPushButton*> nav_buttons_;
 };

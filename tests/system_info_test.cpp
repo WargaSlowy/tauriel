@@ -908,4 +908,30 @@ TEST(UninstallPackage, CommandOutcomePropagates) {
   EXPECT_FALSE(SystemInfo::GetInstalledPackages().empty());
 }
 
+TEST(MountedFilesystems, RootPresentAndPseudoFiltered) {
+  const std::vector<tauriel::MountedFilesystem> kMounts =
+      SystemInfo::ListMountedFilesystems();
+  ASSERT_FALSE(kMounts.empty());
+  bool saw_root = false;
+  for (const tauriel::MountedFilesystem& m : kMounts) {
+    EXPECT_FALSE(m.device.empty());
+    EXPECT_FALSE(m.mount.empty());
+    EXPECT_FALSE(m.fstype.empty());
+    EXPECT_GE(m.total_bytes, 0);
+    EXPECT_GE(m.used_bytes, 0);
+    EXPECT_GE(m.avail_bytes, 0);
+    EXPECT_FALSE(m.mount.starts_with("/proc/")) << m.mount;
+    EXPECT_FALSE(m.mount.starts_with("/sys/")) << m.mount;
+    EXPECT_NE(m.fstype, "proc");
+    EXPECT_NE(m.fstype, "sysfs");
+    EXPECT_NE(m.fstype, "cgroup2");
+    if (m.mount == "/") {
+      saw_root = true;
+      EXPECT_GT(m.total_bytes, 0);
+      EXPECT_GT(m.avail_bytes, 0);
+    }
+  }
+  EXPECT_TRUE(saw_root);
+}
+
 }  // namespace

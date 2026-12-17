@@ -26,6 +26,17 @@ struct DiskUsage {
   std::int64_t total_gb = 0;
 };
 
+// One entry of /proc/mounts with byte sizes from statvfs. Pseudo
+// filesystems (proc, sysfs, cgroup2, ...) are filtered out by the reader.
+struct MountedFilesystem {
+  std::string device;
+  std::string mount;
+  std::string fstype;
+  std::int64_t total_bytes = 0;
+  std::int64_t used_bytes = 0;
+  std::int64_t avail_bytes = 0;
+};
+
 struct IoRate {
   double read_mb_s = 0;
   double write_mb_s = 0;
@@ -187,6 +198,7 @@ class SystemInfo {
   // Stateless readers: no sampling baseline, so they hold no instance state.
   static MemoryUsage GetMemoryUsage();
   static DiskUsage GetDiskUsage(const std::string& path = "/");
+  static std::vector<MountedFilesystem> ListMountedFilesystems();
   static LoadAverage GetLoad();
   static std::string GetUptime();
   static std::string GetKernel();

@@ -1507,6 +1507,143 @@ constexpr std::array kTable = {
                 "idioma de la interfaz",
             },
     },
+    Entry{
+        .context = "tauriel::SettingsPage",
+        .source = "ABOUT",
+        .tr =
+            {
+                "tentang",
+                "حول",
+                "à propos",
+                "over",
+                "acerca de",
+            },
+    },
+    Entry{
+        .context = "tauriel::SettingsPage",
+        .source = "Linux system optimizer dashboard",
+        .tr =
+            {
+                "dasbor pengoptimal sistem Linux",
+                "لوحة تحكم محسّنة لنظام لينكس",
+                "tableau de bord d'optimisation du système Linux",
+                "dashboard voor systeemoptimalisatie van Linux",
+                "panel de optimización del sistema Linux",
+            },
+    },
+    Entry{
+        .context = "tauriel::SettingsPage",
+        .source = "Qt %1 · MIT License",
+        .tr =
+            {
+                "Qt %1 · Lisensi MIT",
+                "Qt %1 · رخصة MIT",
+                "Qt %1 · licence MIT",
+                "Qt %1 · MIT-licentie",
+                "Qt %1 · licencia MIT",
+            },
+    },
+};
+
+// Kept separate from kTable: clang-format re-wraps the whole table once
+// a single declaration holds more than 127 multi-line entries.
+constexpr std::array kTableExtra = {
+    Entry{
+        .context = "tauriel::Dashboard",
+        .source = "STORAGE",
+        .tr =
+            {
+                "PENYIMPANAN",
+                "التخزين",
+                "STOCKAGE",
+                "OPSLAG",
+                "ALMACENAMIENTO",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "ALL MOUNTED FILESYSTEMS",
+        .tr =
+            {
+                "SEMUA SISTEM BERKAS TERPASANG",
+                "جميع أنظمة الملفات المثبتة",
+                "TOUS LES SYSTÈMES DE FICHIERS MONTÉS",
+                "ALLE AANGEKOPPELDE BESTANDSSYSTEMEN",
+                "TODOS LOS SISTEMAS DE ARCHIVOS MONTADOS",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "kernel mount table",
+        .tr =
+            {
+                "TABEL MOUNT KERNEL",
+                "جدول تثبيت النواة",
+                "TABLE DE MONTAGE DU NOYAU",
+                "MOUNTTABEL VAN DE KERNEL",
+                "TABLA DE MONTAJE DEL KERNEL",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "DEVICE",
+        .tr =
+            {
+                "PERANGKAT",
+                "الجهاز",
+                "PÉRIPHÉRIQUE",
+                "APPARAAT",
+                "DISPOSITIVO",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "MOUNT POINT",
+        .tr =
+            {
+                "TITIK MOUNT",
+                "نقطة التثبيت",
+                "POINT DE MONTAGE",
+                "MOUNTPUNT",
+                "PUNTO DE MONTAJE",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "TYPE",
+        .tr =
+            {
+                "JENIS",
+                "النوع",
+                "TYPE",
+                "TYPE",
+                "TIPO",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "SIZE",
+        .tr =
+            {
+                "UKURAN",
+                "الحجم",
+                "TAILLE",
+                "GROOTTE",
+                "TAMAÑO",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "USED",
+        .tr =
+            {
+                "TERPAKAI",
+                "المستخدم",
+                "UTILISÉ",
+                "GEBRUIKT",
+                "USADO",
+            },
+    },
 };
 
 int LangIndex(const QString& code) {
@@ -1531,15 +1668,19 @@ QString Lookup(const QString& code, const char* context,
   if (kLang < 0) {
     return {};
   }
-  // Linear scan over ~130 rows, only on widget build and language
+  // Linear scan over ~135 rows, only on widget build and language
   // switch; a QHash is the upgrade if this ever outgrows it.
-  for (const Entry& entry : kTable) {
-    if (std::strcmp(entry.context, context) == 0 &&
-        std::strcmp(entry.source, source_text) == 0) {
-      return QString::fromUtf8(entry.tr[static_cast<std::size_t>(kLang)]);
+  const auto kLookupIn = [&](const auto& table) -> QString {
+    for (const Entry& entry : table) {
+      if (std::strcmp(entry.context, context) == 0 &&
+          std::strcmp(entry.source, source_text) == 0) {
+        return QString::fromUtf8(entry.tr[static_cast<std::size_t>(kLang)]);
+      }
     }
-  }
-  return {};
+    return {};
+  };
+  const QString kHit = kLookupIn(kTable);
+  return kHit.isEmpty() ? kLookupIn(kTableExtra) : kHit;
 }
 
 }  // namespace tauriel::i18n
