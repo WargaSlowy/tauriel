@@ -31,8 +31,11 @@ const std::array kLanguages = {
 }  // namespace
 
 SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
-  auto* row = new QHBoxLayout(this);
-  row->setContentsMargins(0, 0, 0, 0);
+  setObjectName(QStringLiteral("settingsPage"));
+  auto* page = new QVBoxLayout(this);
+  page->setContentsMargins(0, 0, 0, 0);
+  page->setSpacing(14);
+  auto* row = new QHBoxLayout;
   row->setSpacing(14);
 
   appearance_card_ = MakeCard(tr("APPEARANCE"), tr("interface language"), this);
@@ -62,6 +65,21 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
   storage_card_.body->addWidget(disk_combo_);
   storage_card_.body->addStretch(1);
   row->addWidget(storage_card_.widget, 1);
+  page->addLayout(row);
+
+  about_card_ =
+      MakeCard(tr("ABOUT"), tr("Linux system optimizer dashboard"), this);
+  about_ver_ = new QLabel(QStringLiteral("Tauriel ") + TAURIEL_VERSION);
+  about_ver_->setObjectName(QStringLiteral("aboutVer"));
+  about_card_.body->addWidget(about_ver_);
+  about_meta_ = new QLabel(tr("Qt %1 · MIT License").arg(QT_VERSION_STR));
+  about_meta_->setObjectName(QStringLiteral("aboutMeta"));
+  about_card_.body->addWidget(about_meta_);
+  about_credit_ = new QLabel(QStringLiteral("(c) 2026 WargaSlowy"));
+  about_credit_->setObjectName(QStringLiteral("aboutCredit"));
+  about_card_.body->addWidget(about_credit_);
+  about_card_.body->addStretch(1);
+  page->addWidget(about_card_.widget);
 
   // Restore before connecting: a restore must never rewrite what it read.
   const int kLangIndex =
@@ -102,6 +120,13 @@ void SettingsPage::Retranslate() {
   storage_card_.subtitle->setText(tr("device detection").toUpper());
   disk_label_->setText(tr("DETECT DISK"));
   disk_combo_->setItemText(0, tr("Auto"));
+  if (auto* title =
+          about_card_.widget->findChild<QLabel*>(QStringLiteral("cardTitle"))) {
+    title->setText(tr("ABOUT").toUpper());
+  }
+  about_card_.subtitle->setText(
+      tr("Linux system optimizer dashboard").toUpper());
+  about_meta_->setText(tr("Qt %1 · MIT License").arg(QT_VERSION_STR));
 }
 
 }  // namespace tauriel

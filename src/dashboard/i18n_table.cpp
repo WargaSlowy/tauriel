@@ -1507,6 +1507,42 @@ constexpr std::array kTable = {
                 "idioma de la interfaz",
             },
     },
+    Entry{
+        .context = "tauriel::SettingsPage",
+        .source = "ABOUT",
+        .tr =
+            {
+                "tentang",
+                "حول",
+                "à propos",
+                "over",
+                "acerca de",
+            },
+    },
+    Entry{
+        .context = "tauriel::SettingsPage",
+        .source = "Linux system optimizer dashboard",
+        .tr =
+            {
+                "dasbor pengoptimal sistem Linux",
+                "لوحة تحكم محسّنة لنظام لينكس",
+                "tableau de bord d'optimisation du système Linux",
+                "dashboard voor systeemoptimalisatie van Linux",
+                "panel de optimización del sistema Linux",
+            },
+    },
+    Entry{
+        .context = "tauriel::SettingsPage",
+        .source = "Qt %1 · MIT License",
+        .tr =
+            {
+                "Qt %1 · Lisensi MIT",
+                "Qt %1 · رخصة MIT",
+                "Qt %1 · licence MIT",
+                "Qt %1 · MIT-licentie",
+                "Qt %1 · licencia MIT",
+            },
+    },
 };
 
 int LangIndex(const QString& code) {
