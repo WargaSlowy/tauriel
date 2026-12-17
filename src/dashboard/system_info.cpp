@@ -440,6 +440,65 @@ std::string SystemInfo::FilesystemType(const std::string& path) {
   return best_type;
 }
 
+std::vector<MountedFilesystem> SystemInfo::ListMountedFilesystems() {
+  // /proc/mounts and statvfs are the kernel interface, identical on every
+  // distro; no df/lsblk subprocess or localized output involved.
+  static const std::array<std::string_view, 21> kPseudoFs = {
+      "proc",        "sysfs",      "devtmpfs",   "devpts",  "cgroup",
+      "cgroup2",     "securityfs", "debugfs",    "tracefs", "pstore",
+      "bpf",         "configfs",   "fusectl",    "mqueue",  "hugetlbfs",
+      "binfmt_misc", "autofs",     "rpc_pipefs", "nsfs",    "selinuxfs",
+      "efivarfs",
+  };
+  auto decode = [](std::string s) {
+    const auto kReplaceAll = [](std::string& text, std::string_view from,
+                                char to) {
+      std::size_t pos = 0;
+      while ((pos = text.find(from, pos)) != std::string::npos) {
+        text.replace(pos, from.size(), 1, to);
+        ++pos;
+      }
+    };
+    kReplaceAll(s, "\\040", ' ');
+    kReplaceAll(s, "\\011", '\t');
+    kReplaceAll(s, "\\012", '\n');
+    kReplaceAll(s, "\\134", '\\');
+    return s;
+  };
+  std::vector<MountedFilesystem> result;
+  std::ifstream mounts("/proc/mounts");
+  std::string line;
+  while (std::getline(mounts, line)) {
+    std::istringstream ss(line);
+    std::string device;
+    std::string mount;
+    std::string fstype;
+    if (!(ss >> device >> mount >> fstype)) {
+      continue;
+    }
+    if (std::ranges::find(kPseudoFs, std::string_view(fstype)) !=
+        kPseudoFs.end()) {
+      continue;
+    }
+    struct statvfs fs{};
+    const std::string kMount = decode(mount);
+    if (statvfs(kMount.c_str(), &fs) != 0) {
+      continue;
+    }
+    const auto kBlockSize = static_cast<std::int64_t>(fs.f_frsize);
+    MountedFilesystem entry;
+    entry.device = decode(device);
+    entry.mount = kMount;
+    entry.fstype = fstype;
+    entry.total_bytes = static_cast<std::int64_t>(fs.f_blocks) * kBlockSize;
+    entry.used_bytes =
+        static_cast<std::int64_t>(fs.f_blocks - fs.f_bfree) * kBlockSize;
+    entry.avail_bytes = static_cast<std::int64_t>(fs.f_bavail) * kBlockSize;
+    result.push_back(std::move(entry));
+  }
+  return result;
+}
+
 std::vector<std::string> SystemInfo::ListWholeDisks() {
   return WholeDiskNames();
 }

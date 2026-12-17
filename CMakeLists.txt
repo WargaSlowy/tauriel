@@ -66,11 +66,13 @@ add_executable(tauriel
   src/dashboard/dashboard.cpp
   src/dashboard/dashboard_page.cpp
   src/dashboard/settings_page.cpp
+  src/dashboard/storage_page.cpp
   src/dashboard/system_info.cpp
   src/dashboard/chart.cpp
   include/apps_page.hpp
   include/dashboard_page.hpp
   include/settings_page.hpp
+  include/storage_page.hpp
   resources/theme.qrc
 )
 
@@ -95,11 +97,13 @@ add_executable(dashboard_probe
   src/dashboard/dashboard.cpp
   src/dashboard/dashboard_page.cpp
   src/dashboard/settings_page.cpp
+  src/dashboard/storage_page.cpp
   src/dashboard/chart.cpp
   src/dashboard/system_info.cpp
   include/apps_page.hpp
   include/dashboard_page.hpp
   include/settings_page.hpp
+  include/storage_page.hpp
   resources/theme.qrc
 )
 target_include_directories(dashboard_probe PRIVATE include)

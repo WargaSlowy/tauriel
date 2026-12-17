@@ -739,7 +739,64 @@ int main(int argc, char** argv) {
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   CHECK(setenv("PATH", kOldPath.c_str(), 1) == 0);
 
-  // Settings section: third nav entry, complete at the 800x600 floor.
+  // Storage section: nav entry between Apps and Settings, first section
+  // = all mounted filesystems (kernel mount table, distro-agnostic).
+  QPushButton* storage_btn = nullptr;
+  for (QPushButton* b : dash->findChildren<QPushButton*>()) {
+    if (b->text() == QStringLiteral("STORAGE")) {
+      storage_btn = b;
+    }
+  }
+  CHECK(storage_btn != nullptr);
+  storage_btn->click();
+  CHECK(stack->currentIndex() == 2);
+  CHECK(storage_btn->objectName() == QStringLiteral("navOn"));
+  CHECK(nav_dash->objectName() == QStringLiteral("navOff"));
+  {
+    auto* storage_page_w =
+        dash->findChild<QWidget*>(QStringLiteral("storagePage"));
+    CHECK(storage_page_w != nullptr);
+    auto* stor_title =
+        storage_page_w->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(stor_title != nullptr);
+    CHECK(stor_title->text() == QStringLiteral("ALL MOUNTED FILESYSTEMS"));
+    auto* stor_sub =
+        storage_page_w->findChild<QLabel*>(QStringLiteral("cardSub"));
+    CHECK(stor_sub != nullptr);
+    CHECK(stor_sub->text() == QStringLiteral("KERNEL MOUNT TABLE"));
+    auto* mount_table =
+        storage_page_w->findChild<QTableWidget*>(QStringLiteral("mountTable"));
+    CHECK(mount_table != nullptr);
+    CHECK(mount_table->columnCount() == 6);
+    const std::array kHeaders = {
+        QStringLiteral("DEVICE"), QStringLiteral("MOUNT POINT"),
+        QStringLiteral("TYPE"),   QStringLiteral("SIZE"),
+        QStringLiteral("USED"),   QStringLiteral("USE%"),
+    };
+    for (int c = 0; c < 6; ++c) {
+      CHECK(mount_table->horizontalHeaderItem(c)->text() ==
+            kHeaders[static_cast<std::size_t>(c)]);
+    }
+    CHECK(mount_table->rowCount() >= 1);
+    bool root_seen = false;
+    for (int r = 0; r < mount_table->rowCount(); ++r) {
+      const QString kMount = mount_table->item(r, 1)->text();
+      CHECK(!kMount.startsWith(QStringLiteral("/proc")));
+      CHECK(!kMount.startsWith(QStringLiteral("/sys")));
+      if (kMount == QStringLiteral("/")) {
+        root_seen = true;
+        CHECK(!mount_table->item(r, 2)->text().isEmpty());  // type
+        CHECK(!mount_table->item(r, 3)->text().isEmpty());  // size
+        CHECK(mount_table->item(r, 5)->text().endsWith(QStringLiteral("%")));
+      }
+    }
+    CHECK(root_seen);
+    if (argc > 3) {
+      dash->grab().save(QStringLiteral("/tmp/opencode/page-storage.png"));
+    }
+  }
+
+  // Settings section: fourth nav entry, complete at the 800x600 floor.
   QPushButton* settings_btn = nullptr;
   for (QPushButton* b : dash->findChildren<QPushButton*>()) {
     if (b->text() == QStringLiteral("SETTINGS")) {
@@ -748,7 +805,7 @@ int main(int argc, char** argv) {
   }
   CHECK(settings_btn != nullptr);
   settings_btn->click();
-  CHECK(stack->currentIndex() == 2);
+  CHECK(stack->currentIndex() == 3);
   CHECK(settings_btn->objectName() == QStringLiteral("navOn"));
   CHECK(nav_dash->objectName() == QStringLiteral("navOff"));
   CHECK(settings_btn->width() >= settings_btn->sizeHint().width());
@@ -779,24 +836,40 @@ int main(int argc, char** argv) {
     const char* apps_card;
     const char* filter;
     const char* apps_sub;
+    const char* nav_storage;
+    const char* storage_card;
   };
   const std::array kLangSamples = {
       LangSample{1, "PENGATURAN", "AKTIVITAS SISTEM", "PAKET TERPASANG",
-                 "FILTER PAKET…", "TIDAK ADA DATA PAKET"},
+                 "FILTER PAKET…", "TIDAK ADA DATA PAKET", "PENYIMPANAN",
+                 "SEMUA SISTEM BERKAS TERPASANG"},
       LangSample{4, "INSTELLINGEN", "SYSTEEMACTIVITEIT",
                  "GEÏNSTALLEERDE PAKKETTEN", "PAKKETTEN FILTEREN…",
-                 "GEEN PAKKETDATA"},
+                 "GEEN PAKKETDATA", "OPSLAG",
+                 "ALLE AANGEKOPPELDE BESTANDSSYSTEMEN"},
       LangSample{5, "CONFIGURACIÓN", "ACTIVIDAD DEL SISTEMA",
                  "PAQUETES INSTALADOS", "FILTRAR PAQUETES…",
-                 "SIN DATOS DE PAQUETES"},
+                 "SIN DATOS DE PAQUETES", "ALMACENAMIENTO",
+                 "TODOS LOS SISTEMAS DE ARCHIVOS MONTADOS"},
       LangSample{3, "PARAMÈTRES", "ACTIVITÉ SYSTÈME", "PAQUETS INSTALLÉS",
-                 "FILTRER LES PAQUETS…", "AUCUNE DONNÉE DE PAQUET"},
+                 "FILTRER LES PAQUETS…", "AUCUNE DONNÉE DE PAQUET", "STOCKAGE",
+                 "TOUS LES SYSTÈMES DE FICHIERS MONTÉS"},
       LangSample{2, "الإعدادات", "نشاط النظام", "الحزم المثبتة", "تصفية الحزم…",
-                 "لا توجد بيانات حزم"},
+                 "لا توجد بيانات حزم", "التخزين", "جميع أنظمة الملفات المثبتة"},
   };
   for (const LangSample& sample : kLangSamples) {
     lang_combo->setCurrentIndex(sample.index);
     CHECK(settings_btn->text() == QString::fromUtf8(sample.nav));
+    CHECK(storage_btn->text() == QString::fromUtf8(sample.nav_storage));
+    // Storage page: nav label and card title follow the language; the
+    // page itself is found fresh (Darkly reparents during nav animation).
+    auto* storage_page_l =
+        dash->findChild<QWidget*>(QStringLiteral("storagePage"));
+    CHECK(storage_page_l != nullptr);
+    auto* storage_title =
+        storage_page_l->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(storage_title != nullptr);
+    CHECK(storage_title->text() == QString::fromUtf8(sample.storage_card));
     // Scope to the page by objectName: the loaded Darkly style inserts a
     // TransitionWidget into the stack and reparents pages during nav
     // animations, so QObject child order is not stable (layout order is).
@@ -837,8 +910,11 @@ int main(int argc, char** argv) {
       QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection);
       CHECK(meta_label->text().contains(QStringLiteral("NOYAU")));
       dash->grab().save(QStringLiteral("/tmp/opencode/page-dashboard-fr.png"));
-      settings_btn->click();
+      storage_btn->click();
       CHECK(stack->currentIndex() == 2);
+      dash->grab().save(QStringLiteral("/tmp/opencode/page-storage-fr.png"));
+      settings_btn->click();
+      CHECK(stack->currentIndex() == 3);
     }
   }
   lang_combo->setCurrentIndex(0);
@@ -901,7 +977,7 @@ int main(int argc, char** argv) {
   auto* timer = dash->findChild<QTimer*>();
   CHECK(timer != nullptr);
   QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection);
-  CHECK(stack->currentIndex() == 2);
+  CHECK(stack->currentIndex() == 3);
   CHECK(lang_combo->count() == 6);
   nav_dash->click();  // back to the dashboard for any later grabs
   CHECK(stack->currentIndex() == 0);
