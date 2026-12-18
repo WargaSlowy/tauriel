@@ -11,11 +11,14 @@
 #include "card.hpp"
 #include "system_info.hpp"
 
+class QCompleter;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QStringListModel;
 class QTableWidget;
 class QThread;
+class QTimer;
 
 namespace tauriel {
 
@@ -45,6 +48,7 @@ class StoragePage : public QWidget {
   void ScanDirectories();
   void FinishScan(const DirectoryScanResult& result);
   void RenderScanStatus();
+  void UpdatePathCompletions();
 
   QTableWidget* mount_table_ = nullptr;
   Card card_;
@@ -52,6 +56,9 @@ class StoragePage : public QWidget {
   bool fitting_ = false;
 
   QLineEdit* dir_path_ = nullptr;
+  QCompleter* dir_completer_ = nullptr;
+  QStringListModel* dir_completion_model_ = nullptr;
+  QTimer* dir_completion_timer_ = nullptr;
   QPushButton* dir_scan_ = nullptr;
   QPushButton* dir_cancel_ = nullptr;
   QLabel* dir_status_ = nullptr;

@@ -6,7 +6,7 @@ A Linux system monitor dashboard, all black and white so it fits any desktop. It
 
 - **Dashboard**: system activity, resources, core heatmap, memory, storage, and network I/O, refreshed every 5 seconds.
 - **Apps**: every package you've got installed (distro auto-detected from `/etc/os-release`) with an uninstall button in the package detail, a btop-style process list (PID, user, CPU%, memory%, name), and a Startup Apps card to toggle, edit, or delete autostart entries.
-- **Storage**: all mounted filesystems read from `/proc/mounts` + `statvfs(2)` (works across distros, kernel pseudo filesystems filtered out) with live READ/WRITE throughput per device from `/proc/diskstats`; devices without block stats show `n/a`. A LARGEST DIRECTORIES card scans a folder on demand off the GUI thread and ranks its immediate subfolders by recursive disk usage, with cancel.
+- **Storage**: all mounted filesystems read from `/proc/mounts` + `statvfs(2)` (works across distros, kernel pseudo filesystems filtered out) with live READ/WRITE throughput per device from `/proc/diskstats`; devices without block stats show `n/a`. A LARGEST DIRECTORIES card scans a folder on demand off the GUI thread and ranks its immediate subfolders by recursive disk usage, with path autocomplete and cancel.
 - **Settings**: the UI language (English, Bahasa Indonesia, Arabic, French, Dutch, Spanish) and which disk the I/O numbers are read from, both saved across restarts. Picking a language retranslates the whole interface right away: dashboard, apps, storage, nav, dialogs. An About card at the bottom shows the app version (fed from CMake's `PROJECT_VERSION`), the Qt version and license, and the author credit.
 
 More optimizer tools are coming later.

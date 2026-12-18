@@ -9,6 +9,7 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
+#include <QCompleter>
 #include <QDialog>
 #include <QEvent>
 #include <QFile>
@@ -872,6 +873,49 @@ int main(int argc, char** argv) {
     CHECK(dir_table->isVisible());
     CHECK(dir_table->geometry().bottom() <=
           dir_table->parentWidget()->height());
+
+    // Path autocompletion suggests matching subdirectories (only dirs),
+    // case-insensitively, with a trailing slash to keep drilling down.
+    auto* dir_completer = dir_path->completer();
+    CHECK(dir_completer != nullptr);
+    const auto kWaitCompletions = [&]() {
+      for (int i = 0; i < 30; ++i) {
+        QCoreApplication::processEvents();
+        QThread::msleep(10);
+      }
+    };
+    const QString kAlphaPrefix =
+        QString::fromStdString((kScanRoot / "al").string());
+    dir_path->setText(kAlphaPrefix);
+    dir_path->textEdited(kAlphaPrefix);
+    kWaitCompletions();
+    CHECK(dir_completer->completionCount() == 1);
+    CHECK(dir_completer->currentCompletion() ==
+          QString::fromStdString((kScanRoot / "alpha").string()) +
+              QStringLiteral("/"));
+
+    const QString kUpperAlphaPrefix =
+        QString::fromStdString(kScanRoot.string()) + "/AL";
+    dir_path->setText(kUpperAlphaPrefix);
+    dir_path->textEdited(kUpperAlphaPrefix);
+    kWaitCompletions();
+    CHECK(dir_completer->completionCount() == 1);
+    CHECK(
+        dir_completer->currentCompletion().endsWith(QStringLiteral("/alpha/")));
+
+    const QString kRootPrefix =
+        QString::fromStdString(kScanRoot.string()) + "/";
+    dir_path->setText(kRootPrefix);
+    dir_path->textEdited(kRootPrefix);
+    kWaitCompletions();
+    CHECK(dir_completer->completionCount() == 2);
+
+    const QString kFilePrefix =
+        QString::fromStdString((kScanRoot / "root").string());
+    dir_path->setText(kFilePrefix);
+    dir_path->textEdited(kFilePrefix);
+    kWaitCompletions();
+    CHECK(dir_completer->completionCount() == 0);
 
     dir_path->setText(QString::fromStdString(kScanRoot.string()));
     dir_scan->click();
