@@ -33,7 +33,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake qt6-base-dev clang libgtest-dev
+          sudo apt-get install -y cmake qt6-base-dev clang libgtest-dev pkg-config libsystemd-dev
 
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
