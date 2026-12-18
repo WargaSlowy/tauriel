@@ -28,13 +28,17 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake qt6-base-dev clang libgtest-dev pkg-config libsystemd-dev
+          sudo apt-get install -y cmake qt6-base-dev clang clang-tidy libgtest-dev pkg-config libsystemd-dev
 
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAURIEL_STRICT=ON
 
       - name: Build
         run: cmake --build build -j$(nproc)
+
+      - name: Static analysis
+        if: matrix.cc == 'clang'
+        run: clang-tidy -p build src/main.cpp src/dashboard/*.cpp
 
       - name: Test
         run: ctest --test-dir build --output-on-failure

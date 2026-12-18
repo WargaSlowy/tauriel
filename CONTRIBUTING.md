@@ -58,5 +58,5 @@ Two tests run: `system_info_test` (assert-based unit tests) and `dashboard_probe
 
 - Keep PRs small and focused, one change per PR.
 - In the PR description, follow Rule 3: list the commands you ran, pass or fail for each, and any risks you know about.
-- CI runs the test suite on gcc and clang for every push and PR. Green before you ask for review.
+- CI runs the test suite on gcc and clang, clang-tidy on the clang build, and the compile-time translation table checks for every push and PR. Green before you ask for review.
 - No drive-by refactors in a PR that is fixing or adding one thing.

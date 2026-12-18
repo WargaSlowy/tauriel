@@ -6,6 +6,7 @@
 #include "i18n_table.hpp"
 
 #include <array>
+#include <cstdint>
 #include <cstring>
 
 namespace tauriel::i18n {
@@ -1921,6 +1922,102 @@ constexpr std::array kTableExtra = {
             },
     },
 };
+
+constexpr bool TableRowsWellFormed(const auto& table) {
+  for (const Entry& entry : table) {
+    if (entry.context == nullptr || entry.source == nullptr) {
+      return false;
+    }
+    for (const char* translation : entry.tr) {
+      if (translation == nullptr) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+constexpr std::uint64_t HashText(const char* text) {
+  std::uint64_t hash = 14695981039346656037ULL;
+  while (*text != '\0') {
+    hash ^= static_cast<unsigned char>(*text);
+    hash *= 1099511628211ULL;
+    ++text;
+  }
+  return hash;
+}
+
+template <std::size_t N>
+constexpr std::array<std::uint64_t, N> HashField(
+    const std::array<Entry, N>& table, bool use_context) {
+  std::array<std::uint64_t, N> hashes{};
+  for (std::size_t i = 0; i < N; ++i) {
+    hashes[i] = HashText(use_context ? table[i].context : table[i].source);
+  }
+  return hashes;
+}
+
+constexpr bool SameText(const char* left, const char* right) {
+  while (*left != '\0' && *left == *right) {
+    ++left;
+    ++right;
+  }
+  return *left == *right;
+}
+
+constexpr bool DuplicateRow(const Entry& left, const Entry& right,
+                            std::uint64_t left_context_hash,
+                            std::uint64_t left_source_hash,
+                            std::uint64_t right_context_hash,
+                            std::uint64_t right_source_hash) {
+  return left_context_hash == right_context_hash &&
+         left_source_hash == right_source_hash &&
+         SameText(left.context, right.context) &&
+         SameText(left.source, right.source);
+}
+
+template <std::size_t N>
+constexpr bool AllRowsUnique(const std::array<Entry, N>& table) {
+  const auto kContextHashes = HashField(table, true);
+  const auto kSourceHashes = HashField(table, false);
+  for (std::size_t i = 0; i < N; ++i) {
+    for (std::size_t j = i + 1; j < N; ++j) {
+      if (DuplicateRow(table[i], table[j], kContextHashes[i], kSourceHashes[i],
+                       kContextHashes[j], kSourceHashes[j])) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+template <std::size_t N, std::size_t M>
+constexpr bool NoRowsAcross(const std::array<Entry, N>& first,
+                            const std::array<Entry, M>& second) {
+  const auto kFirstContexts = HashField(first, true);
+  const auto kFirstSources = HashField(first, false);
+  const auto kSecondContexts = HashField(second, true);
+  const auto kSecondSources = HashField(second, false);
+  for (std::size_t i = 0; i < N; ++i) {
+    for (std::size_t j = 0; j < M; ++j) {
+      if (DuplicateRow(first[i], second[j], kFirstContexts[i], kFirstSources[i],
+                       kSecondContexts[j], kSecondSources[j])) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+static_assert(TableRowsWellFormed(kTable),
+              "translation table row has a null field");
+static_assert(TableRowsWellFormed(kTableExtra),
+              "extra translation table row has a null field");
+static_assert(AllRowsUnique(kTable), "duplicate translation row in kTable");
+static_assert(AllRowsUnique(kTableExtra),
+              "duplicate translation row in kTableExtra");
+static_assert(NoRowsAcross(kTable, kTableExtra),
+              "translation row duplicated across kTable and kTableExtra");
 
 int LangIndex(const QString& code) {
   static constexpr std::array kCodes{

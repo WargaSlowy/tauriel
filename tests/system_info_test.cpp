@@ -332,6 +332,13 @@ TEST(Processes, DetailForSelfGoneAndKernelThread) {
   EXPECT_TRUE(found_self);
 }
 
+TEST(Processes, DetailForMissingPositivePidIsGone) {
+  const tauriel::ProcessDetail kGone = SystemInfo::GetProcessDetail(2147483647);
+  EXPECT_FALSE(kGone.exists);
+  EXPECT_FALSE(kGone.cmdline_readable);
+  EXPECT_TRUE(SystemInfo::GetChildren(2147483647).empty());
+}
+
 TEST(CpuStaticInfo, ParsesValuesAndSkipsColonTerminatedLines) {
   // A colon as the last character (seen on CI runners' cpuinfo) must be
   // skipped, never a substr() out_of_range crash.
@@ -365,6 +372,22 @@ TEST(CpuStaticInfo, ZeroCoresWhenNoProcessorLines) {
   const tauriel::CpuStaticInfo kInfo =
       SystemInfo::ParseCpuInfo("model name : Test CPU\n");
   EXPECT_EQ(kInfo.core_count, 0);
+}
+
+TEST(CpuStaticInfo, ArmFallbackKeysAndFirstWins) {
+  const tauriel::CpuStaticInfo kHardware = SystemInfo::ParseCpuInfo(
+      "processor\t: 0\n"
+      "Hardware\t: BCM2835\n"
+      "model name\t: Later Model\n");
+  EXPECT_EQ(kHardware.model, "BCM2835");
+  EXPECT_EQ(kHardware.core_count, 1);
+
+  const tauriel::CpuStaticInfo kProcessor = SystemInfo::ParseCpuInfo(
+      "Processor\t: ARMv7 Processor rev 4\n"
+      "processor\t: 0\n"
+      "processor\t: 1\n");
+  EXPECT_EQ(kProcessor.model, "ARMv7 Processor rev 4");
+  EXPECT_EQ(kProcessor.core_count, 2);
 }
 
 TEST(SystemReaders, ShellFromEnvOrNA) {
@@ -849,10 +872,40 @@ TEST(UninstallPackage, RejectsBadNames) {
   EXPECT_EQ(SystemInfo::UninstallCommandLine("foo; echo tauriel"), "");
 }
 
+TEST(UninstallCommandLine, ValidNameUsesDistroPrefix) {
+  const tauriel::DistroInfo kDistro = SystemInfo::GetDistro();
+  const std::string_view kPrefix =
+      SystemInfo::UninstallCommandPrefix(kDistro.package_tool);
+  ASSERT_FALSE(kPrefix.empty());
+  const std::string kExpected =
+      (geteuid() == 0 ? std::string{} : std::string{"pkexec "}) +
+      std::string{kPrefix} + " tauriel-pkg";
+  EXPECT_EQ(SystemInfo::UninstallCommandLine("tauriel-pkg"), kExpected);
+  EXPECT_TRUE(SystemInfo::UninstallCommandLine("").empty());
+  EXPECT_TRUE(SystemInfo::UninstallCommandLine("bad name").empty());
+}
+
 TEST(PackageDetail, RejectsInjectedName) {
   const tauriel::PackageDetail kDetail =
       SystemInfo::GetPackageDetail("foo; echo Name: injected");
   EXPECT_TRUE(kDetail.name.empty());  // guard held, nothing ran
+}
+
+TEST(PackageDetail, LiveParsesInstalledPackageAndMissing) {
+  const std::vector<tauriel::PackageInfo> kPkgs =
+      SystemInfo::GetInstalledPackages();
+  ASSERT_FALSE(kPkgs.empty());
+  const std::string kName = kPkgs.front().name;
+  const tauriel::PackageDetail kDetail = SystemInfo::GetPackageDetail(kName);
+  EXPECT_EQ(kDetail.name, kName);
+  EXPECT_FALSE(kDetail.version.empty());
+  EXPECT_FALSE(kDetail.description.empty());
+
+  const tauriel::PackageDetail kMissing =
+      SystemInfo::GetPackageDetail("tauriel-no-such-package-xyz");
+  EXPECT_TRUE(kMissing.name.empty());
+  EXPECT_TRUE(kMissing.version.empty());
+  EXPECT_TRUE(kMissing.description.empty());
 }
 
 TEST(UninstallPackage, CommandOutcomePropagates) {
@@ -922,6 +975,14 @@ TEST(DiskstatsParser, ParsesCountersAndRejectsGarbage) {
   EXPECT_FALSE(SystemInfo::ParseDiskstatsLine("", "sda").has_value());
 }
 
+TEST(DiskstatsParser, ListContainsEveryWholeDisk) {
+  const auto kCounters = SystemInfo::ListDiskCounters();
+  ASSERT_FALSE(kCounters.empty());
+  for (const std::string& disk : SystemInfo::ListWholeDisks()) {
+    EXPECT_TRUE(kCounters.contains(disk)) << disk;
+  }
+}
+
 TEST(LargeDirectories, SortsImmediateSubdirsAndAggregatesRecursive) {
   const std::string kRoot = MakeTempRoot();
   ASSERT_FALSE(kRoot.empty());
@@ -968,6 +1029,42 @@ TEST(LargeDirectories, UnreadableAndCancelled) {
       SystemInfo::ScanLargestDirectories(kRoot, 10, &cancel);
   EXPECT_TRUE(kCancelled.cancelled);
   EXPECT_TRUE(kCancelled.directories.empty());
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(LargeDirectories, FileRootAndPreCancelled) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  const std::string kFile = kRoot + "/file.txt";
+  WriteTextFile(kFile, "x");
+
+  const tauriel::DirectoryScanResult kNotDir =
+      SystemInfo::ScanLargestDirectories(kFile);
+  EXPECT_FALSE(kNotDir.readable);
+  EXPECT_NE(kNotDir.error.find("is not a directory"), std::string::npos);
+
+  std::atomic_bool cancel{true};
+  const tauriel::DirectoryScanResult kCancelled =
+      SystemInfo::ScanLargestDirectories(kRoot, 10, &cancel);
+  EXPECT_TRUE(kCancelled.cancelled);
+  EXPECT_TRUE(kCancelled.directories.empty());
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(LargeDirectories, TiesSortByPathAndZeroLimitKeepsAll) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  std::filesystem::create_directories(kRoot + "/zeta");
+  std::filesystem::create_directories(kRoot + "/alpha");
+  WriteTextFile(kRoot + "/zeta/a.bin", std::string(4096, 'z'));
+  WriteTextFile(kRoot + "/alpha/a.bin", std::string(4096, 'a'));
+
+  const tauriel::DirectoryScanResult kAll =
+      SystemInfo::ScanLargestDirectories(kRoot, 0);
+  ASSERT_EQ(kAll.directories.size(), 2U);
+  EXPECT_EQ(kAll.directories[0].path, kRoot + "/alpha");
+  EXPECT_EQ(kAll.directories[1].path, kRoot + "/zeta");
+  EXPECT_EQ(kAll.total_files, 2U);
   std::filesystem::remove_all(kRoot);
 }
 
@@ -1033,6 +1130,18 @@ TEST(DiskInfo, FeatureList) {
   EXPECT_EQ(SystemInfo::FormatDiskFeatures("sata", true, false, false),
             "SATA · TRIM");
   EXPECT_EQ(SystemInfo::FormatDiskFeatures("", false, false, false), "");
+  EXPECT_EQ(SystemInfo::FormatDiskFeatures("usb", false, true, false),
+            "USB · WRITE CACHE");
+  EXPECT_EQ(SystemInfo::FormatDiskFeatures("", false, false, true), "HMB");
+}
+
+TEST(DiskInfo, MoreStandardClassifications) {
+  EXPECT_EQ(SystemInfo::DiskStandard("virtio_blk", ""), "VirtIO");
+  EXPECT_EQ(SystemInfo::DiskStandard("ata_piix", ""), "ATA");
+  EXPECT_EQ(SystemInfo::DiskStandard("sr", ""), "SCSI");
+  EXPECT_EQ(SystemInfo::DiskStandard(
+                "sd", "/sys/devices/pci0000:00/ata1/host0/target0:0:0/0:0:0:0"),
+            "ATA");
 }
 
 TEST(DiskInfo, LiveReaderWellFormed) {
@@ -1053,6 +1162,23 @@ TEST(DiskInfo, LiveReaderWellFormed) {
     }
     EXPECT_EQ(field->find_first_not_of(" \t\r\n"), 0U) << *field;
     EXPECT_EQ(field->find_last_not_of(" \t\r\n"), field->size() - 1) << *field;
+  }
+}
+
+TEST(DiskInfo, UnknownDeviceYieldsEmptyInfoAndHealth) {
+  const tauriel::DiskInfo kInfo = SystemInfo::GetDiskInfo("tauriel-nope");
+  EXPECT_TRUE(kInfo.device.empty());
+  EXPECT_TRUE(kInfo.standard.empty());
+  EXPECT_TRUE(kInfo.features.empty());
+
+  const tauriel::DiskHealth kHealth = SystemInfo::GetDiskHealth("tauriel-nope");
+  EXPECT_FALSE(kHealth.available);
+  EXPECT_EQ(kHealth.status, "n/a");
+  EXPECT_TRUE(kHealth.kind.empty());
+
+  const std::vector<std::string> kDisks = SystemInfo::ListWholeDisks();
+  if (!kDisks.empty()) {
+    EXPECT_EQ(SystemInfo::GetDiskInfo(kDisks.front()).device, kDisks.front());
   }
 }
 
@@ -1176,6 +1302,36 @@ TEST(DiskHealth, UdisksAtaMapping) {
   EXPECT_EQ(status(false, 2, 0), "CAUTION");
   EXPECT_EQ(status(false, 0, 4), "CAUTION");
   EXPECT_EQ(status(false, -1, -1), "GOOD");
+}
+
+TEST(DiskHealth, UdisksBoundaryMapping) {
+  const tauriel::DiskHealth kNvmeCaution =
+      SystemInfo::ParseUdisksSmart({"unknown_warning"}, 273, 10, 10, 0, 0, 0);
+  EXPECT_EQ(kNvmeCaution.temperature_c, 0);
+  EXPECT_EQ(kNvmeCaution.status, "CAUTION");
+
+  const tauriel::DiskHealth kGood =
+      SystemInfo::ParseUdisksSmart({}, 274, 11, 10, 99, 0, 0);
+  EXPECT_EQ(kGood.temperature_c, 1);
+  EXPECT_EQ(kGood.status, "GOOD");
+
+  const tauriel::DiskHealth kClamped =
+      SystemInfo::ParseUdisksSmart({}, 300, 10, 10, 250, 0, 0);
+  EXPECT_EQ(kClamped.percent_used, 100);
+  EXPECT_EQ(kClamped.status, "CAUTION");
+
+  const tauriel::DiskHealth kAta =
+      SystemInfo::ParseUdisksAtaSmart(true, 1, false, 0, -1, 310.15, 3599);
+  EXPECT_TRUE(kAta.available);
+  EXPECT_EQ(kAta.temperature_c, 37);
+  EXPECT_EQ(kAta.power_on_hours, 0U);
+  EXPECT_EQ(kAta.media_errors, 0U);
+  EXPECT_EQ(kAta.status, "GOOD");
+
+  const tauriel::DiskHealth kCold =
+      SystemInfo::ParseUdisksAtaSmart(true, 1, false, 0, 0, 0.0, 3600 * 5);
+  EXPECT_EQ(kCold.temperature_c, 0);
+  EXPECT_EQ(kCold.power_on_hours, 5U);
 }
 
 TEST(MountedFilesystems, RootPresentAndPseudoFiltered) {

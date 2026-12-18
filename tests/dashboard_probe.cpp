@@ -39,6 +39,7 @@
 #include "chart.hpp"
 #include "config.hpp"
 #include "dashboard.hpp"
+#include "i18n_table.hpp"
 #include "storage_page.hpp"
 #include "system_info.hpp"
 
@@ -268,6 +269,23 @@ int main(int argc, char** argv) {
   CHECK(net_chart != nullptr);
   CHECK(!net_chart->BadgeText().contains(QLatin1Char('%')));
   CHECK(net_chart->BadgeText().contains(QStringLiteral("MB/s")));
+
+  // Direct chart accessor edges: min size, suffix badge, cell geometry.
+  tauriel::AreaChart accessor_chart;
+  accessor_chart.SetMinHeight(64);
+  CHECK(accessor_chart.minimumSizeHint() == QSize(160, 64));
+  accessor_chart.SetSeries({1.0, 2.5});
+  accessor_chart.SetBadgeSuffix(QStringLiteral(" MB/s"));
+  CHECK(accessor_chart.BadgeText() == QStringLiteral("2.5 MB/s"));
+  tauriel::HeatmapGrid heat;
+  CHECK(heat.sizeHint() == QSize(200, 14));
+  heat.SetCellSize(10, 2);
+  heat.SetCells({{0.5, 0.5}, {-1.0, 0.5}});
+  CHECK(heat.sizeHint() == QSize(22, 22));
+  tauriel::DonutChart donut;
+  CHECK(donut.minimumSizeHint() == QSize(120, 120));
+  donut.SetMinSide(80);
+  CHECK(donut.minimumSizeHint() == QSize(80, 80));
   if (argc > 4) {
     dash->grab().save(QString::fromLocal8Bit(argv[4]));
   }
@@ -682,6 +700,23 @@ int main(int argc, char** argv) {
   // Language pipeline: translations must come from the compiled-in
   // table with no resource files, and an unknown code must fail loudly
   // instead of pretending.
+  CHECK(tauriel::i18n::KnownCode(QStringLiteral("fr")));
+  CHECK(tauriel::i18n::KnownCode(QStringLiteral("id")));
+  CHECK(!tauriel::i18n::KnownCode(QStringLiteral("en")));
+  CHECK(!tauriel::i18n::KnownCode(QStringLiteral("zz")));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::AppsPage",
+                              "ARCHITECTURE") == QStringLiteral("ARSITEKTUR"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::AppsPage",
+                              "ARCHITECTURE") ==
+        QStringLiteral("ARCHITECTURE"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::Dashboard",
+                              "STORAGE") == QStringLiteral("PENYIMPANAN"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("zz"), "tauriel::AppsPage",
+                              "ARCHITECTURE")
+            .isNull());
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::AppsPage",
+                              "NO SUCH STRING")
+            .isNull());
   CHECK(tauriel::ApplyLanguage(QStringLiteral("fr")));
   CHECK(QGuiApplication::layoutDirection() == Qt::LeftToRight);
   CHECK(tauriel::ApplyLanguage(QStringLiteral("ar")));
