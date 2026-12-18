@@ -1117,6 +1117,35 @@ TEST(DiskHealth, LiveReaderConsistent) {
   EXPECT_LE(kHealth.available_spare, 100);
 }
 
+TEST(DiskHealth, UdisksMapping) {
+  const tauriel::DiskHealth kGood =
+      SystemInfo::ParseUdisksSmart({}, 311, 100, 10, 8, 11930, 0);
+  EXPECT_TRUE(kGood.available);
+  EXPECT_EQ(kGood.status, "GOOD");
+  EXPECT_EQ(kGood.temperature_c, 38);
+  EXPECT_EQ(kGood.available_spare, 100);
+  EXPECT_EQ(kGood.spare_threshold, 10);
+  EXPECT_EQ(kGood.percent_used, 8);
+  EXPECT_EQ(kGood.power_on_hours, 11930U);
+  EXPECT_EQ(kGood.media_errors, 0U);
+
+  const auto status = [](std::vector<std::string> warnings, int spare,
+                         int threshold, int used, std::uint64_t media) {
+    return SystemInfo::ParseUdisksSmart(std::move(warnings), 311, spare,
+                                        threshold, used, 1, media)
+        .status;
+  };
+  EXPECT_EQ(status({"spare"}, 5, 10, 8, 0), "CAUTION");
+  EXPECT_EQ(status({"temperature"}, 100, 10, 8, 0), "CAUTION");
+  EXPECT_EQ(status({"degraded"}, 100, 10, 8, 0), "BAD");
+  EXPECT_EQ(status({"readonly"}, 100, 10, 8, 0), "BAD");
+  EXPECT_EQ(status({"volatile_mem"}, 100, 10, 8, 0), "BAD");
+  EXPECT_EQ(status({"pmr_readonly"}, 100, 10, 8, 0), "BAD");
+  EXPECT_EQ(status({}, 100, 10, 100, 0), "CAUTION");
+  EXPECT_EQ(status({}, 100, 10, 8, 2), "CAUTION");
+  EXPECT_EQ(status({}, 5, 10, 8, 0), "CAUTION");
+}
+
 TEST(MountedFilesystems, RootPresentAndPseudoFiltered) {
   const std::vector<tauriel::MountedFilesystem> kMounts =
       SystemInfo::ListMountedFilesystems();

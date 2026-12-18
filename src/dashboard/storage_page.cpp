@@ -312,19 +312,22 @@ void StoragePage::RenderTemperatures() {
   health_layout->setSpacing(2);
   auto* health_title = new QLabel(tr("HEALTH").toUpper(), health_tile);
   health_title->setObjectName(QStringLiteral("diskHealthTitle"));
-  const QString kHealthValue = disk_health_.available
-                                   ? QString::fromStdString(disk_health_.status)
-                                   : QStringLiteral("n/a");
-  auto* health_value = new QLabel(kHealthValue, health_tile);
-  health_value->setObjectName(QStringLiteral("diskHealthValue"));
+  QString health_text = QStringLiteral("n/a");
   QString health_key = QStringLiteral("na");
-  if (disk_health_.status == "GOOD") {
-    health_key = QStringLiteral("good");
-  } else if (disk_health_.status == "CAUTION") {
-    health_key = QStringLiteral("caution");
-  } else if (disk_health_.status == "BAD") {
-    health_key = QStringLiteral("bad");
+  if (disk_health_.available) {
+    if (disk_health_.status == "GOOD") {
+      health_text = tr("GOOD");
+      health_key = QStringLiteral("good");
+    } else if (disk_health_.status == "CAUTION") {
+      health_text = tr("CAUTION");
+      health_key = QStringLiteral("caution");
+    } else if (disk_health_.status == "BAD") {
+      health_text = tr("BAD");
+      health_key = QStringLiteral("bad");
+    }
   }
+  auto* health_value = new QLabel(health_text, health_tile);
+  health_value->setObjectName(QStringLiteral("diskHealthValue"));
   health_value->setProperty("healthStatus", health_key);
   const QString kHealthLabel = disk_health_.available
                                    ? QStringLiteral("%1% %2")

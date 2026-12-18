@@ -311,6 +311,14 @@ class SystemInfo {
   // NVMe SMART/health log via the kernel admin passthrough ioctl. Pure
   // parser for a 512-byte log page; reader picks the whole disk by default.
   static DiskHealth ParseNvmeSmartLog(std::string_view log);
+  // Pure mapping from UDisks2 NVMe.Controller properties. Warnings are the
+  // SmartCriticalWarning strings ("spare", "degraded", ...).
+  static DiskHealth ParseUdisksSmart(const std::vector<std::string>& warnings,
+                                     int temperature_kelvin,
+                                     int available_spare, int spare_threshold,
+                                     int percent_used,
+                                     std::uint64_t power_on_hours,
+                                     std::uint64_t media_errors);
   static DiskHealth GetDiskHealth(const std::string& device = "");
   static std::vector<double> GetPerCoreFrequency();
   static ThrottlingInfo GetThrottling();

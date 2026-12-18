@@ -1886,6 +1886,42 @@ constexpr std::array kTableExtra = {
     },
     Entry{
         .context = "tauriel::StoragePage",
+        .source = "GOOD",
+        .tr =
+            {
+                "BAIK",
+                "جيد",
+                "BON",
+                "GOED",
+                "BUENO",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "CAUTION",
+        .tr =
+            {
+                "HATI-HATI",
+                "تحذير",
+                "ATTENTION",
+                "LET OP",
+                "PRECAUCIÓN",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "BAD",
+        .tr =
+            {
+                "BURUK",
+                "سيئ",
+                "MAUVAIS",
+                "SLECHT",
+                "MALO",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
         .source = "HEALTH",
         .tr =
             {

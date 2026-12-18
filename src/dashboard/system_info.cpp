@@ -9,6 +9,7 @@
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <systemd/sd-bus.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -23,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <system_error>
 #include <unordered_map>
@@ -1253,8 +1255,9 @@ std::string NvmeControllerForDisk(const std::string& disk) {
   return disk.substr(0, kPos);
 }
 
-// ponytail: SMART ioctl runs on the GUI thread each refresh with a 1s
-// timeout. Move it to the scan worker if a slow controller ever stalls the UI.
+// ponytail: SMART reads run on the GUI thread each refresh with a 1.5s
+// timeout. Move them to a worker if a slow controller or bus ever stalls
+// the UI.
 std::optional<std::string> ReadNvmeSmartLog(const std::string& disk) {
   const std::string kController = NvmeControllerForDisk(disk);
   if (kController.empty()) {
@@ -1284,6 +1287,202 @@ std::optional<std::string> ReadNvmeSmartLog(const std::string& disk) {
     }
   }
   return std::nullopt;
+}
+
+struct SdBusDeleter {
+  void operator()(sd_bus* bus) const { sd_bus_flush_close_unref(bus); }
+};
+
+struct SdMessageDeleter {
+  void operator()(sd_bus_message* message) const {
+    sd_bus_message_unref(message);
+  }
+};
+
+struct SdError {
+  sd_bus_error value{};
+  SdError() = default;
+  SdError(const SdError&) = delete;
+  SdError& operator=(const SdError&) = delete;
+  ~SdError() { sd_bus_error_free(&value); }
+  sd_bus_error* Out() {
+    sd_bus_error_free(&value);
+    value = {};
+    return &value;
+  }
+};
+
+using SdBusPtr = std::unique_ptr<sd_bus, SdBusDeleter>;
+using SdMessagePtr = std::unique_ptr<sd_bus_message, SdMessageDeleter>;
+
+std::optional<std::string> SdBusObjectPathProperty(sd_bus* bus,
+                                                   const std::string& path,
+                                                   const char* interface,
+                                                   const char* name) {
+  SdError error;
+  sd_bus_message* raw = nullptr;
+  if (sd_bus_get_property(bus, "org.freedesktop.UDisks2", path.c_str(),
+                          interface, name, error.Out(), &raw, "o") < 0) {
+    return std::nullopt;
+  }
+  SdMessagePtr reply(raw);
+  const char* value = nullptr;
+  if (sd_bus_message_read(reply.get(), "o", &value) < 0 || value == nullptr) {
+    return std::nullopt;
+  }
+  return std::string(value);
+}
+
+template <typename T>
+std::optional<T> SdBusTrivialProperty(sd_bus* bus, const std::string& path,
+                                      const char* interface, const char* name,
+                                      char type) {
+  T value{};
+  SdError error;
+  if (sd_bus_get_property_trivial(bus, "org.freedesktop.UDisks2", path.c_str(),
+                                  interface, name, error.Out(), type,
+                                  &value) < 0) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+std::optional<std::vector<std::string>> SdBusWarningsProperty(
+    sd_bus* bus, const std::string& path) {
+  SdError error;
+  char** raw = nullptr;
+  if (sd_bus_get_property_strv(bus, "org.freedesktop.UDisks2", path.c_str(),
+                               "org.freedesktop.UDisks2.NVMe.Controller",
+                               "SmartCriticalWarning", error.Out(), &raw) < 0) {
+    return std::nullopt;
+  }
+  std::vector<std::string> warnings;
+  if (raw != nullptr) {
+    for (char** item = raw; *item != nullptr; ++item) {
+      warnings.emplace_back(*item);
+      free(*item);
+    }
+    free(static_cast<void*>(raw));
+  }
+  return warnings;
+}
+
+bool ReadUdisksAttribute(sd_bus_message* reply, const char* key,
+                         int& available_spare, int& spare_threshold,
+                         int& percent_used, std::uint64_t& media_errors,
+                         bool& saw_percent_used) {
+  char type = 0;
+  const char* contents = nullptr;
+  if (sd_bus_message_peek_type(reply, &type, &contents) < 0) {
+    return false;
+  }
+  if (std::strcmp(key, "avail_spare") == 0 && type == 'y') {
+    std::uint8_t value = 0;
+    if (sd_bus_message_read(reply, "y", &value) < 0) {
+      return false;
+    }
+    available_spare = value;
+    return true;
+  }
+  if (std::strcmp(key, "spare_thresh") == 0 && type == 'y') {
+    std::uint8_t value = 0;
+    if (sd_bus_message_read(reply, "y", &value) < 0) {
+      return false;
+    }
+    spare_threshold = value;
+    return true;
+  }
+  if (std::strcmp(key, "percent_used") == 0 && type == 'y') {
+    std::uint8_t value = 0;
+    if (sd_bus_message_read(reply, "y", &value) < 0) {
+      return false;
+    }
+    percent_used = value;
+    saw_percent_used = true;
+    return true;
+  }
+  if (std::strcmp(key, "media_errors") == 0 && type == 't') {
+    std::uint64_t value = 0;
+    if (sd_bus_message_read(reply, "t", &value) < 0) {
+      return false;
+    }
+    media_errors = value;
+    return true;
+  }
+  return sd_bus_message_skip(reply, nullptr) >= 0;
+}
+
+bool ParseUdisksAttributesMessage(sd_bus_message* reply, int& available_spare,
+                                  int& spare_threshold, int& percent_used,
+                                  std::uint64_t& media_errors) {
+  bool saw_percent_used = false;
+  if (sd_bus_message_enter_container(reply, 'a', "{sv}") < 0) {
+    return false;
+  }
+  int rc = 0;
+  while ((rc = sd_bus_message_enter_container(reply, 'e', "sv")) > 0) {
+    const char* key = nullptr;
+    if (sd_bus_message_read(reply, "s", &key) < 0 ||
+        sd_bus_message_enter_container(reply, 'v', nullptr) < 0 ||
+        !ReadUdisksAttribute(reply, key, available_spare, spare_threshold,
+                             percent_used, media_errors, saw_percent_used) ||
+        sd_bus_message_exit_container(reply) < 0 ||
+        sd_bus_message_exit_container(reply) < 0) {
+      return false;
+    }
+  }
+  if (rc < 0 || sd_bus_message_exit_container(reply) < 0) {
+    return false;
+  }
+  return saw_percent_used;
+}
+
+std::optional<DiskHealth> ReadUdisksHealth(const std::string& disk) {
+  sd_bus* raw_bus = nullptr;
+  if (sd_bus_open_system(&raw_bus) < 0) {
+    return std::nullopt;
+  }
+  SdBusPtr bus(raw_bus);
+  sd_bus_set_method_call_timeout(bus.get(), 1500ULL * 1000ULL);
+
+  const std::string kBlockPath =
+      "/org/freedesktop/UDisks2/block_devices/" + disk;
+  const auto kDrivePath = SdBusObjectPathProperty(
+      bus.get(), kBlockPath, "org.freedesktop.UDisks2.Block", "Drive");
+  if (!kDrivePath || kDrivePath->empty()) {
+    return std::nullopt;
+  }
+  SdError error;
+  sd_bus_message* raw_reply = nullptr;
+  if (sd_bus_call_method(
+          bus.get(), "org.freedesktop.UDisks2", kDrivePath->c_str(),
+          "org.freedesktop.UDisks2.NVMe.Controller", "SmartGetAttributes",
+          error.Out(), &raw_reply, "a{sv}", 0) < 0) {
+    return std::nullopt;
+  }
+  SdMessagePtr reply(raw_reply);
+  int available_spare = 0;
+  int spare_threshold = 0;
+  int percent_used = 0;
+  std::uint64_t media_errors = 0;
+  if (!ParseUdisksAttributesMessage(reply.get(), available_spare,
+                                    spare_threshold, percent_used,
+                                    media_errors)) {
+    return std::nullopt;
+  }
+  const auto kWarnings = SdBusWarningsProperty(bus.get(), *kDrivePath);
+  if (!kWarnings) {
+    return std::nullopt;
+  }
+  const auto kTemperature = SdBusTrivialProperty<std::uint16_t>(
+      bus.get(), *kDrivePath, "org.freedesktop.UDisks2.NVMe.Controller",
+      "SmartTemperature", 'q');
+  const auto kHours = SdBusTrivialProperty<std::uint64_t>(
+      bus.get(), *kDrivePath, "org.freedesktop.UDisks2.NVMe.Controller",
+      "SmartPowerOnHours", 't');
+  return SystemInfo::ParseUdisksSmart(
+      *kWarnings, kTemperature.value_or(0), available_spare, spare_threshold,
+      percent_used, kHours.value_or(0), media_errors);
 }
 
 }  // namespace
@@ -1316,6 +1515,40 @@ DiskHealth SystemInfo::ParseNvmeSmartLog(std::string_view log) {
   return health;
 }
 
+DiskHealth SystemInfo::ParseUdisksSmart(
+    const std::vector<std::string>& warnings, int temperature_kelvin,
+    int available_spare, int spare_threshold, int percent_used,
+    std::uint64_t power_on_hours, std::uint64_t media_errors) {
+  DiskHealth health;
+  health.available = true;
+  health.temperature_c =
+      temperature_kelvin > 273 ? temperature_kelvin - 273 : 0;
+  health.available_spare = available_spare;
+  health.spare_threshold = spare_threshold;
+  health.percent_used = std::min(percent_used, 100);
+  health.power_on_hours = power_on_hours;
+  health.media_errors = media_errors;
+  bool bad = false;
+  bool caution = false;
+  for (const std::string& warning : warnings) {
+    if (warning == "degraded" || warning == "readonly" ||
+        warning == "volatile_mem" || warning == "pmr_readonly") {
+      bad = true;
+    } else if (!warning.empty()) {
+      caution = true;
+    }
+  }
+  if (bad) {
+    health.status = "BAD";
+  } else if (caution || health.percent_used >= 100 || health.media_errors > 0 ||
+             health.available_spare <= health.spare_threshold) {
+    health.status = "CAUTION";
+  } else {
+    health.status = "GOOD";
+  }
+  return health;
+}
+
 DiskHealth SystemInfo::GetDiskHealth(const std::string& device) {
   const std::vector<std::string> kDisks = WholeDiskNames();
   std::string disk = TrimStr(device);
@@ -1328,10 +1561,14 @@ DiskHealth SystemInfo::GetDiskHealth(const std::string& device) {
     return {};
   }
   const auto kLog = ReadNvmeSmartLog(disk);
-  if (!kLog) {
-    return {};
+  if (kLog) {
+    return ParseNvmeSmartLog(*kLog);
   }
-  return ParseNvmeSmartLog(*kLog);
+  const auto kUdisks = ReadUdisksHealth(disk);
+  if (kUdisks) {
+    return *kUdisks;
+  }
+  return {};
 }
 
 std::vector<double> SystemInfo::GetPerCoreFrequency() {

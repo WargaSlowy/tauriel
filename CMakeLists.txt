@@ -55,6 +55,8 @@ endif()
 
 add_compile_definitions(_GLIBCXX_ASSERTIONS)
 
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 find_package(GTest REQUIRED)
 
@@ -77,7 +79,7 @@ add_executable(tauriel
 )
 
 target_include_directories(tauriel PRIVATE include)
-target_link_libraries(tauriel PRIVATE Qt6::Widgets)
+target_link_libraries(tauriel PRIVATE Qt6::Widgets PkgConfig::SYSTEMD)
 target_compile_definitions(tauriel PRIVATE
   TAURIEL_VERSION="${PROJECT_VERSION}")
 
@@ -86,7 +88,7 @@ add_executable(system_info_test tests/system_info_test.cpp
   src/dashboard/system_info.cpp
 )
 target_include_directories(system_info_test PRIVATE include)
-target_link_libraries(system_info_test PRIVATE GTest::gtest_main)
+target_link_libraries(system_info_test PRIVATE GTest::gtest_main PkgConfig::SYSTEMD)
 add_test(NAME system_info_test COMMAND system_info_test)
 
 add_executable(dashboard_probe
@@ -107,7 +109,7 @@ add_executable(dashboard_probe
   resources/theme.qrc
 )
 target_include_directories(dashboard_probe PRIVATE include)
-target_link_libraries(dashboard_probe PRIVATE Qt6::Widgets)
+target_link_libraries(dashboard_probe PRIVATE Qt6::Widgets PkgConfig::SYSTEMD)
 target_compile_definitions(dashboard_probe PRIVATE
   TAURIEL_VERSION="${PROJECT_VERSION}")
 add_test(NAME dashboard_probe COMMAND dashboard_probe)
