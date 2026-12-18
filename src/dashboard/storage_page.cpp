@@ -1,5 +1,6 @@
 #include "storage_page.hpp"
 
+#include <QCompleter>
 #include <QDir>
 #include <QEvent>
 #include <QHBoxLayout>
@@ -8,8 +9,10 @@
 #include <QLineEdit>
 #include <QMetaObject>
 #include <QPushButton>
+#include <QStringListModel>
 #include <QTableWidget>
 #include <QThread>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <array>
@@ -106,6 +109,14 @@ StoragePage::StoragePage(QWidget* parent) : QWidget(parent) {
   dir_path_->setObjectName(QStringLiteral("dirScanPath"));
   dir_path_->setText(QDir::homePath());
   dir_path_->setPlaceholderText(tr("folder to scan"));
+  dir_completion_model_ = new QStringListModel(this);
+  dir_completer_ = new QCompleter(dir_completion_model_, this);
+  dir_completer_->setCaseSensitivity(Qt::CaseInsensitive);
+  dir_completer_->setCompletionMode(QCompleter::PopupCompletion);
+  dir_path_->setCompleter(dir_completer_);
+  dir_completion_timer_ = new QTimer(this);
+  dir_completion_timer_->setSingleShot(true);
+  dir_completion_timer_->setInterval(120);
   dir_scan_ = new QPushButton(tr("SCAN"));
   dir_scan_->setObjectName(QStringLiteral("dirScanButton"));
   dir_scan_->setCursor(Qt::PointingHandCursor);
@@ -147,6 +158,10 @@ StoragePage::StoragePage(QWidget* parent) : QWidget(parent) {
     scan_cancel_.store(true);
     dir_cancel_->setEnabled(false);
   });
+  connect(dir_path_, &QLineEdit::textEdited, this,
+          [this](const QString&) { dir_completion_timer_->start(); });
+  connect(dir_completion_timer_, &QTimer::timeout, this,
+          &StoragePage::UpdatePathCompletions);
   Refresh();
 }
 
@@ -218,6 +233,41 @@ void StoragePage::FinishScan(const DirectoryScanResult& result) {
     }
   }
   RenderScanStatus();
+}
+
+void StoragePage::UpdatePathCompletions() {
+  const QString kText = dir_path_->text();
+  QStringList candidates;
+  if (kText.startsWith('/')) {
+    const qsizetype kSlash = kText.lastIndexOf('/');
+    const QString kDirPart =
+        kSlash == 0 ? QStringLiteral("/") : kText.left(kSlash);
+    const QString kNamePrefix = kText.mid(kSlash + 1);
+    QDir::Filters filters = QDir::Dirs | QDir::NoDotAndDotDot;
+    if (kNamePrefix.startsWith('.')) {
+      filters |= QDir::Hidden;
+    }
+    const QFileInfoList kEntries =
+        QDir(kDirPart).entryInfoList(filters, QDir::Name | QDir::IgnoreCase);
+    const QString kBase = kDirPart.endsWith('/') ? kDirPart : kDirPart + '/';
+    constexpr qsizetype kMaxSuggestions = 100;
+    for (const QFileInfo& info : kEntries) {
+      if (!info.isDir() ||
+          !info.fileName().startsWith(kNamePrefix, Qt::CaseInsensitive)) {
+        continue;
+      }
+      candidates.append(kBase + info.fileName() + '/');
+      if (candidates.size() >= kMaxSuggestions) {
+        break;
+      }
+    }
+  }
+  dir_completion_model_->setStringList(candidates);
+  dir_completer_->setCompletionPrefix(QString());
+  dir_completer_->setCompletionPrefix(kText);
+  if (!candidates.isEmpty()) {
+    dir_completer_->complete();
+  }
 }
 
 void StoragePage::RenderScanStatus() {
