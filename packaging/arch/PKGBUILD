@@ -5,7 +5,7 @@ pkgdesc='Linux system monitor dashboard'
 arch=('x86_64')
 url='https://github.com/WargaSlowy/tauriel'
 license=('MIT')
-depends=('qt6-base')
+depends=('qt6-base' 'systemd-libs')
 source=()
 
 build() {
