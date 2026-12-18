@@ -299,6 +299,18 @@ void StoragePage::UpdatePathCompletions() {
   }
 }
 
+QString StoragePage::HealthDetail(const DiskHealth& health) {
+  if (!health.available) {
+    return tr("NOT AVAILABLE").toUpper();
+  }
+  if (health.kind == "ata") {
+    return QStringLiteral("SMART");
+  }
+  return QStringLiteral("%1% %2")
+      .arg(100 - health.percent_used)
+      .arg(tr("LEFT").toUpper());
+}
+
 void StoragePage::RenderTemperatures() {
   while (QLayoutItem* item = temp_grid_layout_->takeAt(0)) {
     delete item->widget();
@@ -329,11 +341,7 @@ void StoragePage::RenderTemperatures() {
   auto* health_value = new QLabel(health_text, health_tile);
   health_value->setObjectName(QStringLiteral("diskHealthValue"));
   health_value->setProperty("healthStatus", health_key);
-  const QString kHealthLabel = disk_health_.available
-                                   ? QStringLiteral("%1% %2")
-                                         .arg(100 - disk_health_.percent_used)
-                                         .arg(tr("LEFT").toUpper())
-                                   : tr("NOT AVAILABLE").toUpper();
+  const QString kHealthLabel = HealthDetail(disk_health_);
   auto* health_label = new QLabel(kHealthLabel, health_tile);
   health_label->setObjectName(QStringLiteral("diskHealthLabel"));
   health_layout->addWidget(health_title);

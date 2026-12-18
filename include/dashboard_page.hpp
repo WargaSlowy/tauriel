@@ -23,10 +23,6 @@ class DashboardPage : public QWidget {
   // newly installed translator, then re-applies compact state and
   // re-renders values. Member state (histories, info_) survives.
   void Retranslate();
-  // Routes the Settings disk choice into this page's sampler. Re-primes
-  // the delta baseline, so the next Refresh reports 0, never a spike
-  // computed across two devices' counter bases.
-  void SetDiskDevice(const std::string& name);
 
  private:
   void Build();

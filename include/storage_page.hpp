@@ -1,6 +1,7 @@
 #ifndef TAURIEL_STORAGE_PAGE_HPP
 #define TAURIEL_STORAGE_PAGE_HPP
 
+#include <QString>
 #include <QWidget>
 #include <atomic>
 #include <chrono>
@@ -34,6 +35,9 @@ class StoragePage : public QWidget {
   ~StoragePage() override;
   void Refresh();
   void Retranslate();
+  // Secondary health tile line: NVMe remaining life, ATA SMART marker,
+  // or NOT AVAILABLE when no SMART sample could be read.
+  static QString HealthDetail(const DiskHealth& health);
 
  protected:
   bool eventFilter(QObject* watched, QEvent* event) override;

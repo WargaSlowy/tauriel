@@ -1,13 +1,11 @@
 #include "settings_page.hpp"
 
 #include <QComboBox>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <array>
 
 #include "card.hpp"
 #include "config.hpp"
-#include "system_info.hpp"
 
 namespace tauriel {
 
@@ -35,8 +33,6 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
   auto* page = new QVBoxLayout(this);
   page->setContentsMargins(0, 0, 0, 0);
   page->setSpacing(14);
-  auto* row = new QHBoxLayout;
-  row->setSpacing(14);
 
   appearance_card_ = MakeCard(tr("APPEARANCE"), tr("interface language"), this);
   lang_label_ = new QLabel(tr("LANGUAGE"));
@@ -49,23 +45,7 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
   }
   appearance_card_.body->addWidget(lang_combo_);
   appearance_card_.body->addStretch(1);
-  row->addWidget(appearance_card_.widget, 1);
-
-  storage_card_ = MakeCard(tr("STORAGE"), tr("device detection"), this);
-  disk_label_ = new QLabel(tr("DETECT DISK"));
-  storage_card_.body->addWidget(disk_label_);
-  disk_combo_ = new QComboBox;
-  disk_combo_->setObjectName(QStringLiteral("diskCombo"));
-  disk_combo_->addItem(tr("Auto"), QString());  // empty userData = auto
-  const std::vector<std::string> kDisks = SystemInfo::ListWholeDisks();
-  for (const std::string& disk : kDisks) {
-    const QString kName = QString::fromStdString(disk);
-    disk_combo_->addItem(kName, kName);
-  }
-  storage_card_.body->addWidget(disk_combo_);
-  storage_card_.body->addStretch(1);
-  row->addWidget(storage_card_.widget, 1);
-  page->addLayout(row);
+  page->addWidget(appearance_card_.widget);
 
   about_card_ =
       MakeCard(tr("ABOUT"), tr("Linux system optimizer dashboard"), this);
@@ -85,8 +65,6 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
   const int kLangIndex =
       lang_combo_->findData(AppSettings().value("language", "en"));
   lang_combo_->setCurrentIndex(kLangIndex >= 0 ? kLangIndex : 0);
-  const int kDiskIndex = disk_combo_->findData(AppSettings().value("disk"));
-  disk_combo_->setCurrentIndex(kDiskIndex >= 0 ? kDiskIndex : 0);
 
   connect(lang_combo_, &QComboBox::currentIndexChanged, this,
           [this](int index) {
@@ -95,12 +73,6 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
             emit LanguageChanged(kCode);
             // tr() must resolve under the translator the emit just installed.
             Retranslate();
-          });
-  connect(disk_combo_, &QComboBox::currentIndexChanged, this,
-          [this](int index) {
-            const QString kDevice = disk_combo_->itemData(index).toString();
-            AppSettings().setValue(QStringLiteral("disk"), kDevice);
-            emit DiskChanged(kDevice);
           });
 }
 
@@ -113,13 +85,6 @@ void SettingsPage::Retranslate() {
   }
   appearance_card_.subtitle->setText(tr("interface language").toUpper());
   lang_label_->setText(tr("LANGUAGE"));
-  if (auto* title = storage_card_.widget->findChild<QLabel*>(
-          QStringLiteral("cardTitle"))) {
-    title->setText(tr("STORAGE").toUpper());
-  }
-  storage_card_.subtitle->setText(tr("device detection").toUpper());
-  disk_label_->setText(tr("DETECT DISK"));
-  disk_combo_->setItemText(0, tr("Auto"));
   if (auto* title =
           about_card_.widget->findChild<QLabel*>(QStringLiteral("cardTitle"))) {
     title->setText(tr("ABOUT").toUpper());

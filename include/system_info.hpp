@@ -76,17 +76,19 @@ struct DiskInfo {
   std::string features;
 };
 
-// NVMe SMART/health log summary. available is false when the log cannot
-// be read (non-NVMe disk or missing permission); the UI then shows n/a.
+// SMART/health summary for NVMe or ATA drives. kind is "nvme" or "ata"
+// when available; available is false when SMART cannot be read (missing
+// support, permission, or non-SMART disk) and the UI then shows n/a.
 struct DiskHealth {
   bool available = false;
+  std::string kind;  // "nvme" | "ata"
   std::string status = "n/a";
   int temperature_c = 0;
   int available_spare = 0;
   int spare_threshold = 0;
   int percent_used = 0;
   std::uint64_t power_on_hours = 0;
-  std::uint64_t media_errors = 0;
+  std::uint64_t media_errors = 0;  // NVMe media errors or ATA bad sectors
 };
 
 struct IoRate {
@@ -319,6 +321,12 @@ class SystemInfo {
                                      int percent_used,
                                      std::uint64_t power_on_hours,
                                      std::uint64_t media_errors);
+  // Pure mapping from UDisks2 Drive.Ata SMART properties. Unsupported
+  // drives or a zero SmartUpdated timestamp stay unavailable.
+  static DiskHealth ParseUdisksAtaSmart(
+      bool smart_supported, std::uint64_t smart_updated, bool smart_failing,
+      int attributes_failing, std::int64_t bad_sectors,
+      double temperature_kelvin, std::uint64_t power_on_seconds);
   static DiskHealth GetDiskHealth(const std::string& device = "");
   static std::vector<double> GetPerCoreFrequency();
   static ThrottlingInfo GetThrottling();

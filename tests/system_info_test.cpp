@@ -1074,6 +1074,7 @@ TEST(DiskHealth, ParsesNvmeSmartLog) {
   write_le64(log, 160, 0);      // media errors
   const tauriel::DiskHealth kGood = SystemInfo::ParseNvmeSmartLog(log);
   EXPECT_TRUE(kGood.available);
+  EXPECT_EQ(kGood.kind, "nvme");
   EXPECT_EQ(kGood.status, "GOOD");
   EXPECT_EQ(kGood.temperature_c, 43);
   EXPECT_EQ(kGood.available_spare, 100);
@@ -1121,6 +1122,7 @@ TEST(DiskHealth, UdisksMapping) {
   const tauriel::DiskHealth kGood =
       SystemInfo::ParseUdisksSmart({}, 311, 100, 10, 8, 11930, 0);
   EXPECT_TRUE(kGood.available);
+  EXPECT_EQ(kGood.kind, "nvme");
   EXPECT_EQ(kGood.status, "GOOD");
   EXPECT_EQ(kGood.temperature_c, 38);
   EXPECT_EQ(kGood.available_spare, 100);
@@ -1144,6 +1146,36 @@ TEST(DiskHealth, UdisksMapping) {
   EXPECT_EQ(status({}, 100, 10, 100, 0), "CAUTION");
   EXPECT_EQ(status({}, 100, 10, 8, 2), "CAUTION");
   EXPECT_EQ(status({}, 5, 10, 8, 0), "CAUTION");
+}
+
+TEST(DiskHealth, UdisksAtaMapping) {
+  const tauriel::DiskHealth kGood = SystemInfo::ParseUdisksAtaSmart(
+      true, 1700000000, false, 0, 0, 311.15, 7200);
+  EXPECT_TRUE(kGood.available);
+  EXPECT_EQ(kGood.kind, "ata");
+  EXPECT_EQ(kGood.status, "GOOD");
+  EXPECT_EQ(kGood.temperature_c, 38);
+  EXPECT_EQ(kGood.power_on_hours, 2U);
+  EXPECT_EQ(kGood.media_errors, 0U);
+
+  // No SMART support or no updated sample must stay unavailable, never GOOD.
+  EXPECT_FALSE(
+      SystemInfo::ParseUdisksAtaSmart(false, 1, false, 0, 0, 311.15, 7200)
+          .available);
+  EXPECT_FALSE(
+      SystemInfo::ParseUdisksAtaSmart(true, 0, false, 0, 0, 311.15, 7200)
+          .available);
+
+  const auto status = [](bool failing, int failing_attrs,
+                         std::int64_t bad_sectors) {
+    return SystemInfo::ParseUdisksAtaSmart(true, 1, failing, failing_attrs,
+                                           bad_sectors, 311.15, 3600)
+        .status;
+  };
+  EXPECT_EQ(status(true, 0, 0), "BAD");
+  EXPECT_EQ(status(false, 2, 0), "CAUTION");
+  EXPECT_EQ(status(false, 0, 4), "CAUTION");
+  EXPECT_EQ(status(false, -1, -1), "GOOD");
 }
 
 TEST(MountedFilesystems, RootPresentAndPseudoFiltered) {

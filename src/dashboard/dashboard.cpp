@@ -106,16 +106,10 @@ class Dashboard : public QWidget {
 
     settings_page_ = new SettingsPage;
     stack_->addWidget(settings_page_);
-    dash_page_->SetDiskDevice(
-        AppSettings().value("disk").toString().toStdString());
     connect(settings_page_, &SettingsPage::LanguageChanged, this,
             [this](const QString& code) {
               ApplyLanguage(code);
               Retranslate();
-            });
-    connect(settings_page_, &SettingsPage::DiskChanged, this,
-            [this](const QString& device) {
-              dash_page_->SetDiskDevice(device.toStdString());
             });
 
     root->addWidget(stack_, 1);

@@ -39,6 +39,7 @@
 #include "chart.hpp"
 #include "config.hpp"
 #include "dashboard.hpp"
+#include "storage_page.hpp"
 #include "system_info.hpp"
 
 #define CHECK(cond)                                                      \
@@ -1042,8 +1043,25 @@ int main(int argc, char** argv) {
       CHECK(health_label->text() == QStringLiteral("NOT AVAILABLE"));
     } else {
       CHECK(health_value->text() == QString::fromStdString(kHealth.status));
-      CHECK(health_label->text().contains(QStringLiteral("%")));
+      CHECK(health_label->text() ==
+            tauriel::StoragePage::HealthDetail(kHealth));
     }
+    tauriel::DiskHealth ata_health;
+    ata_health.available = true;
+    ata_health.kind = "ata";
+    ata_health.status = "GOOD";
+    CHECK(tauriel::StoragePage::HealthDetail(ata_health) ==
+          QStringLiteral("SMART"));
+    tauriel::DiskHealth nvme_health;
+    nvme_health.available = true;
+    nvme_health.kind = "nvme";
+    nvme_health.status = "GOOD";
+    nvme_health.percent_used = 8;
+    CHECK(tauriel::StoragePage::HealthDetail(nvme_health) ==
+          QStringLiteral("92% LEFT"));
+    tauriel::DiskHealth absent_health;
+    CHECK(tauriel::StoragePage::HealthDetail(absent_health) ==
+          QStringLiteral("NOT AVAILABLE"));
     if (argc > 3) {
       dash->grab().save(QStringLiteral("/tmp/opencode/page-storage.png"));
     }
@@ -1070,15 +1088,18 @@ int main(int argc, char** argv) {
   CHECK(lang_combo != nullptr);
   CHECK(lang_combo->count() == 6);
   CHECK(lang_combo->currentIndex() == 0);  // fresh config, default en
-  auto* disk_combo = dash->findChild<QComboBox*>(QStringLiteral("diskCombo"));
-  CHECK(disk_combo != nullptr);
-  CHECK(disk_combo->itemText(0) == QStringLiteral("Auto"));
-  const auto kDisks = tauriel::SystemInfo::ListWholeDisks();
-  CHECK(disk_combo->count() == static_cast<int>(kDisks.size()) + 1);
-  for (int i = 0; i < disk_combo->count() - 1; ++i) {
-    CHECK(disk_combo->itemText(i + 1) ==
-          QString::fromStdString(kDisks[static_cast<std::size_t>(i)]));
-  }
+  auto* settings_page_w =
+      dash->findChild<QWidget*>(QStringLiteral("settingsPage"));
+  CHECK(settings_page_w != nullptr);
+  CHECK(settings_page_w->findChild<QComboBox*>(QStringLiteral("diskCombo")) ==
+        nullptr);
+  CHECK(
+      settings_page_w->findChildren<QWidget*>(QStringLiteral("card")).size() ==
+      2);  // appearance + about, no storage card
+  auto* appearance_title =
+      settings_page_w->findChild<QLabel*>(QStringLiteral("cardTitle"));
+  CHECK(appearance_title != nullptr);
+  CHECK(appearance_title->text() == QStringLiteral("APPEARANCE"));
 
   // Every language: nav + first dashboard card title must follow. Page
   // children are replaced by the language-switch rebuild, so find fresh.
@@ -1216,27 +1237,20 @@ int main(int argc, char** argv) {
   }
 
   // Persistence: picking fr lands in QSettings, picking ar flips the
-  // whole app to RTL and retranslates, en restores both. diskCombo
-  // item 0 is the retranslate sentinel (its text is a tr() string).
+  // whole app to RTL and retranslates, en restores both. The appearance
+  // card title is the settings retranslate sentinel.
   lang_combo->setCurrentIndex(3);  // Français
   CHECK(tauriel::AppSettings().value("language").toString() ==
         QStringLiteral("fr"));
+  CHECK(appearance_title->text() == QStringLiteral("APPARENCE"));
   lang_combo->setCurrentIndex(2);  // العربية
   CHECK(QGuiApplication::layoutDirection() == Qt::RightToLeft);
-  CHECK(disk_combo->itemText(0) == QStringLiteral("تلقائي"));
+  CHECK(appearance_title->text() == QStringLiteral("المظهر"));
   lang_combo->setCurrentIndex(0);  // English
   CHECK(QGuiApplication::layoutDirection() == Qt::LeftToRight);
-  CHECK(disk_combo->itemText(0) == QStringLiteral("Auto"));
+  CHECK(appearance_title->text() == QStringLiteral("APPEARANCE"));
   CHECK(tauriel::AppSettings().value("language").toString() ==
         QStringLiteral("en"));
-
-  if (!kDisks.empty()) {
-    disk_combo->setCurrentIndex(1);
-    CHECK(tauriel::AppSettings().value("disk").toString() ==
-          QString::fromStdString(kDisks.front()));
-  }
-  disk_combo->setCurrentIndex(0);
-  CHECK(tauriel::AppSettings().value("disk").toString().isEmpty());
 
   if (argc > 3) {
     dash->grab().save(QStringLiteral("/tmp/opencode/page-settings.png"));

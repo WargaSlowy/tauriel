@@ -1437,30 +1437,6 @@ constexpr std::array kTable = {
     },
     Entry{
         .context = "tauriel::SettingsPage",
-        .source = "Auto",
-        .tr =
-            {
-                "Otomatis",
-                "تلقائي",
-                "Auto",
-                "Automatisch",
-                "Automático",
-            },
-    },
-    Entry{
-        .context = "tauriel::SettingsPage",
-        .source = "DETECT DISK",
-        .tr =
-            {
-                "DETEKSI DISK",
-                "اكتشاف القرص",
-                "DÉTECTION DU DISQUE",
-                "SCHIJF DETECTEREN",
-                "DETECTAR DISCO",
-            },
-    },
-    Entry{
-        .context = "tauriel::SettingsPage",
         .source = "LANGUAGE",
         .tr =
             {
@@ -1469,30 +1445,6 @@ constexpr std::array kTable = {
                 "LANGUE",
                 "TAAL",
                 "IDIOMA",
-            },
-    },
-    Entry{
-        .context = "tauriel::SettingsPage",
-        .source = "STORAGE",
-        .tr =
-            {
-                "PENYIMPANAN",
-                "التخزين",
-                "STOCKAGE",
-                "OPSLAG",
-                "ALMACENAMIENTO",
-            },
-    },
-    Entry{
-        .context = "tauriel::SettingsPage",
-        .source = "device detection",
-        .tr =
-            {
-                "deteksi perangkat",
-                "اكتشاف الأجهزة",
-                "détection du périphérique",
-                "apparaatdetectie",
-                "detección de dispositivos",
             },
     },
     Entry{

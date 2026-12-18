@@ -17,6 +17,7 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -1437,6 +1438,67 @@ bool ParseUdisksAttributesMessage(sd_bus_message* reply, int& available_spare,
   return saw_percent_used;
 }
 
+std::optional<DiskHealth> ReadUdisksNvmeHealth(sd_bus* bus,
+                                               const std::string& drive_path) {
+  SdError error;
+  sd_bus_message* raw_reply = nullptr;
+  if (sd_bus_call_method(bus, "org.freedesktop.UDisks2", drive_path.c_str(),
+                         "org.freedesktop.UDisks2.NVMe.Controller",
+                         "SmartGetAttributes", error.Out(), &raw_reply, "a{sv}",
+                         0) < 0) {
+    return std::nullopt;
+  }
+  SdMessagePtr reply(raw_reply);
+  int available_spare = 0;
+  int spare_threshold = 0;
+  int percent_used = 0;
+  std::uint64_t media_errors = 0;
+  if (!ParseUdisksAttributesMessage(reply.get(), available_spare,
+                                    spare_threshold, percent_used,
+                                    media_errors)) {
+    return std::nullopt;
+  }
+  const auto kWarnings = SdBusWarningsProperty(bus, drive_path);
+  if (!kWarnings) {
+    return std::nullopt;
+  }
+  const auto kTemperature = SdBusTrivialProperty<std::uint16_t>(
+      bus, drive_path, "org.freedesktop.UDisks2.NVMe.Controller",
+      "SmartTemperature", 'q');
+  const auto kHours = SdBusTrivialProperty<std::uint64_t>(
+      bus, drive_path, "org.freedesktop.UDisks2.NVMe.Controller",
+      "SmartPowerOnHours", 't');
+  return SystemInfo::ParseUdisksSmart(
+      *kWarnings, kTemperature.value_or(0), available_spare, spare_threshold,
+      percent_used, kHours.value_or(0), media_errors);
+}
+
+std::optional<DiskHealth> ReadUdisksAtaHealth(sd_bus* bus,
+                                              const std::string& drive_path) {
+  constexpr const char* kInterface = "org.freedesktop.UDisks2.Drive.Ata";
+  const auto kSupported = SdBusTrivialProperty<int>(bus, drive_path, kInterface,
+                                                    "SmartSupported", 'b');
+  const auto kUpdated = SdBusTrivialProperty<std::uint64_t>(
+      bus, drive_path, kInterface, "SmartUpdated", 't');
+  if (!kSupported || *kSupported == 0 || !kUpdated || *kUpdated == 0) {
+    return std::nullopt;
+  }
+  const auto kFailing = SdBusTrivialProperty<int>(bus, drive_path, kInterface,
+                                                  "SmartFailing", 'b');
+  const auto kFailingAttrs = SdBusTrivialProperty<std::int32_t>(
+      bus, drive_path, kInterface, "SmartNumAttributesFailing", 'i');
+  const auto kBadSectors = SdBusTrivialProperty<std::int64_t>(
+      bus, drive_path, kInterface, "SmartNumBadSectors", 'x');
+  const auto kTemperature = SdBusTrivialProperty<double>(
+      bus, drive_path, kInterface, "SmartTemperature", 'd');
+  const auto kSeconds = SdBusTrivialProperty<std::uint64_t>(
+      bus, drive_path, kInterface, "SmartPowerOnSeconds", 't');
+  return SystemInfo::ParseUdisksAtaSmart(
+      *kSupported != 0, *kUpdated, kFailing.value_or(0) != 0,
+      kFailingAttrs.value_or(-1), kBadSectors.value_or(-1),
+      kTemperature.value_or(0.0), kSeconds.value_or(0));
+}
+
 std::optional<DiskHealth> ReadUdisksHealth(const std::string& disk) {
   sd_bus* raw_bus = nullptr;
   if (sd_bus_open_system(&raw_bus) < 0) {
@@ -1452,37 +1514,10 @@ std::optional<DiskHealth> ReadUdisksHealth(const std::string& disk) {
   if (!kDrivePath || kDrivePath->empty()) {
     return std::nullopt;
   }
-  SdError error;
-  sd_bus_message* raw_reply = nullptr;
-  if (sd_bus_call_method(
-          bus.get(), "org.freedesktop.UDisks2", kDrivePath->c_str(),
-          "org.freedesktop.UDisks2.NVMe.Controller", "SmartGetAttributes",
-          error.Out(), &raw_reply, "a{sv}", 0) < 0) {
-    return std::nullopt;
+  if (auto nvme = ReadUdisksNvmeHealth(bus.get(), *kDrivePath)) {
+    return nvme;
   }
-  SdMessagePtr reply(raw_reply);
-  int available_spare = 0;
-  int spare_threshold = 0;
-  int percent_used = 0;
-  std::uint64_t media_errors = 0;
-  if (!ParseUdisksAttributesMessage(reply.get(), available_spare,
-                                    spare_threshold, percent_used,
-                                    media_errors)) {
-    return std::nullopt;
-  }
-  const auto kWarnings = SdBusWarningsProperty(bus.get(), *kDrivePath);
-  if (!kWarnings) {
-    return std::nullopt;
-  }
-  const auto kTemperature = SdBusTrivialProperty<std::uint16_t>(
-      bus.get(), *kDrivePath, "org.freedesktop.UDisks2.NVMe.Controller",
-      "SmartTemperature", 'q');
-  const auto kHours = SdBusTrivialProperty<std::uint64_t>(
-      bus.get(), *kDrivePath, "org.freedesktop.UDisks2.NVMe.Controller",
-      "SmartPowerOnHours", 't');
-  return SystemInfo::ParseUdisksSmart(
-      *kWarnings, kTemperature.value_or(0), available_spare, spare_threshold,
-      percent_used, kHours.value_or(0), media_errors);
+  return ReadUdisksAtaHealth(bus.get(), *kDrivePath);
 }
 
 }  // namespace
@@ -1504,6 +1539,7 @@ DiskHealth SystemInfo::ParseNvmeSmartLog(std::string_view log) {
   health.power_on_hours = ReadLeBytes(log, 128, 8);
   health.media_errors = ReadLeBytes(log, 160, 8);
   health.available = true;
+  health.kind = "nvme";
   if ((kCritical & 0xFCU) != 0) {
     health.status = "BAD";
   } else if ((kCritical & 0x03U) != 0 || health.percent_used >= 100 ||
@@ -1521,6 +1557,7 @@ DiskHealth SystemInfo::ParseUdisksSmart(
     std::uint64_t power_on_hours, std::uint64_t media_errors) {
   DiskHealth health;
   health.available = true;
+  health.kind = "nvme";
   health.temperature_c =
       temperature_kelvin > 273 ? temperature_kelvin - 273 : 0;
   health.available_spare = available_spare;
@@ -1542,6 +1579,31 @@ DiskHealth SystemInfo::ParseUdisksSmart(
     health.status = "BAD";
   } else if (caution || health.percent_used >= 100 || health.media_errors > 0 ||
              health.available_spare <= health.spare_threshold) {
+    health.status = "CAUTION";
+  } else {
+    health.status = "GOOD";
+  }
+  return health;
+}
+
+DiskHealth SystemInfo::ParseUdisksAtaSmart(
+    bool smart_supported, std::uint64_t smart_updated, bool smart_failing,
+    int attributes_failing, std::int64_t bad_sectors, double temperature_kelvin,
+    std::uint64_t power_on_seconds) {
+  DiskHealth health;
+  if (!smart_supported || smart_updated == 0) {
+    return health;
+  }
+  health.available = true;
+  health.kind = "ata";
+  health.temperature_c = static_cast<int>(std::lround(
+      temperature_kelvin > 273.15 ? temperature_kelvin - 273.15 : 0.0));
+  health.power_on_hours = power_on_seconds / 3600;
+  health.media_errors =
+      bad_sectors > 0 ? static_cast<std::uint64_t>(bad_sectors) : 0;
+  if (smart_failing) {
+    health.status = "BAD";
+  } else if (attributes_failing > 0 || bad_sectors > 0) {
     health.status = "CAUTION";
   } else {
     health.status = "GOOD";

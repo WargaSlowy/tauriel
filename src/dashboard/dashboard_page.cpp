@@ -191,10 +191,6 @@ void DashboardPage::SetCompact(bool compact) {
   donut_->SetMinSide(compact ? 84 : 96);
 }
 
-void DashboardPage::SetDiskDevice(const std::string& name) {
-  info_.SetDiskDevice(name);
-}
-
 void DashboardPage::Refresh() {
   RefreshCpu();
   RefreshMemory();
