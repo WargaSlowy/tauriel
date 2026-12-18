@@ -1800,6 +1800,138 @@ constexpr std::array kTableExtra = {
                 "introduce una ruta de carpeta",
             },
     },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "DISK INFO",
+        .tr =
+            {
+                "INFO DISK",
+                "معلومات القرص",
+                "INFOS DISQUE",
+                "SCHIJFINFO",
+                "INFO DEL DISCO",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "sysfs drive details",
+        .tr =
+            {
+                "detail drive sysfs",
+                "تفاصيل القرص sysfs",
+                "détails du disque sysfs",
+                "sysfs-schijfdetails",
+                "detalles del disco sysfs",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "DRIVER",
+        .tr =
+            {
+                "DRAIVER",
+                "التعريف",
+                "PILOTE",
+                "STUURPROGRAMMA",
+                "CONTROLADOR",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "SERIAL",
+        .tr =
+            {
+                "NOMOR SERI",
+                "الرقم التسلسلي",
+                "NUMÉRO DE SÉRIE",
+                "SERIENUMMER",
+                "NÚMERO DE SERIE",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "FIRMWARE",
+        .tr =
+            {
+                "FIRMWARE",
+                "البرنامج الثابت",
+                "MICROLOGICIEL",
+                "FIRMWARE",
+                "FIRMWARE",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "STANDARD",
+        .tr =
+            {
+                "STANDAR",
+                "المعيار",
+                "NORME",
+                "STANDAARD",
+                "ESTÁNDAR",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "FEATURES",
+        .tr =
+            {
+                "FITUR",
+                "الميزات",
+                "FONCTIONNALITÉS",
+                "FUNCTIES",
+                "FUNCIONES",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "HEALTH",
+        .tr =
+            {
+                "KESEHATAN",
+                "الحالة الصحية",
+                "SANTÉ",
+                "GEZONDHEID",
+                "SALUD",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "NOT AVAILABLE",
+        .tr =
+            {
+                "TIDAK TERSEDIA",
+                "غير متاح",
+                "NON DISPONIBLE",
+                "NIET BESCHIKBAAR",
+                "NO DISPONIBLE",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "LEFT",
+        .tr =
+            {
+                "TERSISA",
+                "متبقي",
+                "RESTANT",
+                "RESTEREND",
+                "RESTANTE",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "NOT SUPPORTED",
+        .tr =
+            {
+                "TIDAK DIDUKUNG",
+                "غير مدعوم",
+                "NON PRIS EN CHARGE",
+                "NIET ONDERSTEUND",
+                "NO COMPATIBLE",
+            },
+    },
 };
 
 int LangIndex(const QString& code) {

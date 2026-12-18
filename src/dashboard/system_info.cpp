@@ -1,7 +1,10 @@
 #include "system_info.hpp"
 
 #include <dirent.h>
+#include <fcntl.h>
+#include <linux/nvme_ioctl.h>
 #include <pwd.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
@@ -981,6 +984,354 @@ std::vector<CpuTemperature> SystemInfo::GetCpuTemperature() {
     }
   }
   return temps;
+}
+
+namespace {
+
+std::string HwmonFilePath(const std::string& base, const std::string& stem,
+                          std::string_view suffix) {
+  std::string path = base;
+  path += '/';
+  path += stem;
+  path += suffix;
+  return path;
+}
+
+std::vector<std::string> HwmonTempStems(const std::string& base) {
+  std::vector<std::string> stems;
+  DIR* dir = opendir(base.c_str());
+  if (dir == nullptr) {
+    return stems;
+  }
+  for (dirent* entry = readdir(dir); entry != nullptr; entry = readdir(dir)) {
+    const std::string_view kFile = entry->d_name;
+    if (kFile.starts_with("temp") && kFile.ends_with("_input")) {
+      stems.emplace_back(kFile.substr(0, kFile.size() - 6));
+    }
+  }
+  closedir(dir);
+  std::ranges::sort(stems);
+  return stems;
+}
+
+std::optional<std::pair<std::string, double>> ReadHwmonTemp(
+    const std::string& base, const std::vector<std::string>& stems) {
+  const auto kRead = [&](const std::string& stem) {
+    return SystemInfo::ParseMillidegreesCelsius(
+        ReadSysfsLine(HwmonFilePath(base, stem, "_input")));
+  };
+  if (std::ranges::find(stems, "temp1") != stems.end()) {
+    if (const auto kTemp = kRead("temp1")) {
+      return std::pair{"temp1", *kTemp};
+    }
+  }
+  for (const std::string& stem : stems) {
+    if (const auto kTemp = kRead(stem)) {
+      return std::pair{stem, *kTemp};
+    }
+  }
+  return std::nullopt;
+}
+
+std::string HwmonDevice(const std::string& base, const std::string& chip) {
+  std::error_code ec;
+  const std::filesystem::path kDevice =
+      std::filesystem::canonical(base + "/device", ec);
+  const std::string kName = ec ? std::string() : kDevice.filename().string();
+  return kName.empty() ? chip : kName;
+}
+
+std::optional<DiskTemperature> ReadDiskTemperatureChip(
+    const std::string& chip) {
+  const std::string kBase = "/sys/class/hwmon/" + chip;
+  const std::string kChipName = TrimStr(ReadSysfsLine(kBase + "/name"));
+  if (!SystemInfo::IsDiskTemperatureChip(kChipName)) {
+    return std::nullopt;
+  }
+  const auto kTemp = ReadHwmonTemp(kBase, HwmonTempStems(kBase));
+  if (!kTemp.has_value()) {
+    return std::nullopt;
+  }
+  std::string label =
+      TrimStr(ReadSysfsLine(HwmonFilePath(kBase, kTemp->first, "_label")));
+  if (label.empty()) {
+    label = kChipName;
+  }
+  return DiskTemperature{
+      .device = HwmonDevice(kBase, chip),
+      .label = std::move(label),
+      .celsius = kTemp->second,
+  };
+}
+
+std::vector<std::string> DiskHwmonChips() {
+  std::vector<std::string> chips;
+  DIR* root = opendir("/sys/class/hwmon");
+  if (root == nullptr) {
+    return chips;
+  }
+  for (dirent* entry = readdir(root); entry != nullptr; entry = readdir(root)) {
+    const std::string_view kName = entry->d_name;
+    if (kName.starts_with("hwmon")) {
+      chips.emplace_back(kName);
+    }
+  }
+  closedir(root);
+  std::ranges::sort(chips);
+  return chips;
+}
+
+}  // namespace
+
+bool SystemInfo::IsDiskTemperatureChip(std::string_view name) {
+  return name == "nvme" || name == "drivetemp";
+}
+
+std::optional<double> SystemInfo::ParseMillidegreesCelsius(
+    const std::string& content) {
+  std::istringstream stream(content);
+  double milli = 0;
+  if (!(stream >> milli)) {
+    return std::nullopt;
+  }
+  return milli / 1000.0;
+}
+
+std::vector<DiskTemperature> SystemInfo::GetDiskTemperatures() {
+  std::vector<DiskTemperature> temps;
+  for (const std::string& chip : DiskHwmonChips()) {
+    if (auto entry = ReadDiskTemperatureChip(chip)) {
+      temps.push_back(std::move(*entry));
+    }
+  }
+  std::ranges::sort(temps,
+                    [](const DiskTemperature& a, const DiskTemperature& b) {
+                      if (a.device != b.device) {
+                        return a.device < b.device;
+                      }
+                      if (a.label != b.label) {
+                        return a.label < b.label;
+                      }
+                      return a.celsius < b.celsius;
+                    });
+  return temps;
+}
+
+std::string_view SystemInfo::DiskStandard(std::string_view driver,
+                                          std::string_view device_path) {
+  if (driver == "nvme" ||
+      device_path.find("/nvme/") != std::string_view::npos) {
+    return "NVMe";
+  }
+  if (driver == "ahci" || driver == "ata_piix" ||
+      device_path.find("/ata") != std::string_view::npos) {
+    return "ATA";
+  }
+  if (driver == "mmcblk") {
+    return "MMC";
+  }
+  if (driver == "virtio_blk") {
+    return "VirtIO";
+  }
+  if (driver == "sd" || driver == "sr") {
+    return "SCSI";
+  }
+  return "n/a";
+}
+
+std::string SystemInfo::FormatDiskFeatures(std::string_view transport,
+                                           bool trim, bool write_cache,
+                                           bool hmb) {
+  std::vector<std::string> parts;
+  if (!transport.empty()) {
+    std::string label(transport);
+    for (char& c : label) {
+      c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    parts.push_back(std::move(label));
+  }
+  if (trim) {
+    parts.emplace_back("TRIM");
+  }
+  if (write_cache) {
+    parts.emplace_back("WRITE CACHE");
+  }
+  if (hmb) {
+    parts.emplace_back("HMB");
+  }
+  std::string out;
+  for (const std::string& part : parts) {
+    if (!out.empty()) {
+      out += " · ";
+    }
+    out += part;
+  }
+  return out;
+}
+
+DiskInfo SystemInfo::GetDiskInfo(const std::string& device) {
+  DiskInfo info;
+  const std::vector<std::string> kDisks = WholeDiskNames();
+  std::string disk = TrimStr(device);
+  if (disk.empty()) {
+    if (kDisks.empty()) {
+      return info;
+    }
+    disk = kDisks.front();
+  } else if (std::ranges::find(kDisks, disk) == kDisks.end()) {
+    return info;
+  }
+  info.device = disk;
+  const std::string kBase = "/sys/block/" + disk;
+  const std::string kDevice = kBase + "/device";
+  std::error_code ec;
+  const std::filesystem::path kReal = std::filesystem::canonical(kDevice, ec);
+  const std::string kPath = ec ? kDevice : kReal.string();
+
+  info.serial = TrimStr(ReadSysfsLine(kDevice + "/serial"));
+  info.firmware = TrimStr(ReadSysfsLine(kDevice + "/firmware_rev"));
+  if (info.firmware.empty()) {
+    info.firmware = TrimStr(ReadSysfsLine(kDevice + "/rev"));
+  }
+  for (const std::string_view kSuffix :
+       {std::string_view("/driver"), std::string_view("/device/driver")}) {
+    std::string target = kDevice;
+    target += kSuffix;
+    const std::string kLink = SymlinkTarget(target);
+    if (!kLink.empty()) {
+      info.driver = PathBase(kLink);
+      break;
+    }
+  }
+  const std::string kTransport = TrimStr(ReadSysfsLine(kDevice + "/transport"));
+  info.standard = std::string(DiskStandard(info.driver, kPath));
+
+  std::int64_t discard_bytes = 0;
+  std::istringstream discard_stream(
+      ReadSysfsLine(kBase + "/queue/discard_max_bytes"));
+  const bool kTrim = (discard_stream >> discard_bytes) && discard_bytes > 0;
+  const std::string kWriteCache =
+      TrimStr(ReadSysfsLine(kBase + "/queue/write_cache"));
+  const bool kHasWriteCache = !kWriteCache.empty() && kWriteCache != "none";
+
+  bool hmb = false;
+  const std::string kHmb = kDevice + "/hmb";
+  std::error_code hmb_ec;
+  if (std::filesystem::is_regular_file(kHmb, hmb_ec)) {
+    const std::string kHmbValue = TrimStr(ReadSysfsLine(kHmb));
+    hmb = !kHmbValue.empty() && kHmbValue != "0";
+  } else if (std::filesystem::is_directory(kHmb, hmb_ec)) {
+    hmb = true;
+  }
+  info.features = FormatDiskFeatures(kTransport, kTrim, kHasWriteCache, hmb);
+  return info;
+}
+
+namespace {
+
+std::uint64_t ReadLeBytes(std::string_view log, std::size_t offset,
+                          std::size_t count) {
+  std::uint64_t value = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    value |=
+        static_cast<std::uint64_t>(static_cast<unsigned char>(log[offset + i]))
+        << (8 * i);
+  }
+  return value;
+}
+
+// nvme0n1 -> nvme0. Whole-disk names only, so the namespace suffix is the
+// last 'n' in the name.
+std::string NvmeControllerForDisk(const std::string& disk) {
+  if (!disk.starts_with("nvme")) {
+    return {};
+  }
+  const std::size_t kPos = disk.rfind('n');
+  if (kPos == std::string::npos || kPos <= 3) {
+    return {};
+  }
+  return disk.substr(0, kPos);
+}
+
+// ponytail: SMART ioctl runs on the GUI thread each refresh with a 1s
+// timeout. Move it to the scan worker if a slow controller ever stalls the UI.
+std::optional<std::string> ReadNvmeSmartLog(const std::string& disk) {
+  const std::string kController = NvmeControllerForDisk(disk);
+  if (kController.empty()) {
+    return std::nullopt;
+  }
+  const std::array<std::string, 2> kPaths = {
+      "/dev/" + kController,
+      "/dev/" + disk,
+  };
+  for (const std::string& path : kPaths) {
+    const int kFd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (kFd < 0) {
+      continue;
+    }
+    std::string log(512, '\0');
+    nvme_passthru_cmd cmd{};
+    cmd.opcode = 0x02;  // admin get log page
+    cmd.nsid = 0xffffffff;
+    cmd.addr = reinterpret_cast<__u64>(log.data());
+    cmd.data_len = static_cast<__u32>(log.size());
+    cmd.cdw10 = (127U << 16U) | 0x02U;  // 512 bytes of SMART/health log
+    cmd.timeout_ms = 1000;
+    const int kRc = ioctl(kFd, NVME_IOCTL_ADMIN_CMD, &cmd);
+    close(kFd);
+    if (kRc == 0) {
+      return log;
+    }
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+DiskHealth SystemInfo::ParseNvmeSmartLog(std::string_view log) {
+  DiskHealth health;
+  if (log.size() < 512) {
+    return health;
+  }
+  const auto kByte = [log](std::size_t offset) {
+    return static_cast<unsigned>(static_cast<unsigned char>(log[offset]));
+  };
+  const unsigned kCritical = kByte(0);
+  const int kKelvin = static_cast<int>(ReadLeBytes(log, 1, 2));
+  health.temperature_c = kKelvin > 273 ? kKelvin - 273 : 0;
+  health.available_spare = static_cast<int>(kByte(3));
+  health.spare_threshold = static_cast<int>(kByte(4));
+  health.percent_used = std::min(static_cast<int>(kByte(5)), 100);
+  health.power_on_hours = ReadLeBytes(log, 128, 8);
+  health.media_errors = ReadLeBytes(log, 160, 8);
+  health.available = true;
+  if ((kCritical & 0xFCU) != 0) {
+    health.status = "BAD";
+  } else if ((kCritical & 0x03U) != 0 || health.percent_used >= 100 ||
+             health.media_errors > 0) {
+    health.status = "CAUTION";
+  } else {
+    health.status = "GOOD";
+  }
+  return health;
+}
+
+DiskHealth SystemInfo::GetDiskHealth(const std::string& device) {
+  const std::vector<std::string> kDisks = WholeDiskNames();
+  std::string disk = TrimStr(device);
+  if (disk.empty()) {
+    if (kDisks.empty()) {
+      return {};
+    }
+    disk = kDisks.front();
+  } else if (std::ranges::find(kDisks, disk) == kDisks.end()) {
+    return {};
+  }
+  const auto kLog = ReadNvmeSmartLog(disk);
+  if (!kLog) {
+    return {};
+  }
+  return ParseNvmeSmartLog(*kLog);
 }
 
 std::vector<double> SystemInfo::GetPerCoreFrequency() {

@@ -938,6 +938,112 @@ int main(int argc, char** argv) {
     CHECK(dir_status->text().contains(QStringLiteral("2 directories")));
     CHECK(dir_status->text().contains(QStringLiteral("4 files")));
     CHECK(dir_status->text().contains(QStringLiteral("0 skipped")));
+
+    // Disk info card: bento tile card beside the directories card under
+    // the full-width mount card, with drive metadata plus hwmon temps.
+    auto* temp_grid =
+        storage_page_w->findChild<QWidget*>(QStringLiteral("diskTempGrid"));
+    CHECK(temp_grid != nullptr);
+    CHECK(temp_grid->isVisible());
+    auto* temp_card_widget = temp_grid->parentWidget();
+    CHECK(temp_card_widget != nullptr);
+    auto* temp_title =
+        temp_card_widget->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(temp_title != nullptr);
+    CHECK(temp_title->text() == QStringLiteral("DISK INFO"));
+    auto* temp_sub =
+        temp_card_widget->findChild<QLabel*>(QStringLiteral("cardSub"));
+    CHECK(temp_sub != nullptr);
+    CHECK(temp_sub->text() == QStringLiteral("SYSFS DRIVE DETAILS"));
+    auto* mount_card_widget = mount_table->parentWidget();
+    CHECK(mount_card_widget != nullptr);
+    CHECK(mount_card_widget->geometry().bottom() <
+          temp_card_widget->geometry().top());
+    auto* dir_card_widget = dir_table->parentWidget();
+    CHECK(dir_card_widget != nullptr);
+    CHECK(dir_card_widget->geometry().top() ==
+          temp_card_widget->geometry().top());
+    CHECK(dir_card_widget->geometry().right() <
+          temp_card_widget->geometry().left());
+    CHECK(temp_card_widget->geometry().right() <= storage_page_w->width());
+    CHECK(temp_card_widget->geometry().bottom() <= storage_page_w->height());
+    auto* info_block =
+        storage_page_w->findChild<QWidget*>(QStringLiteral("diskInfoBlock"));
+    CHECK(info_block != nullptr);
+    CHECK(info_block->isVisible());
+    CHECK(info_block->geometry().bottom() <= temp_card_widget->height());
+    const tauriel::DiskInfo kDisk = tauriel::SystemInfo::GetDiskInfo();
+    struct InfoField {
+      const char* object;
+      const std::string* value;
+    };
+    const std::array kInfoFields = {
+        InfoField{"diskInfoDriver", &kDisk.driver},
+        InfoField{"diskInfoSerial", &kDisk.serial},
+        InfoField{"diskInfoFirmware", &kDisk.firmware},
+        InfoField{"diskInfoStandard", &kDisk.standard},
+        InfoField{"diskInfoFeatures", &kDisk.features},
+    };
+    for (const InfoField& field : kInfoFields) {
+      auto* label =
+          info_block->findChild<QLabel*>(QString::fromLatin1(field.object));
+      CHECK(label != nullptr);
+      const QString kExpected =
+          field.value->empty() ? QStringLiteral("n/a")
+                               : QString::fromStdString(*field.value).toUpper();
+      CHECK(label->text() == kExpected);
+    }
+    const auto kTemps = tauriel::SystemInfo::GetDiskTemperatures();
+    const auto kTiles =
+        temp_grid->findChildren<QWidget*>(QStringLiteral("diskTempTile"));
+    if (kTemps.empty()) {
+      CHECK(kTiles.size() == 1);
+      auto* value =
+          kTiles[0]->findChild<QLabel*>(QStringLiteral("diskTempValue"));
+      CHECK(value != nullptr);
+      CHECK(value->text() == QStringLiteral("n/a"));
+      auto* label =
+          kTiles[0]->findChild<QLabel*>(QStringLiteral("diskTempLabel"));
+      CHECK(label != nullptr);
+      CHECK(label->text() == QStringLiteral("NOT SUPPORTED"));
+    } else {
+      CHECK(kTiles.size() == static_cast<qsizetype>(kTemps.size()));
+      for (QWidget* tile : kTiles) {
+        auto* device =
+            tile->findChild<QLabel*>(QStringLiteral("diskTempDevice"));
+        CHECK(device != nullptr);
+        CHECK(!device->text().isEmpty());
+        auto* value = tile->findChild<QLabel*>(QStringLiteral("diskTempValue"));
+        CHECK(value != nullptr);
+        CHECK(value->text().endsWith(QStringLiteral("°C")));
+        auto* label = tile->findChild<QLabel*>(QStringLiteral("diskTempLabel"));
+        CHECK(label != nullptr);
+        CHECK(!label->text().isEmpty());
+      }
+    }
+    auto* health_tile =
+        temp_grid->findChild<QWidget*>(QStringLiteral("diskHealthTile"));
+    CHECK(health_tile != nullptr);
+    CHECK(health_tile->isVisible());
+    auto* health_title =
+        health_tile->findChild<QLabel*>(QStringLiteral("diskHealthTitle"));
+    CHECK(health_title != nullptr);
+    CHECK(health_title->text() == QStringLiteral("HEALTH"));
+    auto* health_value =
+        health_tile->findChild<QLabel*>(QStringLiteral("diskHealthValue"));
+    CHECK(health_value != nullptr);
+    auto* health_label =
+        health_tile->findChild<QLabel*>(QStringLiteral("diskHealthLabel"));
+    CHECK(health_label != nullptr);
+    CHECK(!health_label->text().isEmpty());
+    const tauriel::DiskHealth kHealth = tauriel::SystemInfo::GetDiskHealth();
+    if (!kHealth.available) {
+      CHECK(health_value->text() == QStringLiteral("n/a"));
+      CHECK(health_label->text() == QStringLiteral("NOT AVAILABLE"));
+    } else {
+      CHECK(health_value->text() == QString::fromStdString(kHealth.status));
+      CHECK(health_label->text().contains(QStringLiteral("%")));
+    }
     if (argc > 3) {
       dash->grab().save(QStringLiteral("/tmp/opencode/page-storage.png"));
     }
@@ -986,26 +1092,29 @@ int main(int argc, char** argv) {
     const char* nav_storage;
     const char* storage_card;
     const char* dirs_card;
+    const char* temp_card;
   };
   const std::array kLangSamples = {
       LangSample{1, "PENGATURAN", "AKTIVITAS SISTEM", "PAKET TERPASANG",
                  "FILTER PAKET…", "TIDAK ADA DATA PAKET", "PENYIMPANAN",
-                 "SEMUA SISTEM BERKAS TERPASANG", "DIREKTORI TERBESAR"},
-      LangSample{4, "INSTELLINGEN", "SYSTEEMACTIVITEIT",
-                 "GEÏNSTALLEERDE PAKKETTEN", "PAKKETTEN FILTEREN…",
-                 "GEEN PAKKETDATA", "OPSLAG",
-                 "ALLE AANGEKOPPELDE BESTANDSSYSTEMEN", "GROOTSTE MAPS"},
+                 "SEMUA SISTEM BERKAS TERPASANG", "DIREKTORI TERBESAR",
+                 "INFO DISK"},
       LangSample{
-          5, "CONFIGURACIÓN", "ACTIVIDAD DEL SISTEMA", "PAQUETES INSTALADOS",
-          "FILTRAR PAQUETES…", "SIN DATOS DE PAQUETES", "ALMACENAMIENTO",
-          "TODOS LOS SISTEMAS DE ARCHIVOS MONTADOS", "DIRECTORIOS MÁS GRANDES"},
+          4, "INSTELLINGEN", "SYSTEEMACTIVITEIT", "GEÏNSTALLEERDE PAKKETTEN",
+          "PAKKETTEN FILTEREN…", "GEEN PAKKETDATA", "OPSLAG",
+          "ALLE AANGEKOPPELDE BESTANDSSYSTEMEN", "GROOTSTE MAPS", "SCHIJFINFO"},
+      LangSample{5, "CONFIGURACIÓN", "ACTIVIDAD DEL SISTEMA",
+                 "PAQUETES INSTALADOS", "FILTRAR PAQUETES…",
+                 "SIN DATOS DE PAQUETES", "ALMACENAMIENTO",
+                 "TODOS LOS SISTEMAS DE ARCHIVOS MONTADOS",
+                 "DIRECTORIOS MÁS GRANDES", "INFO DEL DISCO"},
       LangSample{3, "PARAMÈTRES", "ACTIVITÉ SYSTÈME", "PAQUETS INSTALLÉS",
                  "FILTRER LES PAQUETS…", "AUCUNE DONNÉE DE PAQUET", "STOCKAGE",
-                 "TOUS LES SYSTÈMES DE FICHIERS MONTÉS",
-                 "PLUS GRANDS DOSSIERS"},
+                 "TOUS LES SYSTÈMES DE FICHIERS MONTÉS", "PLUS GRANDS DOSSIERS",
+                 "INFOS DISQUE"},
       LangSample{2, "الإعدادات", "نشاط النظام", "الحزم المثبتة", "تصفية الحزم…",
                  "لا توجد بيانات حزم", "التخزين", "جميع أنظمة الملفات المثبتة",
-                 "أكبر المجلدات"},
+                 "أكبر المجلدات", "معلومات القرص"},
   };
   for (const LangSample& sample : kLangSamples) {
     lang_combo->setCurrentIndex(sample.index);
@@ -1027,6 +1136,13 @@ int main(int argc, char** argv) {
         QStringLiteral("cardTitle"));
     CHECK(dir_title != nullptr);
     CHECK(dir_title->text() == QString::fromUtf8(sample.dirs_card));
+    auto* temp_grid_l =
+        storage_page_l->findChild<QWidget*>(QStringLiteral("diskTempGrid"));
+    CHECK(temp_grid_l != nullptr);
+    auto* temp_title_l = temp_grid_l->parentWidget()->findChild<QLabel*>(
+        QStringLiteral("cardTitle"));
+    CHECK(temp_title_l != nullptr);
+    CHECK(temp_title_l->text() == QString::fromUtf8(sample.temp_card));
     // Scope to the page by objectName: the loaded Darkly style inserts a
     // TransitionWidget into the stack and reparents pages during nav
     // animations, so QObject child order is not stable (layout order is).

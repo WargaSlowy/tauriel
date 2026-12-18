@@ -971,6 +971,152 @@ TEST(LargeDirectories, UnreadableAndCancelled) {
   std::filesystem::remove_all(kRoot);
 }
 
+TEST(DiskTemperature, ChipFilter) {
+  EXPECT_TRUE(SystemInfo::IsDiskTemperatureChip("nvme"));
+  EXPECT_TRUE(SystemInfo::IsDiskTemperatureChip("drivetemp"));
+  EXPECT_FALSE(SystemInfo::IsDiskTemperatureChip("k10temp"));
+  EXPECT_FALSE(SystemInfo::IsDiskTemperatureChip("amdgpu"));
+  EXPECT_FALSE(SystemInfo::IsDiskTemperatureChip("acpitz"));
+  EXPECT_FALSE(SystemInfo::IsDiskTemperatureChip(""));
+}
+
+TEST(DiskTemperature, ParsesMillidegrees) {
+  const auto kHot = SystemInfo::ParseMillidegreesCelsius("39850\n");
+  ASSERT_TRUE(kHot.has_value());
+  EXPECT_DOUBLE_EQ(*kHot, 39.85);
+  const auto kCold = SystemInfo::ParseMillidegreesCelsius("-5000\n");
+  ASSERT_TRUE(kCold.has_value());
+  EXPECT_DOUBLE_EQ(*kCold, -5.0);
+  EXPECT_FALSE(SystemInfo::ParseMillidegreesCelsius("").has_value());
+  EXPECT_FALSE(SystemInfo::ParseMillidegreesCelsius("garbage").has_value());
+}
+
+TEST(DiskTemperature, LiveReaderSortedAndWellFormed) {
+  const std::vector<tauriel::DiskTemperature> kTemps =
+      SystemInfo::GetDiskTemperatures();
+  for (std::size_t i = 0; i < kTemps.size(); ++i) {
+    EXPECT_FALSE(kTemps[i].device.empty());
+    EXPECT_FALSE(kTemps[i].label.empty());
+    EXPECT_GT(kTemps[i].celsius, -50.0);
+    EXPECT_LT(kTemps[i].celsius, 150.0);
+    if (i > 0) {
+      const tauriel::DiskTemperature& kPrev = kTemps[i - 1];
+      EXPECT_TRUE(
+          kPrev.device < kTemps[i].device ||
+          (kPrev.device == kTemps[i].device && kPrev.label <= kTemps[i].label));
+    }
+  }
+}
+
+TEST(DiskInfo, StandardClassification) {
+  EXPECT_EQ(SystemInfo::DiskStandard(
+                "nvme", "/sys/devices/pci0000:00/0000:01:00.0/nvme/nvme0"),
+            "NVMe");
+  EXPECT_EQ(SystemInfo::DiskStandard(
+                "sd",
+                "/sys/devices/pci0000:00/0000:00:1f.2/ata1/host0/target0:0:0/"
+                "0:0:0:0"),
+            "ATA");
+  EXPECT_EQ(SystemInfo::DiskStandard("ahci", ""), "ATA");
+  EXPECT_EQ(SystemInfo::DiskStandard(
+                "sd",
+                "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1/1-1:1.0/"
+                "host2/target2:0:0/2:0:0:0"),
+            "SCSI");
+  EXPECT_EQ(SystemInfo::DiskStandard("mmcblk", ""), "MMC");
+  EXPECT_EQ(SystemInfo::DiskStandard("", ""), "n/a");
+}
+
+TEST(DiskInfo, FeatureList) {
+  EXPECT_EQ(SystemInfo::FormatDiskFeatures("pcie", true, true, true),
+            "PCIE · TRIM · WRITE CACHE · HMB");
+  EXPECT_EQ(SystemInfo::FormatDiskFeatures("sata", true, false, false),
+            "SATA · TRIM");
+  EXPECT_EQ(SystemInfo::FormatDiskFeatures("", false, false, false), "");
+}
+
+TEST(DiskInfo, LiveReaderWellFormed) {
+  const std::vector<std::string> kDisks = SystemInfo::ListWholeDisks();
+  const tauriel::DiskInfo kInfo = SystemInfo::GetDiskInfo();
+  if (kDisks.empty()) {
+    EXPECT_TRUE(kInfo.device.empty());
+    return;
+  }
+  EXPECT_EQ(kInfo.device, kDisks.front());
+  EXPECT_FALSE(kInfo.standard.empty());
+  EXPECT_FALSE(kInfo.features.empty());
+  for (const std::string* field :
+       {&kInfo.driver, &kInfo.serial, &kInfo.firmware, &kInfo.standard,
+        &kInfo.features}) {
+    if (field->empty()) {
+      continue;
+    }
+    EXPECT_EQ(field->find_first_not_of(" \t\r\n"), 0U) << *field;
+    EXPECT_EQ(field->find_last_not_of(" \t\r\n"), field->size() - 1) << *field;
+  }
+}
+
+TEST(DiskHealth, ParsesNvmeSmartLog) {
+  std::string log(512, '\0');
+  log[0] = 0;  // critical warning clear
+  log[1] = 0x3c;
+  log[2] = 0x01;  // 316 K = 43 C
+  log[3] = 100;   // available spare %
+  log[4] = 10;    // spare threshold
+  log[5] = 3;     // percentage used
+  const auto write_le64 = [](std::string& target, std::size_t off,
+                             std::uint64_t value) {
+    for (std::size_t i = 0; i < 8; ++i) {
+      target[off + i] = static_cast<char>((value >> (8 * i)) & 0xff);
+    }
+  };
+  write_le64(log, 128, 12345);  // power-on hours
+  write_le64(log, 160, 0);      // media errors
+  const tauriel::DiskHealth kGood = SystemInfo::ParseNvmeSmartLog(log);
+  EXPECT_TRUE(kGood.available);
+  EXPECT_EQ(kGood.status, "GOOD");
+  EXPECT_EQ(kGood.temperature_c, 43);
+  EXPECT_EQ(kGood.available_spare, 100);
+  EXPECT_EQ(kGood.percent_used, 3);
+  EXPECT_EQ(kGood.power_on_hours, 12345U);
+  EXPECT_EQ(kGood.media_errors, 0U);
+
+  std::string caution = log;
+  caution[0] = 0x01;  // available spare below threshold
+  EXPECT_EQ(SystemInfo::ParseNvmeSmartLog(caution).status, "CAUTION");
+  caution = log;
+  caution[5] = 100;  // endurance exhausted
+  EXPECT_EQ(SystemInfo::ParseNvmeSmartLog(caution).status, "CAUTION");
+  caution = log;
+  write_le64(caution, 160, 2);  // media errors
+  EXPECT_EQ(SystemInfo::ParseNvmeSmartLog(caution).status, "CAUTION");
+
+  std::string bad = log;
+  bad[0] = 0x04;  // reliability degraded
+  EXPECT_EQ(SystemInfo::ParseNvmeSmartLog(bad).status, "BAD");
+  bad[0] = 0x08;  // read-only mode
+  EXPECT_EQ(SystemInfo::ParseNvmeSmartLog(bad).status, "BAD");
+
+  const tauriel::DiskHealth kShort =
+      SystemInfo::ParseNvmeSmartLog(std::string(16, '\0'));
+  EXPECT_FALSE(kShort.available);
+  EXPECT_EQ(kShort.status, "n/a");
+}
+
+TEST(DiskHealth, LiveReaderConsistent) {
+  const tauriel::DiskHealth kHealth = SystemInfo::GetDiskHealth();
+  if (!kHealth.available) {
+    EXPECT_EQ(kHealth.status, "n/a");
+    return;
+  }
+  EXPECT_TRUE(kHealth.status == "GOOD" || kHealth.status == "CAUTION" ||
+              kHealth.status == "BAD");
+  EXPECT_GE(kHealth.percent_used, 0);
+  EXPECT_LE(kHealth.percent_used, 100);
+  EXPECT_GE(kHealth.available_spare, 0);
+  EXPECT_LE(kHealth.available_spare, 100);
+}
+
 TEST(MountedFilesystems, RootPresentAndPseudoFiltered) {
   const std::vector<tauriel::MountedFilesystem> kMounts =
       SystemInfo::ListMountedFilesystems();
