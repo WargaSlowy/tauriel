@@ -908,6 +908,20 @@ TEST(UninstallPackage, CommandOutcomePropagates) {
   EXPECT_FALSE(SystemInfo::GetInstalledPackages().empty());
 }
 
+TEST(DiskstatsParser, ParsesCountersAndRejectsGarbage) {
+  const std::string kLine =
+      " 259       0 nvme0n1 123 0 4567 89 10 0 8901 23 0 100 200";
+  const auto kParsed = SystemInfo::ParseDiskstatsLine(kLine, "nvme0n1");
+  ASSERT_TRUE(kParsed.has_value());
+  EXPECT_EQ(kParsed->read_sectors, 4567U);
+  EXPECT_EQ(kParsed->written_sectors, 8901U);
+  EXPECT_EQ(kParsed->io_ms, 100U);
+
+  EXPECT_FALSE(SystemInfo::ParseDiskstatsLine(kLine, "sda").has_value());
+  EXPECT_FALSE(SystemInfo::ParseDiskstatsLine("short line", "sda").has_value());
+  EXPECT_FALSE(SystemInfo::ParseDiskstatsLine("", "sda").has_value());
+}
+
 TEST(MountedFilesystems, RootPresentAndPseudoFiltered) {
   const std::vector<tauriel::MountedFilesystem> kMounts =
       SystemInfo::ListMountedFilesystems();

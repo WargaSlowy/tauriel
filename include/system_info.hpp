@@ -3,6 +3,8 @@
 
 #include <chrono>
 #include <cstdint>
+#include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,6 +44,14 @@ struct IoRate {
   double write_mb_s = 0;
   double util_percent = 0;
   std::string device;
+};
+
+// Raw /proc/diskstats counters for one block device. Kernel sectors are
+// 512 bytes regardless of the filesystem block size.
+struct DiskCounters {
+  std::uint64_t read_sectors = 0;
+  std::uint64_t written_sectors = 0;
+  std::uint64_t io_ms = 0;
 };
 
 struct NetRate {
@@ -194,6 +204,13 @@ class SystemInfo {
   // re-primes the delta baseline, so the next GetDiskIo reports 0.
   static std::vector<std::string> ListWholeDisks();
   void SetDiskDevice(const std::string& name);
+  // All block devices in /proc/diskstats, keyed by kernel name (sda,
+  // nvme0n1p6, dm-0, ...). Empty when the file is unreadable.
+  static std::map<std::string, DiskCounters> ListDiskCounters();
+  // Pure diskstats parser for one line; nullopt when the device does not
+  // match or the line is short.
+  static std::optional<DiskCounters> ParseDiskstatsLine(
+      const std::string& line, const std::string& device);
 
   // Stateless readers: no sampling baseline, so they hold no instance state.
   static MemoryUsage GetMemoryUsage();

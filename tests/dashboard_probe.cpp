@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -767,22 +768,40 @@ int main(int argc, char** argv) {
     auto* mount_table =
         storage_page_w->findChild<QTableWidget*>(QStringLiteral("mountTable"));
     CHECK(mount_table != nullptr);
-    CHECK(mount_table->columnCount() == 6);
+    CHECK(mount_table->columnCount() == 8);
     const std::array kHeaders = {
         QStringLiteral("DEVICE"), QStringLiteral("MOUNT POINT"),
         QStringLiteral("TYPE"),   QStringLiteral("SIZE"),
         QStringLiteral("USED"),   QStringLiteral("USE%"),
+        QStringLiteral("READ"),   QStringLiteral("WRITE"),
     };
-    for (int c = 0; c < 6; ++c) {
+    for (int c = 0; c < 8; ++c) {
       CHECK(mount_table->horizontalHeaderItem(c)->text() ==
             kHeaders[static_cast<std::size_t>(c)]);
     }
     CHECK(mount_table->rowCount() >= 1);
+    const auto kDiskCounters = tauriel::SystemInfo::ListDiskCounters();
     bool root_seen = false;
     for (int r = 0; r < mount_table->rowCount(); ++r) {
       const QString kMount = mount_table->item(r, 1)->text();
       CHECK(!kMount.startsWith(QStringLiteral("/proc")));
       CHECK(!kMount.startsWith(QStringLiteral("/sys")));
+      const QString kDevice = mount_table->item(r, 0)->text();
+      const std::string kDevicePath = kDevice.toStdString();
+      std::error_code kCanonicalError;
+      const std::filesystem::path kReal =
+          std::filesystem::canonical(kDevicePath, kCanonicalError);
+      const std::string kName =
+          std::filesystem::path(kCanonicalError ? kDevicePath : kReal.string())
+              .filename()
+              .string();
+      const bool kHasCounters = kDiskCounters.contains(kName);
+      for (int c = 6; c < 8; ++c) {
+        const QString kRate = mount_table->item(r, c)->text();
+        CHECK(kRate == QStringLiteral("n/a") ||
+              kRate.endsWith(QStringLiteral("/s")));
+        CHECK(kRate.endsWith(QStringLiteral("/s")) == kHasCounters);
+      }
       if (kMount == QStringLiteral("/")) {
         root_seen = true;
         CHECK(!mount_table->item(r, 2)->text().isEmpty());  // type

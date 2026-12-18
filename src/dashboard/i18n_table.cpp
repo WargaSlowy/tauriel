@@ -1644,6 +1644,30 @@ constexpr std::array kTableExtra = {
                 "USADO",
             },
     },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "READ",
+        .tr =
+            {
+                "BACA",
+                "قراءة",
+                "LECTURE",
+                "LEZEN",
+                "LECTURA",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "WRITE",
+        .tr =
+            {
+                "TULIS",
+                "كتابة",
+                "ÉCRITURE",
+                "SCHRIJVEN",
+                "ESCRITURA",
+            },
+    },
 };
 
 int LangIndex(const QString& code) {

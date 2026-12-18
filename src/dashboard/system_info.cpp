@@ -499,6 +499,50 @@ std::vector<MountedFilesystem> SystemInfo::ListMountedFilesystems() {
   return result;
 }
 
+std::optional<DiskCounters> SystemInfo::ParseDiskstatsLine(
+    const std::string& line, const std::string& device) {
+  std::istringstream ss(line);
+  std::string major;
+  std::string minor;
+  std::string name;
+  if (!(ss >> major >> minor >> name) || name != device) {
+    return std::nullopt;
+  }
+  // Fields after the name: reads completed, reads merged, sectors read,
+  // ms reading, writes completed, writes merged, sectors written, ms
+  // writing, ios in flight, ms doing io.
+  std::uint64_t skip = 0;
+  DiskCounters counters;
+  if (!(ss >> skip >> skip >> counters.read_sectors >> skip)) {
+    return std::nullopt;
+  }
+  if (!(ss >> skip >> skip >> counters.written_sectors >> skip >> skip >>
+        counters.io_ms)) {
+    return std::nullopt;
+  }
+  return counters;
+}
+
+std::map<std::string, DiskCounters> SystemInfo::ListDiskCounters() {
+  std::map<std::string, DiskCounters> counters;
+  std::ifstream diskstats("/proc/diskstats");
+  std::string line;
+  while (std::getline(diskstats, line)) {
+    std::istringstream ss(line);
+    std::string major;
+    std::string minor;
+    std::string name;
+    if (!(ss >> major >> minor >> name)) {
+      continue;
+    }
+    const auto kParsed = ParseDiskstatsLine(line, name);
+    if (kParsed.has_value()) {
+      counters[name] = *kParsed;
+    }
+  }
+  return counters;
+}
+
 std::vector<std::string> SystemInfo::ListWholeDisks() {
   return WholeDiskNames();
 }
@@ -526,53 +570,38 @@ IoRate SystemInfo::GetDiskIo() {
   }
   rate.device = disk_name_;
 
-  std::ifstream diskstats("/proc/diskstats");
-  std::string line;
-  while (std::getline(diskstats, line)) {
-    std::istringstream ss(line);
-    std::string major;
-    std::string minor;
-    std::string name;
-    ss >> major >> minor >> name;
-    if (name != disk_name_) {
-      continue;
-    }
-    // Fields after the name: reads completed, reads merged, sectors read,
-    // ms reading, writes completed, writes merged, sectors written, ms
-    // writing, ios in flight, ms doing io.
-    std::uint64_t skip = 0;
-    std::uint64_t sectors_read = 0;
-    std::uint64_t sectors_written = 0;
-    std::uint64_t ms_io = 0;
-    ss >> skip >> skip >> sectors_read >> skip;
-    ss >> skip >> skip >> sectors_written >> skip >> skip >> ms_io;
-
-    const auto kNow = std::chrono::steady_clock::now();
-    if (disk_primed_) {
-      const double kElapsed = ElapsedSeconds(disk_prev_.time);
-      if (kElapsed > 0 && sectors_read >= disk_prev_.sectors_read &&
-          sectors_written >= disk_prev_.sectors_written) {
-        rate.read_mb_s =
-            static_cast<double>(sectors_read - disk_prev_.sectors_read) *
-            kSectorBytes / kElapsed / kBytesPerMb;
-        rate.write_mb_s =
-            static_cast<double>(sectors_written - disk_prev_.sectors_written) *
-            kSectorBytes / kElapsed / kBytesPerMb;
-        const auto kBusyMs = static_cast<double>(ms_io - disk_prev_.ms_io);
-        rate.util_percent = 100.0 * kBusyMs / (kElapsed * 1000.0);
-        rate.util_percent = std::max<double>(rate.util_percent, 0);
-        rate.util_percent = std::min<double>(rate.util_percent, 100);
-      }
-    }
-    disk_prev_ = {
-        .sectors_read = sectors_read,
-        .sectors_written = sectors_written,
-        .ms_io = ms_io,
-        .time = kNow,
-    };
-    disk_primed_ = true;
-    break;
+  const auto kAllCounters = ListDiskCounters();
+  const auto kIt = kAllCounters.find(disk_name_);
+  if (kIt == kAllCounters.end()) {
+    return rate;
   }
+  const DiskCounters& counters = kIt->second;
+
+  const auto kNow = std::chrono::steady_clock::now();
+  if (disk_primed_) {
+    const double kElapsed = ElapsedSeconds(disk_prev_.time);
+    if (kElapsed > 0 && counters.read_sectors >= disk_prev_.sectors_read &&
+        counters.written_sectors >= disk_prev_.sectors_written) {
+      rate.read_mb_s =
+          static_cast<double>(counters.read_sectors - disk_prev_.sectors_read) *
+          kSectorBytes / kElapsed / kBytesPerMb;
+      rate.write_mb_s = static_cast<double>(counters.written_sectors -
+                                            disk_prev_.sectors_written) *
+                        kSectorBytes / kElapsed / kBytesPerMb;
+      const auto kBusyMs =
+          static_cast<double>(counters.io_ms - disk_prev_.ms_io);
+      rate.util_percent = 100.0 * kBusyMs / (kElapsed * 1000.0);
+      rate.util_percent = std::max<double>(rate.util_percent, 0);
+      rate.util_percent = std::min<double>(rate.util_percent, 100);
+    }
+  }
+  disk_prev_ = {
+      .sectors_read = counters.read_sectors,
+      .sectors_written = counters.written_sectors,
+      .ms_io = counters.io_ms,
+      .time = kNow,
+  };
+  disk_primed_ = true;
   return rate;
 }
 
