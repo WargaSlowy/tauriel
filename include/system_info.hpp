@@ -57,6 +57,38 @@ struct DirectoryScanResult {
   std::size_t skipped = 0;  // unreadable directories
 };
 
+// One disk hwmon temperature sensor. Only real disk chips (nvme,
+// drivetemp) are reported; absent hardware yields an empty vector.
+struct DiskTemperature {
+  std::string device;
+  std::string label;
+  double celsius = 0;
+};
+
+// Static drive metadata from /sys/block/<disk>/device. Empty fields mean
+// the kernel exposes no value; the UI renders them as n/a.
+struct DiskInfo {
+  std::string device;
+  std::string driver;
+  std::string serial;
+  std::string firmware;
+  std::string standard;
+  std::string features;
+};
+
+// NVMe SMART/health log summary. available is false when the log cannot
+// be read (non-NVMe disk or missing permission); the UI then shows n/a.
+struct DiskHealth {
+  bool available = false;
+  std::string status = "n/a";
+  int temperature_c = 0;
+  int available_spare = 0;
+  int spare_threshold = 0;
+  int percent_used = 0;
+  std::uint64_t power_on_hours = 0;
+  std::uint64_t media_errors = 0;
+};
+
 struct IoRate {
   double read_mb_s = 0;
   double write_mb_s = 0;
@@ -262,6 +294,32 @@ class SystemInfo {
   // ends the line (no value), vendor falls back to "unknown".
   static CpuStaticInfo ParseCpuInfo(const std::string& content);
   static std::vector<CpuTemperature> GetCpuTemperature();
+  // Disk temperature sensors from /sys/class/hwmon (nvme/drivetemp chips),
+  // sorted by device then label. Pure helpers parse chip names and
+  // millidegree sysfs readings.
+  static bool IsDiskTemperatureChip(std::string_view name);
+  static std::optional<double> ParseMillidegreesCelsius(
+      const std::string& content);
+  static std::vector<DiskTemperature> GetDiskTemperatures();
+  // Static drive metadata for a whole disk (first whole disk by default).
+  // Pure helpers classify the interface standard and format capabilities.
+  static std::string_view DiskStandard(std::string_view driver,
+                                       std::string_view device_path);
+  static std::string FormatDiskFeatures(std::string_view transport, bool trim,
+                                        bool write_cache, bool hmb);
+  static DiskInfo GetDiskInfo(const std::string& device = "");
+  // NVMe SMART/health log via the kernel admin passthrough ioctl. Pure
+  // parser for a 512-byte log page; reader picks the whole disk by default.
+  static DiskHealth ParseNvmeSmartLog(std::string_view log);
+  // Pure mapping from UDisks2 NVMe.Controller properties. Warnings are the
+  // SmartCriticalWarning strings ("spare", "degraded", ...).
+  static DiskHealth ParseUdisksSmart(const std::vector<std::string>& warnings,
+                                     int temperature_kelvin,
+                                     int available_spare, int spare_threshold,
+                                     int percent_used,
+                                     std::uint64_t power_on_hours,
+                                     std::uint64_t media_errors);
+  static DiskHealth GetDiskHealth(const std::string& device = "");
   static std::vector<double> GetPerCoreFrequency();
   static ThrottlingInfo GetThrottling();
 

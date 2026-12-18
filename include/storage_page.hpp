@@ -7,11 +7,13 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "card.hpp"
 #include "system_info.hpp"
 
 class QCompleter;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -49,6 +51,8 @@ class StoragePage : public QWidget {
   void FinishScan(const DirectoryScanResult& result);
   void RenderScanStatus();
   void UpdatePathCompletions();
+  void RenderTemperatures();
+  void RenderDiskInfo();
 
   QTableWidget* mount_table_ = nullptr;
   Card card_;
@@ -69,6 +73,15 @@ class StoragePage : public QWidget {
   DirectoryScanResult last_result_;
   bool has_result_ = false;
   bool scanning_ = false;
+
+  Card temp_card_;
+  QWidget* temp_grid_ = nullptr;
+  QGridLayout* temp_grid_layout_ = nullptr;
+  QWidget* disk_info_block_ = nullptr;
+  QGridLayout* disk_info_layout_ = nullptr;
+  std::vector<DiskTemperature> disk_temps_;
+  DiskInfo disk_info_;
+  DiskHealth disk_health_;
 };
 
 }  // namespace tauriel

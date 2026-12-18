@@ -285,3 +285,64 @@ QLabel#dirScanStatus {
   color: #b3b9b8;
   font-size: 11px;
 }
+
+QWidget#diskTempGrid {
+  background: transparent;
+}
+QWidget#diskTempTile {
+  background: #141b1e;
+  border: 1px solid #404749;
+}
+QLabel#diskTempDevice {
+  color: #b3b9b8;
+  font-size: 10px;
+  font-weight: 600;
+}
+QLabel#diskTempValue {
+  color: #8ccf7e;
+  font-size: 22px;
+  font-weight: 700;
+}
+QLabel#diskTempLabel {
+  color: #b3b9b8;
+  font-size: 10px;
+  font-weight: 600;
+}
+QWidget#diskHealthTile {
+  background: #141b1e;
+  border: 1px solid #404749;
+}
+QLabel#diskHealthTitle {
+  color: #b3b9b8;
+  font-size: 10px;
+  font-weight: 600;
+}
+QLabel#diskHealthValue {
+  color: #dadada;
+  font-size: 22px;
+  font-weight: 700;
+}
+QLabel#diskHealthValue[healthStatus="good"] {
+  color: #8ccf7e;
+}
+QLabel#diskHealthValue[healthStatus="caution"] {
+  color: #e6c07b;
+}
+QLabel#diskHealthValue[healthStatus="bad"] {
+  color: #e06c75;
+}
+QLabel#diskHealthLabel {
+  color: #b3b9b8;
+  font-size: 10px;
+  font-weight: 600;
+}
+QLabel#diskInfoKey {
+  color: #b3b9b8;
+  font-size: 10px;
+  font-weight: 600;
+}
+QLabel[diskInfoValue="true"] {
+  color: #dadada;
+  font-size: 10px;
+  font-weight: 600;
+}

@@ -3,6 +3,7 @@
 #include <QCompleter>
 #include <QDir>
 #include <QEvent>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -73,9 +74,14 @@ std::string DiskName(const std::string& device) {
 
 StoragePage::StoragePage(QWidget* parent) : QWidget(parent) {
   setObjectName(QStringLiteral("storagePage"));
-  auto* page = new QVBoxLayout(this);
+  auto* page = new QGridLayout(this);
   page->setContentsMargins(0, 0, 0, 0);
-  page->setSpacing(14);
+  page->setHorizontalSpacing(14);
+  page->setVerticalSpacing(14);
+  page->setColumnStretch(0, 2);
+  page->setColumnStretch(1, 1);
+  page->setRowStretch(0, 3);
+  page->setRowStretch(1, 2);
 
   card_ =
       MakeCard(tr("ALL MOUNTED FILESYSTEMS"), tr("kernel mount table"), this);
@@ -99,7 +105,7 @@ StoragePage::StoragePage(QWidget* parent) : QWidget(parent) {
   mount_table_->viewport()->installEventFilter(this);
   mount_table_->setMinimumHeight(160);
   card_.body->addWidget(mount_table_, 1);
-  page->addWidget(card_.widget, 3);
+  page->addWidget(card_.widget, 0, 0, 1, 2);
 
   dir_card_ =
       MakeCard(tr("LARGEST DIRECTORIES"), tr("folder size scanner"), this);
@@ -150,7 +156,30 @@ StoragePage::StoragePage(QWidget* parent) : QWidget(parent) {
       2, QHeaderView::ResizeToContents);
   dir_table_->setMinimumHeight(100);
   dir_card_.body->addWidget(dir_table_, 1);
-  page->addWidget(dir_card_.widget, 2);
+  page->addWidget(dir_card_.widget, 1, 0);
+
+  temp_card_ = MakeCard(tr("DISK INFO"), tr("sysfs drive details"), this);
+  temp_card_.body->setSpacing(8);
+  temp_grid_ = new QWidget(temp_card_.widget);
+  temp_grid_->setObjectName(QStringLiteral("diskTempGrid"));
+  temp_grid_layout_ = new QGridLayout(temp_grid_);
+  temp_grid_layout_->setContentsMargins(0, 0, 0, 0);
+  temp_grid_layout_->setHorizontalSpacing(8);
+  temp_grid_layout_->setVerticalSpacing(8);
+  temp_grid_layout_->setColumnStretch(0, 1);
+  temp_grid_layout_->setColumnStretch(1, 1);
+  temp_grid_layout_->setAlignment(Qt::AlignTop);
+  temp_card_.body->addWidget(temp_grid_);
+  disk_info_block_ = new QWidget(temp_card_.widget);
+  disk_info_block_->setObjectName(QStringLiteral("diskInfoBlock"));
+  disk_info_layout_ = new QGridLayout(disk_info_block_);
+  disk_info_layout_->setContentsMargins(0, 0, 0, 0);
+  disk_info_layout_->setHorizontalSpacing(8);
+  disk_info_layout_->setVerticalSpacing(3);
+  disk_info_layout_->setColumnStretch(1, 1);
+  temp_card_.body->addWidget(disk_info_block_);
+  temp_card_.body->addStretch(1);
+  page->addWidget(temp_card_.widget, 1, 1);
 
   connect(dir_scan_, &QPushButton::clicked, this,
           &StoragePage::ScanDirectories);
@@ -270,6 +299,110 @@ void StoragePage::UpdatePathCompletions() {
   }
 }
 
+void StoragePage::RenderTemperatures() {
+  while (QLayoutItem* item = temp_grid_layout_->takeAt(0)) {
+    delete item->widget();
+    delete item;
+  }
+  auto* health_tile = new QWidget(temp_grid_);
+  health_tile->setObjectName(QStringLiteral("diskHealthTile"));
+  health_tile->setAttribute(Qt::WA_StyledBackground, true);
+  auto* health_layout = new QVBoxLayout(health_tile);
+  health_layout->setContentsMargins(10, 8, 10, 8);
+  health_layout->setSpacing(2);
+  auto* health_title = new QLabel(tr("HEALTH").toUpper(), health_tile);
+  health_title->setObjectName(QStringLiteral("diskHealthTitle"));
+  QString health_text = QStringLiteral("n/a");
+  QString health_key = QStringLiteral("na");
+  if (disk_health_.available) {
+    if (disk_health_.status == "GOOD") {
+      health_text = tr("GOOD");
+      health_key = QStringLiteral("good");
+    } else if (disk_health_.status == "CAUTION") {
+      health_text = tr("CAUTION");
+      health_key = QStringLiteral("caution");
+    } else if (disk_health_.status == "BAD") {
+      health_text = tr("BAD");
+      health_key = QStringLiteral("bad");
+    }
+  }
+  auto* health_value = new QLabel(health_text, health_tile);
+  health_value->setObjectName(QStringLiteral("diskHealthValue"));
+  health_value->setProperty("healthStatus", health_key);
+  const QString kHealthLabel = disk_health_.available
+                                   ? QStringLiteral("%1% %2")
+                                         .arg(100 - disk_health_.percent_used)
+                                         .arg(tr("LEFT").toUpper())
+                                   : tr("NOT AVAILABLE").toUpper();
+  auto* health_label = new QLabel(kHealthLabel, health_tile);
+  health_label->setObjectName(QStringLiteral("diskHealthLabel"));
+  health_layout->addWidget(health_title);
+  health_layout->addWidget(health_value);
+  health_layout->addWidget(health_label);
+  temp_grid_layout_->addWidget(health_tile, 0, 0);
+
+  const auto kAddTile = [this](int row, int column, int span,
+                               const QString& device, const QString& value,
+                               const QString& label) {
+    auto* tile = new QWidget(temp_grid_);
+    tile->setObjectName(QStringLiteral("diskTempTile"));
+    tile->setAttribute(Qt::WA_StyledBackground, true);
+    auto* layout = new QVBoxLayout(tile);
+    layout->setContentsMargins(10, 8, 10, 8);
+    layout->setSpacing(2);
+    auto* device_label = new QLabel(device.toUpper(), tile);
+    device_label->setObjectName(QStringLiteral("diskTempDevice"));
+    auto* value_label = new QLabel(value, tile);
+    value_label->setObjectName(QStringLiteral("diskTempValue"));
+    auto* sensor_label = new QLabel(label.toUpper(), tile);
+    sensor_label->setObjectName(QStringLiteral("diskTempLabel"));
+    layout->addWidget(device_label);
+    layout->addWidget(value_label);
+    layout->addWidget(sensor_label);
+    temp_grid_layout_->addWidget(tile, row, column, 1, span);
+  };
+  constexpr int kColumns = 2;
+  if (disk_temps_.empty()) {
+    kAddTile(0, 1, 1, QString(), QStringLiteral("n/a"), tr("NOT SUPPORTED"));
+    return;
+  }
+  for (std::size_t i = 0; i < disk_temps_.size(); ++i) {
+    const DiskTemperature& entry = disk_temps_[i];
+    const int kIndex = static_cast<int>(i) + 1;  // health tile is first
+    const int kRow = kIndex / kColumns;
+    const int kColumn = kIndex % kColumns;
+    kAddTile(kRow, kColumn, 1, QString::fromStdString(entry.device),
+             QStringLiteral("%1°C").arg(entry.celsius, 0, 'f', 0),
+             QString::fromStdString(entry.label));
+  }
+}
+
+void StoragePage::RenderDiskInfo() {
+  while (QLayoutItem* item = disk_info_layout_->takeAt(0)) {
+    delete item->widget();
+    delete item;
+  }
+  const auto kAdd = [this](int row, const QString& key, const char* object,
+                           const std::string& value) {
+    auto* key_label = new QLabel(key.toUpper(), disk_info_block_);
+    key_label->setObjectName(QStringLiteral("diskInfoKey"));
+    const QString kValue = value.empty()
+                               ? QStringLiteral("n/a")
+                               : QString::fromStdString(value).toUpper();
+    auto* value_label = new QLabel(kValue, disk_info_block_);
+    value_label->setObjectName(QString::fromLatin1(object));
+    value_label->setProperty("diskInfoValue", true);
+    value_label->setWordWrap(true);
+    disk_info_layout_->addWidget(key_label, row, 0, Qt::AlignTop);
+    disk_info_layout_->addWidget(value_label, row, 1, Qt::AlignTop);
+  };
+  kAdd(0, tr("DRIVER"), "diskInfoDriver", disk_info_.driver);
+  kAdd(1, tr("SERIAL"), "diskInfoSerial", disk_info_.serial);
+  kAdd(2, tr("FIRMWARE"), "diskInfoFirmware", disk_info_.firmware);
+  kAdd(3, tr("STANDARD"), "diskInfoStandard", disk_info_.standard);
+  kAdd(4, tr("FEATURES"), "diskInfoFeatures", disk_info_.features);
+}
+
 void StoragePage::RenderScanStatus() {
   if (scanning_) {
     dir_status_->setText(tr("scanning…"));
@@ -362,6 +495,11 @@ void StoragePage::Refresh() {
     mount_table_->setItem(row, 7, new QTableWidgetItem(write_text));
   }
   FitColumns();
+  disk_temps_ = SystemInfo::GetDiskTemperatures();
+  disk_health_ = SystemInfo::GetDiskHealth();
+  RenderTemperatures();
+  disk_info_ = SystemInfo::GetDiskInfo();
+  RenderDiskInfo();
 }
 
 void StoragePage::FitColumns() {
@@ -420,6 +558,13 @@ void StoragePage::Retranslate() {
   dir_path_->setPlaceholderText(tr("folder to scan"));
   dir_table_->setHorizontalHeaderLabels(
       {tr("DIRECTORY"), tr("SIZE"), tr("FILES")});
+  if (auto* temp_title =
+          temp_card_.widget->findChild<QLabel*>(QStringLiteral("cardTitle"))) {
+    temp_title->setText(tr("DISK INFO").toUpper());
+  }
+  temp_card_.subtitle->setText(tr("sysfs drive details").toUpper());
+  RenderTemperatures();
+  RenderDiskInfo();
   RenderScanStatus();
   FitColumns();
 }
