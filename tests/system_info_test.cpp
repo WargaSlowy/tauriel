@@ -922,6 +922,55 @@ TEST(DiskstatsParser, ParsesCountersAndRejectsGarbage) {
   EXPECT_FALSE(SystemInfo::ParseDiskstatsLine("", "sda").has_value());
 }
 
+TEST(LargeDirectories, SortsImmediateSubdirsAndAggregatesRecursive) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  std::filesystem::create_directories(kRoot + "/big/nested");
+  std::filesystem::create_directories(kRoot + "/small");
+  std::filesystem::create_directories(kRoot + "/empty");
+  WriteTextFile(kRoot + "/big/a.bin", std::string(2 * 1024 * 1024, 'a'));
+  WriteTextFile(kRoot + "/big/nested/b.bin", std::string(1024 * 1024, 'b'));
+  WriteTextFile(kRoot + "/small/c.bin", std::string(64 * 1024, 'c'));
+  WriteTextFile(kRoot + "/root-file.bin", std::string(32 * 1024, 'd'));
+  std::filesystem::create_symlink(kRoot + "/big", kRoot + "/link-to-big");
+
+  const tauriel::DirectoryScanResult kScan =
+      SystemInfo::ScanLargestDirectories(kRoot, 2);
+  EXPECT_TRUE(kScan.readable);
+  EXPECT_FALSE(kScan.cancelled);
+  EXPECT_TRUE(kScan.error.empty());
+  ASSERT_EQ(kScan.directories.size(), 2U);
+  EXPECT_EQ(kScan.directories[0].path, kRoot + "/big");
+  EXPECT_EQ(kScan.directories[0].files, 2U);
+  EXPECT_GE(kScan.directories[0].bytes, 3 * 1024 * 1024);
+  EXPECT_EQ(kScan.directories[1].path, kRoot + "/small");
+  EXPECT_EQ(kScan.directories[1].files, 1U);
+  EXPECT_GT(kScan.directories[0].bytes, kScan.directories[1].bytes);
+  EXPECT_GE(kScan.total_bytes,
+            kScan.directories[0].bytes + kScan.directories[1].bytes);
+  EXPECT_EQ(kScan.total_files, 4U);
+  EXPECT_EQ(kScan.skipped, 0U);
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(LargeDirectories, UnreadableAndCancelled) {
+  const tauriel::DirectoryScanResult kBad =
+      SystemInfo::ScanLargestDirectories("/no/such/tauriel-directory");
+  EXPECT_FALSE(kBad.readable);
+  EXPECT_FALSE(kBad.error.empty());
+  EXPECT_TRUE(kBad.directories.empty());
+
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  WriteTextFile(kRoot + "/f.bin", "x");
+  std::atomic_bool cancel{true};
+  const tauriel::DirectoryScanResult kCancelled =
+      SystemInfo::ScanLargestDirectories(kRoot, 10, &cancel);
+  EXPECT_TRUE(kCancelled.cancelled);
+  EXPECT_TRUE(kCancelled.directories.empty());
+  std::filesystem::remove_all(kRoot);
+}
+
 TEST(MountedFilesystems, RootPresentAndPseudoFiltered) {
   const std::vector<tauriel::MountedFilesystem> kMounts =
       SystemInfo::ListMountedFilesystems();

@@ -5,6 +5,7 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QByteArray>
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
@@ -108,6 +109,35 @@ int main(int argc, char** argv) {
   CHECK(!ec);
   CHECK(setenv("XDG_CONFIG_HOME", kConfigHome.c_str(), 1) == 0);
   CHECK(setenv("XDG_CONFIG_DIRS", kConfigDirs.c_str(), 1) == 0);
+
+  // Directory scanner fixture: alpha is bigger than beta, root file only
+  // counts toward totals, nested files aggregate into alpha.
+  const std::filesystem::path kScanRoot = kRoot / "scan";
+  std::filesystem::create_directories(kScanRoot / "alpha" / "nested", ec);
+  CHECK(!ec);
+  std::filesystem::create_directories(kScanRoot / "beta", ec);
+  CHECK(!ec);
+  {
+    QFile alpha_a(
+        QString::fromStdString((kScanRoot / "alpha" / "a.bin").string()));
+    CHECK(alpha_a.open(QIODevice::WriteOnly));
+    CHECK(alpha_a.write(QByteArray(2048, 'a')) == 2048);
+    alpha_a.close();
+    QFile alpha_b(QString::fromStdString(
+        (kScanRoot / "alpha" / "nested" / "b.bin").string()));
+    CHECK(alpha_b.open(QIODevice::WriteOnly));
+    CHECK(alpha_b.write(QByteArray(1024, 'b')) == 1024);
+    alpha_b.close();
+    QFile beta_c(
+        QString::fromStdString((kScanRoot / "beta" / "c.bin").string()));
+    CHECK(beta_c.open(QIODevice::WriteOnly));
+    CHECK(beta_c.write(QByteArray(512, 'c')) == 512);
+    beta_c.close();
+    QFile root_d(QString::fromStdString((kScanRoot / "root.bin").string()));
+    CHECK(root_d.open(QIODevice::WriteOnly));
+    CHECK(root_d.write(QByteArray(256, 'd')) == 256);
+    root_d.close();
+  }
 
   QApplication app(argc, argv);
   InstallThemeAndFont(app);
@@ -810,6 +840,60 @@ int main(int argc, char** argv) {
       }
     }
     CHECK(root_seen);
+
+    // Large-directory card: idle until asked, then scans off the GUI
+    // thread and fills top subdirectories with recursive bytes/files.
+    auto* dir_path =
+        storage_page_w->findChild<QLineEdit*>(QStringLiteral("dirScanPath"));
+    CHECK(dir_path != nullptr);
+    CHECK(!dir_path->text().isEmpty());
+    auto* dir_scan = storage_page_w->findChild<QPushButton*>(
+        QStringLiteral("dirScanButton"));
+    CHECK(dir_scan != nullptr);
+    CHECK(dir_scan->text() == QStringLiteral("SCAN"));
+    auto* dir_cancel = storage_page_w->findChild<QPushButton*>(
+        QStringLiteral("dirCancelButton"));
+    CHECK(dir_cancel != nullptr);
+    CHECK(dir_cancel->text() == QStringLiteral("CANCEL"));
+    CHECK(!dir_cancel->isEnabled());
+    auto* dir_status =
+        storage_page_w->findChild<QLabel*>(QStringLiteral("dirScanStatus"));
+    CHECK(dir_status != nullptr);
+    auto* dir_table =
+        storage_page_w->findChild<QTableWidget*>(QStringLiteral("dirTable"));
+    CHECK(dir_table != nullptr);
+    CHECK(dir_table->columnCount() == 3);
+    CHECK(dir_table->horizontalHeaderItem(0)->text() ==
+          QStringLiteral("DIRECTORY"));
+    CHECK(dir_table->horizontalHeaderItem(1)->text() == QStringLiteral("SIZE"));
+    CHECK(dir_table->horizontalHeaderItem(2)->text() ==
+          QStringLiteral("FILES"));
+    CHECK(dir_table->rowCount() == 0);  // no automatic scan on paint/refresh
+    CHECK(dir_table->isVisible());
+    CHECK(dir_table->geometry().bottom() <=
+          dir_table->parentWidget()->height());
+
+    dir_path->setText(QString::fromStdString(kScanRoot.string()));
+    dir_scan->click();
+    CHECK(!dir_scan->isEnabled());
+    CHECK(dir_cancel->isEnabled());
+    for (int i = 0; i < 300 && !dir_scan->isEnabled(); ++i) {
+      QCoreApplication::processEvents();
+      QThread::msleep(10);
+    }
+    CHECK(dir_scan->isEnabled());
+    CHECK(!dir_cancel->isEnabled());
+    CHECK(dir_table->rowCount() == 2);
+    CHECK(dir_table->item(0, 0)->text() ==
+          QString::fromStdString((kScanRoot / "alpha").string()));
+    CHECK(dir_table->item(1, 0)->text() ==
+          QString::fromStdString((kScanRoot / "beta").string()));
+    CHECK(dir_table->item(0, 2)->text() == QStringLiteral("2"));
+    CHECK(dir_table->item(1, 2)->text() == QStringLiteral("1"));
+    CHECK(!dir_table->item(0, 1)->text().isEmpty());
+    CHECK(dir_status->text().contains(QStringLiteral("2 directories")));
+    CHECK(dir_status->text().contains(QStringLiteral("4 files")));
+    CHECK(dir_status->text().contains(QStringLiteral("0 skipped")));
     if (argc > 3) {
       dash->grab().save(QStringLiteral("/tmp/opencode/page-storage.png"));
     }
@@ -857,24 +941,27 @@ int main(int argc, char** argv) {
     const char* apps_sub;
     const char* nav_storage;
     const char* storage_card;
+    const char* dirs_card;
   };
   const std::array kLangSamples = {
       LangSample{1, "PENGATURAN", "AKTIVITAS SISTEM", "PAKET TERPASANG",
                  "FILTER PAKET…", "TIDAK ADA DATA PAKET", "PENYIMPANAN",
-                 "SEMUA SISTEM BERKAS TERPASANG"},
+                 "SEMUA SISTEM BERKAS TERPASANG", "DIREKTORI TERBESAR"},
       LangSample{4, "INSTELLINGEN", "SYSTEEMACTIVITEIT",
                  "GEÏNSTALLEERDE PAKKETTEN", "PAKKETTEN FILTEREN…",
                  "GEEN PAKKETDATA", "OPSLAG",
-                 "ALLE AANGEKOPPELDE BESTANDSSYSTEMEN"},
-      LangSample{5, "CONFIGURACIÓN", "ACTIVIDAD DEL SISTEMA",
-                 "PAQUETES INSTALADOS", "FILTRAR PAQUETES…",
-                 "SIN DATOS DE PAQUETES", "ALMACENAMIENTO",
-                 "TODOS LOS SISTEMAS DE ARCHIVOS MONTADOS"},
+                 "ALLE AANGEKOPPELDE BESTANDSSYSTEMEN", "GROOTSTE MAPS"},
+      LangSample{
+          5, "CONFIGURACIÓN", "ACTIVIDAD DEL SISTEMA", "PAQUETES INSTALADOS",
+          "FILTRAR PAQUETES…", "SIN DATOS DE PAQUETES", "ALMACENAMIENTO",
+          "TODOS LOS SISTEMAS DE ARCHIVOS MONTADOS", "DIRECTORIOS MÁS GRANDES"},
       LangSample{3, "PARAMÈTRES", "ACTIVITÉ SYSTÈME", "PAQUETS INSTALLÉS",
                  "FILTRER LES PAQUETS…", "AUCUNE DONNÉE DE PAQUET", "STOCKAGE",
-                 "TOUS LES SYSTÈMES DE FICHIERS MONTÉS"},
+                 "TOUS LES SYSTÈMES DE FICHIERS MONTÉS",
+                 "PLUS GRANDS DOSSIERS"},
       LangSample{2, "الإعدادات", "نشاط النظام", "الحزم المثبتة", "تصفية الحزم…",
-                 "لا توجد بيانات حزم", "التخزين", "جميع أنظمة الملفات المثبتة"},
+                 "لا توجد بيانات حزم", "التخزين", "جميع أنظمة الملفات المثبتة",
+                 "أكبر المجلدات"},
   };
   for (const LangSample& sample : kLangSamples) {
     lang_combo->setCurrentIndex(sample.index);
@@ -889,6 +976,13 @@ int main(int argc, char** argv) {
         storage_page_l->findChild<QLabel*>(QStringLiteral("cardTitle"));
     CHECK(storage_title != nullptr);
     CHECK(storage_title->text() == QString::fromUtf8(sample.storage_card));
+    auto* dir_table_l =
+        storage_page_l->findChild<QTableWidget*>(QStringLiteral("dirTable"));
+    CHECK(dir_table_l != nullptr);
+    auto* dir_title = dir_table_l->parentWidget()->findChild<QLabel*>(
+        QStringLiteral("cardTitle"));
+    CHECK(dir_title != nullptr);
+    CHECK(dir_title->text() == QString::fromUtf8(sample.dirs_card));
     // Scope to the page by objectName: the loaded Darkly style inserts a
     // TransitionWidget into the stack and reparents pages during nav
     // animations, so QObject child order is not stable (layout order is).

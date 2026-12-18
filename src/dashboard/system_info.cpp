@@ -2,6 +2,7 @@
 
 #include <dirent.h>
 #include <pwd.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -15,6 +16,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -440,6 +442,64 @@ std::string SystemInfo::FilesystemType(const std::string& path) {
   return best_type;
 }
 
+namespace {
+
+struct DirectoryTotals {
+  std::int64_t bytes = 0;
+  std::size_t files = 0;
+  std::size_t skipped = 0;
+};
+
+bool ScanCancelled(const std::atomic_bool* cancel) {
+  return cancel != nullptr && cancel->load();
+}
+
+std::int64_t EntryBytes(const struct stat& st) {
+  if (st.st_blocks > 0) {
+    return static_cast<std::int64_t>(st.st_blocks) * 512;
+  }
+  return st.st_size > 0 ? static_cast<std::int64_t>(st.st_size) : 0;
+}
+
+// Walks one directory on the same filesystem as its root. Directories that
+// cannot be opened are counted as skipped; cancellation stops at the next
+// entry.
+void WalkDirectory(const std::string& path, dev_t root_dev,
+                   const std::atomic_bool* cancel, DirectoryTotals& totals) {
+  if (ScanCancelled(cancel)) {
+    return;
+  }
+  DIR* dir = opendir(path.c_str());
+  if (dir == nullptr) {
+    ++totals.skipped;
+    return;
+  }
+  while (const dirent* entry = readdir(dir)) {
+    if (ScanCancelled(cancel)) {
+      break;
+    }
+    const std::string_view kName = entry->d_name;
+    if (kName == "." || kName == "..") {
+      continue;
+    }
+    const std::string kChild = path + "/" + std::string(kName);
+    struct stat st{};
+    if (lstat(kChild.c_str(), &st) != 0) {
+      ++totals.skipped;
+      continue;
+    }
+    if (S_ISREG(st.st_mode)) {
+      totals.bytes += EntryBytes(st);
+      ++totals.files;
+    } else if (S_ISDIR(st.st_mode) && st.st_dev == root_dev) {
+      WalkDirectory(kChild, root_dev, cancel, totals);
+    }
+  }
+  closedir(dir);
+}
+
+}  // namespace
+
 std::vector<MountedFilesystem> SystemInfo::ListMountedFilesystems() {
   // /proc/mounts and statvfs are the kernel interface, identical on every
   // distro; no df/lsblk subprocess or localized output involved.
@@ -496,6 +556,88 @@ std::vector<MountedFilesystem> SystemInfo::ListMountedFilesystems() {
     entry.avail_bytes = static_cast<std::int64_t>(fs.f_bavail) * kBlockSize;
     result.push_back(std::move(entry));
   }
+  return result;
+}
+
+DirectoryScanResult SystemInfo::ScanLargestDirectories(
+    const std::string& root, std::size_t limit,
+    const std::atomic_bool* cancel) {
+  DirectoryScanResult result;
+  struct stat root_st{};
+  if (stat(root.c_str(), &root_st) != 0) {
+    result.error = "cannot read " + root + ": " + std::strerror(errno);
+    return result;
+  }
+  if (!S_ISDIR(root_st.st_mode)) {
+    result.error = root + " is not a directory";
+    return result;
+  }
+  if (ScanCancelled(cancel)) {
+    result.cancelled = true;
+    return result;
+  }
+  DIR* dir = opendir(root.c_str());
+  if (dir == nullptr) {
+    result.error = "cannot read " + root + ": " + std::strerror(errno);
+    return result;
+  }
+  result.readable = true;
+  DirectoryTotals totals;
+  std::vector<DirectoryUsage> directories;
+  while (const dirent* entry = readdir(dir)) {
+    if (ScanCancelled(cancel)) {
+      closedir(dir);
+      result.cancelled = true;
+      result.directories.clear();
+      return result;
+    }
+    const std::string_view kName = entry->d_name;
+    if (kName == "." || kName == "..") {
+      continue;
+    }
+    const std::string kChild = root + "/" + std::string(kName);
+    struct stat st{};
+    if (lstat(kChild.c_str(), &st) != 0) {
+      ++totals.skipped;
+      continue;
+    }
+    if (S_ISREG(st.st_mode)) {
+      totals.bytes += EntryBytes(st);
+      ++totals.files;
+    } else if (S_ISDIR(st.st_mode) && st.st_dev == root_st.st_dev) {
+      DirectoryTotals child;
+      WalkDirectory(kChild, root_st.st_dev, cancel, child);
+      if (ScanCancelled(cancel)) {
+        closedir(dir);
+        result.cancelled = true;
+        result.directories.clear();
+        return result;
+      }
+      totals.bytes += child.bytes;
+      totals.files += child.files;
+      totals.skipped += child.skipped;
+      directories.push_back(DirectoryUsage{
+          .path = kChild,
+          .bytes = child.bytes,
+          .files = child.files,
+      });
+    }
+  }
+  closedir(dir);
+  std::ranges::sort(directories,
+                    [](const DirectoryUsage& a, const DirectoryUsage& b) {
+                      if (a.bytes != b.bytes) {
+                        return a.bytes > b.bytes;
+                      }
+                      return a.path < b.path;
+                    });
+  if (limit > 0 && directories.size() > limit) {
+    directories.resize(limit);
+  }
+  result.directories = std::move(directories);
+  result.total_bytes = totals.bytes;
+  result.total_files = totals.files;
+  result.skipped = totals.skipped;
   return result;
 }
 

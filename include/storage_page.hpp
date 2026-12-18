@@ -2,14 +2,20 @@
 #define TAURIEL_STORAGE_PAGE_HPP
 
 #include <QWidget>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <map>
 #include <string>
 
 #include "card.hpp"
+#include "system_info.hpp"
 
+class QLabel;
+class QLineEdit;
+class QPushButton;
 class QTableWidget;
+class QThread;
 
 namespace tauriel {
 
@@ -20,6 +26,7 @@ class StoragePage : public QWidget {
 
  public:
   explicit StoragePage(QWidget* parent = nullptr);
+  ~StoragePage() override;
   void Refresh();
   void Retranslate();
 
@@ -35,11 +42,26 @@ class StoragePage : public QWidget {
   };
 
   void FitColumns();
+  void ScanDirectories();
+  void FinishScan(const DirectoryScanResult& result);
+  void RenderScanStatus();
 
   QTableWidget* mount_table_ = nullptr;
   Card card_;
   std::map<std::string, DiskSample> disk_samples_;
   bool fitting_ = false;
+
+  QLineEdit* dir_path_ = nullptr;
+  QPushButton* dir_scan_ = nullptr;
+  QPushButton* dir_cancel_ = nullptr;
+  QLabel* dir_status_ = nullptr;
+  QTableWidget* dir_table_ = nullptr;
+  Card dir_card_;
+  QThread* scan_thread_ = nullptr;
+  std::atomic_bool scan_cancel_{false};
+  DirectoryScanResult last_result_;
+  bool has_result_ = false;
+  bool scanning_ = false;
 };
 
 }  // namespace tauriel

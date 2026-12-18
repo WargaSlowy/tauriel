@@ -1,6 +1,7 @@
 #ifndef TAURIEL_SYSTEM_INFO_HPP
 #define TAURIEL_SYSTEM_INFO_HPP
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -37,6 +38,23 @@ struct MountedFilesystem {
   std::int64_t total_bytes = 0;
   std::int64_t used_bytes = 0;
   std::int64_t avail_bytes = 0;
+};
+
+struct DirectoryUsage {
+  std::string path;
+  std::int64_t bytes = 0;
+  std::size_t files = 0;
+};
+
+// Result of walking one root directory without following symlinks.
+struct DirectoryScanResult {
+  bool readable = false;
+  bool cancelled = false;
+  std::string error;
+  std::vector<DirectoryUsage> directories;  // sorted, capped at limit
+  std::int64_t total_bytes = 0;
+  std::size_t total_files = 0;
+  std::size_t skipped = 0;  // unreadable directories
 };
 
 struct IoRate {
@@ -216,6 +234,12 @@ class SystemInfo {
   static MemoryUsage GetMemoryUsage();
   static DiskUsage GetDiskUsage(const std::string& path = "/");
   static std::vector<MountedFilesystem> ListMountedFilesystems();
+  // Immediate subdirectories of root sorted by recursive byte usage.
+  // Symlinks and other filesystems are skipped; unreadable subdirectories
+  // are counted in skipped and do not abort the walk. cancel may be null.
+  static DirectoryScanResult ScanLargestDirectories(
+      const std::string& root, std::size_t limit = 10,
+      const std::atomic_bool* cancel = nullptr);
   static LoadAverage GetLoad();
   static std::string GetUptime();
   static std::string GetKernel();

@@ -1668,6 +1668,138 @@ constexpr std::array kTableExtra = {
                 "ESCRITURA",
             },
     },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "LARGEST DIRECTORIES",
+        .tr =
+            {
+                "DIREKTORI TERBESAR",
+                "أكبر المجلدات",
+                "PLUS GRANDS DOSSIERS",
+                "GROOTSTE MAPS",
+                "DIRECTORIOS MÁS GRANDES",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "folder size scanner",
+        .tr =
+            {
+                "PEMINDAI UKURAN FOLDER",
+                "ماسح أحجام المجلدات",
+                "ANALYSEUR DE TAILLE DE DOSSIER",
+                "MAPGROOTTE-SCANNER",
+                "ANALIZADOR DE TAMAÑO DE CARPETA",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "SCAN",
+        .tr =
+            {
+                "PINDAI",
+                "فحص",
+                "ANALYSER",
+                "SCANNEN",
+                "ANALIZAR",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "CANCEL",
+        .tr =
+            {
+                "BATAL",
+                "إلغاء",
+                "ANNULER",
+                "ANNULEREN",
+                "CANCELAR",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "folder to scan",
+        .tr =
+            {
+                "FOLDER UNTUK DIPINDAI",
+                "المجلد المراد فحصه",
+                "DOSSIER À ANALYSER",
+                "MAP OM TE SCANNEN",
+                "CARPETA A ANALIZAR",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "DIRECTORY",
+        .tr =
+            {
+                "DIREKTORI",
+                "المجلد",
+                "DOSSIER",
+                "MAP",
+                "DIRECTORIO",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "FILES",
+        .tr =
+            {
+                "BERKAS",
+                "الملفات",
+                "FICHIERS",
+                "BESTANDEN",
+                "ARCHIVOS",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "scanning…",
+        .tr =
+            {
+                "memindai…",
+                "جارٍ الفحص…",
+                "analyse…",
+                "scannen…",
+                "analizando…",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "scan cancelled",
+        .tr =
+            {
+                "pemindaian dibatalkan",
+                "تم إلغاء الفحص",
+                "analyse annulée",
+                "scan geannuleerd",
+                "análisis cancelado",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "%1 directories · %2 files · %3 skipped",
+        .tr =
+            {
+                "%1 direktori · %2 berkas · %3 dilewati",
+                "%1 مجلد · %2 ملف · %3 تم تخطيه",
+                "%1 dossiers · %2 fichiers · %3 ignorés",
+                "%1 mappen · %2 bestanden · %3 overgeslagen",
+                "%1 directorios · %2 archivos · %3 omitidos",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "enter a folder path",
+        .tr =
+            {
+                "masukkan jalur folder",
+                "أدخل مسار المجلد",
+                "saisissez un chemin de dossier",
+                "voer een mappad in",
+                "introduce una ruta de carpeta",
+            },
+    },
 };
 
 int LangIndex(const QString& code) {
