@@ -13,6 +13,7 @@
 #include "card.hpp"
 #include "system_info.hpp"
 
+class QComboBox;
 class QCompleter;
 class QGridLayout;
 class QLabel;
@@ -31,7 +32,8 @@ class StoragePage : public QWidget {
   Q_OBJECT
 
  public:
-  explicit StoragePage(QWidget* parent = nullptr);
+  explicit StoragePage(QWidget* parent = nullptr,
+                       std::vector<std::string> disks = {});
   ~StoragePage() override;
   void Refresh();
   void Retranslate();
@@ -57,6 +59,9 @@ class StoragePage : public QWidget {
   void UpdatePathCompletions();
   void RenderTemperatures();
   void RenderDiskInfo();
+  void SyncDiskCombo();
+  void SelectDisk(int index);
+  void LoadSelectedDisk();
 
   QTableWidget* mount_table_ = nullptr;
   Card card_;
@@ -81,6 +86,12 @@ class StoragePage : public QWidget {
   Card temp_card_;
   QWidget* temp_grid_ = nullptr;
   QGridLayout* temp_grid_layout_ = nullptr;
+  QWidget* disk_select_row_ = nullptr;
+  QLabel* disk_select_label_ = nullptr;
+  QComboBox* disk_combo_ = nullptr;
+  std::vector<std::string> fixed_disks_;
+  std::vector<std::string> disk_names_;
+  std::string selected_disk_;
   QWidget* disk_info_block_ = nullptr;
   QGridLayout* disk_info_layout_ = nullptr;
   std::vector<DiskTemperature> disk_temps_;
