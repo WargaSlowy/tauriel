@@ -109,6 +109,21 @@ QLineEdit {
   font-size: 11px;
 }
 QLineEdit:focus { border-color: #8ccf7e; }
+QComboBox {
+  background: #141b1e;
+  border: 1px solid #404749;
+  color: #dadada;
+  padding: 4px 8px;
+  font-size: 11px;
+}
+QComboBox:focus { border-color: #8ccf7e; }
+QComboBox QAbstractItemView {
+  background: #141b1e;
+  color: #dadada;
+  selection-background-color: #8ccf7e;
+  selection-color: #141b1e;
+  border: 1px solid #404749;
+}
 QScrollBar:vertical { background: #232a2d; width: 10px; margin: 0; }
 QScrollBar::handle:vertical { background: #404749; min-height: 30px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
@@ -336,6 +351,7 @@ QLabel#diskHealthLabel {
   font-size: 10px;
   font-weight: 600;
 }
+QLabel#diskSelectLabel,
 QLabel#diskInfoKey {
   color: #b3b9b8;
   font-size: 10px;

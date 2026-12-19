@@ -1,5 +1,6 @@
 #include "storage_page.hpp"
 
+#include <QComboBox>
 #include <QCompleter>
 #include <QDir>
 #include <QEvent>
@@ -10,6 +11,7 @@
 #include <QLineEdit>
 #include <QMetaObject>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QStringListModel>
 #include <QTableWidget>
 #include <QThread>
@@ -72,7 +74,8 @@ std::string DiskName(const std::string& device) {
 
 }  // namespace
 
-StoragePage::StoragePage(QWidget* parent) : QWidget(parent) {
+StoragePage::StoragePage(QWidget* parent, std::vector<std::string> disks)
+    : QWidget(parent), fixed_disks_(std::move(disks)) {
   setObjectName(QStringLiteral("storagePage"));
   auto* page = new QGridLayout(this);
   page->setContentsMargins(0, 0, 0, 0);
@@ -160,6 +163,20 @@ StoragePage::StoragePage(QWidget* parent) : QWidget(parent) {
 
   temp_card_ = MakeCard(tr("DISK INFO"), tr("sysfs drive details"), this);
   temp_card_.body->setSpacing(8);
+  disk_select_row_ = new QWidget(temp_card_.widget);
+  disk_select_row_->setObjectName(QStringLiteral("diskSelectRow"));
+  auto* disk_select_layout = new QHBoxLayout(disk_select_row_);
+  disk_select_layout->setContentsMargins(0, 0, 0, 0);
+  disk_select_layout->setSpacing(8);
+  disk_select_label_ = new QLabel(tr("DEVICE"), disk_select_row_);
+  disk_select_label_->setObjectName(QStringLiteral("diskSelectLabel"));
+  disk_combo_ = new QComboBox(disk_select_row_);
+  disk_combo_->setObjectName(QStringLiteral("diskCombo"));
+  disk_combo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  disk_select_layout->addWidget(disk_select_label_);
+  disk_select_layout->addWidget(disk_combo_, 1);
+  disk_select_row_->setVisible(false);
+  temp_card_.body->addWidget(disk_select_row_);
   temp_grid_ = new QWidget(temp_card_.widget);
   temp_grid_->setObjectName(QStringLiteral("diskTempGrid"));
   temp_grid_layout_ = new QGridLayout(temp_grid_);
@@ -191,6 +208,8 @@ StoragePage::StoragePage(QWidget* parent) : QWidget(parent) {
           [this](const QString&) { dir_completion_timer_->start(); });
   connect(dir_completion_timer_, &QTimer::timeout, this,
           &StoragePage::UpdatePathCompletions);
+  connect(disk_combo_, &QComboBox::currentIndexChanged, this,
+          &StoragePage::SelectDisk);
   Refresh();
 }
 
@@ -385,6 +404,38 @@ void StoragePage::RenderTemperatures() {
   }
 }
 
+void StoragePage::SyncDiskCombo() {
+  const QSignalBlocker kBlocker(disk_combo_);
+  disk_combo_->clear();
+  for (const std::string& disk : disk_names_) {
+    const QString kName = QString::fromStdString(disk);
+    disk_combo_->addItem(kName, kName);
+  }
+  if (std::ranges::find(disk_names_, selected_disk_) == disk_names_.end()) {
+    selected_disk_ = disk_names_.empty() ? std::string() : disk_names_.front();
+  }
+  disk_combo_->setCurrentIndex(
+      disk_combo_->findData(QString::fromStdString(selected_disk_)));
+  disk_select_row_->setVisible(disk_names_.size() > 1);
+}
+
+void StoragePage::SelectDisk(int index) {
+  const std::string kDisk =
+      disk_combo_->itemData(index).toString().toStdString();
+  if (kDisk.empty() || kDisk == selected_disk_) {
+    return;
+  }
+  selected_disk_ = kDisk;
+  LoadSelectedDisk();
+}
+
+void StoragePage::LoadSelectedDisk() {
+  disk_health_ = SystemInfo::GetDiskHealth(selected_disk_);
+  disk_info_ = SystemInfo::GetDiskInfo(selected_disk_);
+  RenderTemperatures();
+  RenderDiskInfo();
+}
+
 void StoragePage::RenderDiskInfo() {
   while (QLayoutItem* item = disk_info_layout_->takeAt(0)) {
     delete item->widget();
@@ -515,11 +566,14 @@ void StoragePage::Refresh() {
     mount_table_->setItem(row, 7, new QTableWidgetItem(write_text));
   }
   FitColumns();
+  const std::vector<std::string> kDisks =
+      fixed_disks_.empty() ? SystemInfo::ListWholeDisks() : fixed_disks_;
+  if (kDisks != disk_names_) {
+    disk_names_ = kDisks;
+    SyncDiskCombo();
+  }
   disk_temps_ = SystemInfo::GetDiskTemperatures();
-  disk_health_ = SystemInfo::GetDiskHealth();
-  RenderTemperatures();
-  disk_info_ = SystemInfo::GetDiskInfo();
-  RenderDiskInfo();
+  LoadSelectedDisk();
 }
 
 void StoragePage::FitColumns() {
@@ -583,6 +637,7 @@ void StoragePage::Retranslate() {
     temp_title->setText(tr("DISK INFO").toUpper());
   }
   temp_card_.subtitle->setText(tr("sysfs drive details").toUpper());
+  disk_select_label_->setText(tr("DEVICE"));
   RenderTemperatures();
   RenderDiskInfo();
   RenderScanStatus();

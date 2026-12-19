@@ -1,18 +1,3 @@
-// Offscreen UI probe: builds the dashboard, asserts the Apps section data
-// landed in the tables, optionally saves a screenshot. Exit 0 = pass.
-#include <sys/wait.h>
-#include <unistd.h>
-
-#include <QAbstractButton>
-#include <QApplication>
-#include <QByteArray>
-#include <QCheckBox>
-#include <QColor>
-#include <QComboBox>
-#include <QCompleter>
-#include <QDialog>
-#include <QEvent>
-#include <QFile>
 #include <QFontDatabase>
 #include <QImage>
 #include <QLabel>
@@ -1008,6 +993,76 @@ int main(int argc, char** argv) {
     CHECK(info_block != nullptr);
     CHECK(info_block->isVisible());
     CHECK(info_block->geometry().bottom() <= temp_card_widget->height());
+    auto* disk_combo =
+        storage_page_w->findChild<QComboBox*>(QStringLiteral("diskCombo"));
+    CHECK(disk_combo != nullptr);
+    const std::vector<std::string> kWholeDisks =
+        tauriel::SystemInfo::ListWholeDisks();
+    CHECK(disk_combo->count() == static_cast<int>(kWholeDisks.size()));
+    CHECK(disk_combo->isVisible() == (kWholeDisks.size() > 1));
+    if (!kWholeDisks.empty()) {
+      CHECK(disk_combo->currentText() ==
+            QString::fromStdString(kWholeDisks.front()));
+    }
+    {
+      std::vector<std::string> kChoices = {"tauriel-a", "tauriel-b"};
+      if (!kWholeDisks.empty()) {
+        kChoices = {kWholeDisks.front(), "tauriel-missing"};
+      }
+      tauriel::StoragePage combo_page(nullptr, kChoices);
+      combo_page.resize(420, 600);
+      combo_page.show();
+      QApplication::processEvents();
+      auto* combo =
+          combo_page.findChild<QComboBox*>(QStringLiteral("diskCombo"));
+      CHECK(combo != nullptr);
+      CHECK(combo->isVisible());
+      CHECK(combo->count() == 2);
+      CHECK(combo->currentText() == QString::fromStdString(kChoices.front()));
+      auto* combo_info =
+          combo_page.findChild<QWidget*>(QStringLiteral("diskInfoBlock"));
+      CHECK(combo_info != nullptr);
+      const auto kDriverText = [combo_info]() -> QString {
+        auto* label =
+            combo_info->findChild<QLabel*>(QStringLiteral("diskInfoDriver"));
+        return label == nullptr ? QString() : label->text();
+      };
+      const tauriel::DiskInfo kFirstInfo =
+          kWholeDisks.empty()
+              ? tauriel::DiskInfo()
+              : tauriel::SystemInfo::GetDiskInfo(kWholeDisks.front());
+      const QString kFirstDriver =
+          kFirstInfo.driver.empty()
+              ? QStringLiteral("n/a")
+              : QString::fromStdString(kFirstInfo.driver).toUpper();
+      CHECK(kDriverText() == kFirstDriver);
+      combo->setCurrentIndex(1);
+      QApplication::processEvents();
+      CHECK(combo->currentText() == QStringLiteral("tauriel-missing") ||
+            combo->currentText() == QStringLiteral("tauriel-b"));
+      CHECK(kDriverText() == QStringLiteral("n/a"));
+      auto* health_value =
+          combo_page.findChild<QLabel*>(QStringLiteral("diskHealthValue"));
+      CHECK(health_value != nullptr);
+      CHECK(health_value->text() == QStringLiteral("n/a"));
+      auto* health_label =
+          combo_page.findChild<QLabel*>(QStringLiteral("diskHealthLabel"));
+      CHECK(health_label != nullptr);
+      CHECK(health_label->text() == QStringLiteral("NOT AVAILABLE"));
+      combo->setCurrentIndex(0);
+      QApplication::processEvents();
+      CHECK(kDriverText() == kFirstDriver);
+
+      tauriel::StoragePage single_page(nullptr, {"tauriel-single"});
+      single_page.resize(420, 600);
+      single_page.show();
+      QApplication::processEvents();
+      auto* single_combo =
+          single_page.findChild<QComboBox*>(QStringLiteral("diskCombo"));
+      CHECK(single_combo != nullptr);
+      CHECK(single_combo->count() == 1);
+      CHECK(!single_combo->isVisible());
+    }
     const tauriel::DiskInfo kDisk = tauriel::SystemInfo::GetDiskInfo();
     struct InfoField {
       const char* object;
