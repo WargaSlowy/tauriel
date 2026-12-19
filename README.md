@@ -2,23 +2,18 @@
 ![banner](.github/banner.png)
 ![apps_section_window](.github/apps_section_window.png)
 
-A Linux system monitor dashboard, all black and white so it fits any desktop. It's split into four pages you can switch from the header:
+A black and white Linux system monitor dashboard with four pages in the header:
 
-- **Dashboard**: system activity, resources, core heatmap, memory, storage, and network I/O, refreshed every 5 seconds.
-- **Apps**: every package you've got installed (distro auto-detected from `/etc/os-release`) with an uninstall button in the package detail, a btop-style process list (PID, user, CPU%, memory%, name), and a Startup Apps card to toggle, edit, or delete autostart entries.
-- **Storage**: all mounted filesystems read from `/proc/mounts` + `statvfs(2)` (works across distros, kernel pseudo filesystems filtered out) with live READ/WRITE throughput per device from `/proc/diskstats`; devices without block stats show `n/a`. A LARGEST DIRECTORIES card scans a folder on demand off the GUI thread and ranks its immediate subfolders by recursive disk usage, with path autocomplete and cancel. A DISK INFO bento card shows drive driver/serial/firmware/standard/features, a SMART health tile (GOOD/CAUTION/BAD for NVMe and ATA/SATA drives: direct NVMe ioctl when permitted or UDisks2 for normal users, otherwise n/a), and nvme/drivetemp hwmon temperatures.
-- **Settings**: the UI language (English, Bahasa Indonesia, Arabic, French, Dutch, Spanish), saved across restarts. Picking a language retranslates the whole interface right away: dashboard, apps, storage, nav, dialogs. An About card at the bottom shows the app version (fed from CMake's `PROJECT_VERSION`), the Qt version and license, and the author credit.
-
-More optimizer tools are coming later.
+- **Dashboard**: CPU, memory, storage, and network activity with a core heatmap, refreshed every 5 seconds.
+- **Apps**: installed packages with uninstall, a process list, and a Startup Apps card to toggle, edit, or delete entries.
+- **Storage**: mounted filesystems with live read/write throughput, a largest-directories scanner, and disk info with SMART health for NVMe and ATA/SATA drives.
+- **Settings**: UI language (English, Bahasa Indonesia, Arabic, French, Dutch, Spanish) and an About card.
 
 ## Dependencies
 
-- CMake 3.16 or newer
-- A C++20 compiler (GCC or Clang)
-- Qt 6 with the Widgets module
-- pkg-config and the libsystemd headers (for NVMe/ATA health via UDisks2)
+CMake 3.16+, a C++20 compiler (GCC or Clang), Qt 6 Widgets, pkg-config, and libsystemd headers.
 
-On Arch-based distros:
+On Arch:
 
 ```bash
 sudo pacman -S cmake qt6-base systemd-libs pkgconf
@@ -44,5 +39,4 @@ cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
 ```
 
-Runs the assert-based unit tests plus an offscreen UI probe that builds the
-dashboard, checks every page, and switches between them.
+Runs the unit tests plus an offscreen UI probe covering every page.
