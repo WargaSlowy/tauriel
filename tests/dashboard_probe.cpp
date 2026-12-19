@@ -1019,6 +1019,7 @@ int main(int argc, char** argv) {
         InfoField{"diskInfoFirmware", &kDisk.firmware},
         InfoField{"diskInfoStandard", &kDisk.standard},
         InfoField{"diskInfoFeatures", &kDisk.features},
+        InfoField{"diskInfoNand", &kDisk.nand_type},
     };
     for (const InfoField& field : kInfoFields) {
       auto* label =

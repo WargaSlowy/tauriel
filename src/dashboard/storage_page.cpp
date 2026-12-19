@@ -411,6 +411,7 @@ void StoragePage::RenderDiskInfo() {
   kAdd(4, tr("FEATURES"), "diskInfoFeatures", disk_info_.features);
   kAdd(5, tr("ROTATION"), "diskInfoRotation",
        SystemInfo::FormatRotationRate(disk_info_.rotation_rate));
+  kAdd(6, tr("NAND"), "diskInfoNand", disk_info_.nand_type);
 }
 
 void StoragePage::RenderScanStatus() {
