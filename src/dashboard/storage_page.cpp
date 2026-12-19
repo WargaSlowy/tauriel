@@ -303,7 +303,7 @@ QString StoragePage::HealthDetail(const DiskHealth& health) {
   if (!health.available) {
     return tr("NOT AVAILABLE").toUpper();
   }
-  if (health.kind == "ata") {
+  if (health.kind == "ata" && !health.wear_available) {
     return QStringLiteral("SMART");
   }
   return QStringLiteral("%1% %2")
@@ -412,6 +412,15 @@ void StoragePage::RenderDiskInfo() {
   kAdd(5, tr("ROTATION"), "diskInfoRotation",
        SystemInfo::FormatRotationRate(disk_info_.rotation_rate));
   kAdd(6, tr("NAND"), "diskInfoNand", disk_info_.nand_type);
+  const std::string kWear = disk_health_.wear_available
+                                ? std::to_string(disk_health_.percent_used) +
+                                      "% " + tr("USED").toUtf8().toStdString()
+                                : std::string();
+  kAdd(7, tr("WEAR"), "diskInfoWear", kWear);
+  const std::string kCrc = disk_health_.crc_available
+                               ? std::to_string(disk_health_.crc_errors)
+                               : std::string();
+  kAdd(8, tr("CRC ERROR"), "diskInfoCrc", kCrc);
 }
 
 void StoragePage::RenderScanStatus() {

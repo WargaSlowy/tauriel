@@ -6,7 +6,7 @@ A black and white Linux system monitor dashboard with four pages in the header:
 
 - **Dashboard**: CPU, memory, storage, and network activity with a core heatmap, refreshed every 5 seconds.
 - **Apps**: installed packages with uninstall, a process list, and a Startup Apps card to toggle, edit, or delete entries.
-- **Storage**: mounted filesystems with live read/write throughput, a largest-directories scanner, and disk info with SMART health for NVMe and ATA/SATA drives.
+- **Storage**: mounted filesystems with live read/write throughput, a largest-directories scanner, and disk info with SMART health, SSD wear percentage, CRC error count, HDD rotation rate, and optional NAND type via `ssd-flash-id`.
 - **Settings**: UI language (English, Bahasa Indonesia, Arabic, French, Dutch, Spanish) and an About card.
 
 ## Dependencies

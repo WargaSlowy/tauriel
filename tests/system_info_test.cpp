@@ -1247,6 +1247,30 @@ TEST(DiskHealth, ParsesNvmeSmartLog) {
       SystemInfo::ParseNvmeSmartLog(std::string(16, '\0'));
   EXPECT_FALSE(kShort.available);
   EXPECT_EQ(kShort.status, "n/a");
+  EXPECT_TRUE(SystemInfo::ParseNvmeSmartLog(log).wear_available);
+}
+
+TEST(DiskHealth, AtaWearPercentParsing) {
+  EXPECT_EQ(SystemInfo::ParseAtaWearPercentUsed("attribute-233", 233, 100), 0);
+  EXPECT_EQ(SystemInfo::ParseAtaWearPercentUsed("attribute-233", 233, 49), 51);
+  EXPECT_EQ(SystemInfo::ParseAtaWearPercentUsed("wear-leveling-count", 177, 0),
+            100);
+  EXPECT_EQ(
+      SystemInfo::ParseAtaWearPercentUsed("media-wearout-indicator", 0, 90),
+      10);
+  EXPECT_FALSE(SystemInfo::ParseAtaWearPercentUsed("attribute-169", 169, 50));
+  EXPECT_FALSE(SystemInfo::ParseAtaWearPercentUsed("attribute-232", 232, 50));
+  EXPECT_FALSE(SystemInfo::ParseAtaWearPercentUsed("attribute-233", 233, -1));
+  EXPECT_FALSE(SystemInfo::ParseAtaWearPercentUsed("attribute-233", 233, 101));
+}
+
+TEST(DiskHealth, AtaCrcErrorParsing) {
+  EXPECT_EQ(SystemInfo::ParseAtaCrcErrorCount("udma-crc-error-count", 199, 0),
+            0U);
+  EXPECT_EQ(SystemInfo::ParseAtaCrcErrorCount("attribute-199", 199, 42), 42U);
+  EXPECT_EQ(SystemInfo::ParseAtaCrcErrorCount("sata-crc-error", 0, 7), 7U);
+  EXPECT_FALSE(SystemInfo::ParseAtaCrcErrorCount("attribute-5", 5, 1));
+  EXPECT_FALSE(SystemInfo::ParseAtaCrcErrorCount("attribute-199", 199, -1));
 }
 
 TEST(DiskHealth, LiveReaderConsistent) {
@@ -1273,6 +1297,7 @@ TEST(DiskHealth, UdisksMapping) {
   EXPECT_EQ(kGood.available_spare, 100);
   EXPECT_EQ(kGood.spare_threshold, 10);
   EXPECT_EQ(kGood.percent_used, 8);
+  EXPECT_TRUE(kGood.wear_available);
   EXPECT_EQ(kGood.power_on_hours, 11930U);
   EXPECT_EQ(kGood.media_errors, 0U);
 
@@ -1302,6 +1327,23 @@ TEST(DiskHealth, UdisksAtaMapping) {
   EXPECT_EQ(kGood.temperature_c, 38);
   EXPECT_EQ(kGood.power_on_hours, 2U);
   EXPECT_EQ(kGood.media_errors, 0U);
+  EXPECT_FALSE(kGood.wear_available);
+  EXPECT_FALSE(kGood.crc_available);
+
+  const tauriel::DiskHealth kWear = SystemInfo::ParseUdisksAtaSmart(
+      true, 1700000000, false, 0, 0, 311.15, 7200, 8);
+  EXPECT_TRUE(kWear.wear_available);
+  EXPECT_EQ(kWear.percent_used, 8);
+  const tauriel::DiskHealth kCrc = SystemInfo::ParseUdisksAtaSmart(
+      true, 1700000000, false, 0, 0, 311.15, 7200, 8, 3, true);
+  EXPECT_TRUE(kCrc.crc_available);
+  EXPECT_EQ(kCrc.crc_errors, 3U);
+  const tauriel::DiskHealth kWorn = SystemInfo::ParseUdisksAtaSmart(
+      true, 1700000000, false, 0, 0, 311.15, 7200, 100);
+  EXPECT_EQ(kWorn.status, "CAUTION");
+  EXPECT_FALSE(
+      SystemInfo::ParseUdisksAtaSmart(false, 1, false, 0, 0, 311.15, 7200, 8)
+          .wear_available);
 
   // No SMART support or no updated sample must stay unavailable, never GOOD.
   EXPECT_FALSE(
