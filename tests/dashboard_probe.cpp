@@ -1030,6 +1030,25 @@ int main(int argc, char** argv) {
                                : QString::fromStdString(*field.value).toUpper();
       CHECK(label->text() == kExpected);
     }
+    auto* wear_label =
+        info_block->findChild<QLabel*>(QStringLiteral("diskInfoWear"));
+    CHECK(wear_label != nullptr);
+    const tauriel::DiskHealth kInfoHealth =
+        tauriel::SystemInfo::GetDiskHealth();
+    if (kInfoHealth.available && kInfoHealth.wear_available) {
+      CHECK(wear_label->text() ==
+            QStringLiteral("%1% USED").arg(kInfoHealth.percent_used));
+    } else {
+      CHECK(wear_label->text() == QStringLiteral("n/a"));
+    }
+    auto* crc_label =
+        info_block->findChild<QLabel*>(QStringLiteral("diskInfoCrc"));
+    CHECK(crc_label != nullptr);
+    if (kInfoHealth.available && kInfoHealth.crc_available) {
+      CHECK(crc_label->text() == QString::number(kInfoHealth.crc_errors));
+    } else {
+      CHECK(crc_label->text() == QStringLiteral("n/a"));
+    }
     const auto kTemps = tauriel::SystemInfo::GetDiskTemperatures();
     const auto kTiles =
         temp_grid->findChildren<QWidget*>(QStringLiteral("diskTempTile"));
@@ -1088,6 +1107,11 @@ int main(int argc, char** argv) {
     ata_health.status = "GOOD";
     CHECK(tauriel::StoragePage::HealthDetail(ata_health) ==
           QStringLiteral("SMART"));
+    tauriel::DiskHealth ata_wear_health = ata_health;
+    ata_wear_health.wear_available = true;
+    ata_wear_health.percent_used = 8;
+    CHECK(tauriel::StoragePage::HealthDetail(ata_wear_health) ==
+          QStringLiteral("92% LEFT"));
     tauriel::DiskHealth nvme_health;
     nvme_health.available = true;
     nvme_health.kind = "nvme";

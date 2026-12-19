@@ -1522,6 +1522,67 @@ std::optional<DiskHealth> ReadUdisksNvmeHealth(sd_bus* bus,
       percent_used, kHours.value_or(0), media_errors);
 }
 
+struct AtaSmartSummary {
+  int wear_used = -1;
+  std::uint64_t crc_errors = 0;
+  bool crc_available = false;
+};
+
+AtaSmartSummary ReadUdisksAtaSmartSummary(sd_bus* bus,
+                                          const std::string& drive_path) {
+  SdError error;
+  sd_bus_message* raw_reply = nullptr;
+  if (sd_bus_call_method(bus, "org.freedesktop.UDisks2", drive_path.c_str(),
+                         "org.freedesktop.UDisks2.Drive.Ata",
+                         "SmartGetAttributes", error.Out(), &raw_reply, "a{sv}",
+                         0) < 0) {
+    return {};
+  }
+  SdMessagePtr reply(raw_reply);
+  if (sd_bus_message_enter_container(reply.get(), 'a', "(ysqiiixia{sv})") < 0) {
+    return {};
+  }
+  AtaSmartSummary summary;
+  int rc = 0;
+  while ((rc = sd_bus_message_enter_container(reply.get(), 'r',
+                                              "ysqiiixia{sv}")) > 0) {
+    std::uint8_t id = 0;
+    const char* name = nullptr;
+    std::uint16_t flags = 0;
+    std::int32_t value = -1;
+    std::int32_t worst = -1;
+    std::int32_t threshold = -1;
+    std::int64_t pretty = 0;
+    std::int32_t pretty_unit = 0;
+    if (sd_bus_message_read(reply.get(), "ysqiiixi", &id, &name, &flags, &value,
+                            &worst, &threshold, &pretty, &pretty_unit) < 0 ||
+        sd_bus_message_skip(reply.get(), "a{sv}") < 0 ||
+        sd_bus_message_exit_container(reply.get()) < 0) {
+      return {};
+    }
+    if (name == nullptr) {
+      continue;
+    }
+    if (summary.wear_used < 0) {
+      if (const auto kWear =
+              SystemInfo::ParseAtaWearPercentUsed(name, id, value)) {
+        summary.wear_used = *kWear;
+      }
+    }
+    if (!summary.crc_available) {
+      if (const auto kCrc =
+              SystemInfo::ParseAtaCrcErrorCount(name, id, pretty)) {
+        summary.crc_available = true;
+        summary.crc_errors = *kCrc;
+      }
+    }
+  }
+  if (rc < 0 || sd_bus_message_exit_container(reply.get()) < 0) {
+    return {};
+  }
+  return summary;
+}
+
 std::optional<DiskHealth> ReadUdisksAtaHealth(sd_bus* bus,
                                               const std::string& drive_path) {
   constexpr const char* kInterface = "org.freedesktop.UDisks2.Drive.Ata";
@@ -1542,10 +1603,12 @@ std::optional<DiskHealth> ReadUdisksAtaHealth(sd_bus* bus,
       bus, drive_path, kInterface, "SmartTemperature", 'd');
   const auto kSeconds = SdBusTrivialProperty<std::uint64_t>(
       bus, drive_path, kInterface, "SmartPowerOnSeconds", 't');
+  const AtaSmartSummary kAttrs = ReadUdisksAtaSmartSummary(bus, drive_path);
   return SystemInfo::ParseUdisksAtaSmart(
       *kSupported != 0, *kUpdated, kFailing.value_or(0) != 0,
       kFailingAttrs.value_or(-1), kBadSectors.value_or(-1),
-      kTemperature.value_or(0.0), kSeconds.value_or(0));
+      kTemperature.value_or(0.0), kSeconds.value_or(0), kAttrs.wear_used,
+      kAttrs.crc_errors, kAttrs.crc_available);
 }
 
 std::optional<DiskHealth> ReadUdisksHealth(const std::string& disk) {
@@ -1679,6 +1742,7 @@ DiskHealth SystemInfo::ParseNvmeSmartLog(std::string_view log) {
   health.power_on_hours = ReadLeBytes(log, 128, 8);
   health.media_errors = ReadLeBytes(log, 160, 8);
   health.available = true;
+  health.wear_available = true;
   health.kind = "nvme";
   if ((kCritical & 0xFCU) != 0) {
     health.status = "BAD";
@@ -1698,6 +1762,7 @@ DiskHealth SystemInfo::ParseUdisksSmart(
   DiskHealth health;
   health.available = true;
   health.kind = "nvme";
+  health.wear_available = true;
   health.temperature_c =
       temperature_kelvin > 273 ? temperature_kelvin - 273 : 0;
   health.available_spare = available_spare;
@@ -1726,10 +1791,40 @@ DiskHealth SystemInfo::ParseUdisksSmart(
   return health;
 }
 
+std::optional<int> SystemInfo::ParseAtaWearPercentUsed(std::string_view name,
+                                                       int id,
+                                                       int normalized_value) {
+  // UDisks2 exposes only a handful of well-known attribute names and
+  // otherwise returns "attribute-<id>", so match the common wear IDs too.
+  const bool kKnownName =
+      name == "wear-leveling-count" || name == "media-wearout-indicator" ||
+      name == "ssd-life-left" || name == "percent-lifetime-used" ||
+      name == "percent-lifetime-remain" || name == "remaining-lifetime-perc";
+  const bool kKnownId = id == 173 || id == 177 || id == 202 || id == 230 ||
+                        id == 231 || id == 233;
+  if ((!kKnownName && !kKnownId) || normalized_value < 0 ||
+      normalized_value > 100) {
+    return std::nullopt;
+  }
+  return 100 - normalized_value;
+}
+
+std::optional<std::uint64_t> SystemInfo::ParseAtaCrcErrorCount(
+    std::string_view name, int id, std::int64_t raw_value) {
+  const bool kCrc = name == "udma-crc-error-count" ||
+                    name == "crc-error-count" || name == "sata-crc-error" ||
+                    id == 199;
+  if (!kCrc || raw_value < 0) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint64_t>(raw_value);
+}
+
 DiskHealth SystemInfo::ParseUdisksAtaSmart(
     bool smart_supported, std::uint64_t smart_updated, bool smart_failing,
     int attributes_failing, std::int64_t bad_sectors, double temperature_kelvin,
-    std::uint64_t power_on_seconds) {
+    std::uint64_t power_on_seconds, int wear_used, std::uint64_t crc_errors,
+    bool crc_available) {
   DiskHealth health;
   if (!smart_supported || smart_updated == 0) {
     return health;
@@ -1741,9 +1836,18 @@ DiskHealth SystemInfo::ParseUdisksAtaSmart(
   health.power_on_hours = power_on_seconds / 3600;
   health.media_errors =
       bad_sectors > 0 ? static_cast<std::uint64_t>(bad_sectors) : 0;
+  if (crc_available) {
+    health.crc_available = true;
+    health.crc_errors = crc_errors;
+  }
+  if (wear_used >= 0) {
+    health.wear_available = true;
+    health.percent_used = std::min(wear_used, 100);
+  }
   if (smart_failing) {
     health.status = "BAD";
-  } else if (attributes_failing > 0 || bad_sectors > 0) {
+  } else if (attributes_failing > 0 || bad_sectors > 0 ||
+             (health.wear_available && health.percent_used >= 100)) {
     health.status = "CAUTION";
   } else {
     health.status = "GOOD";

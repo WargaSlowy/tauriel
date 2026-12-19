@@ -1863,6 +1863,30 @@ constexpr std::array kTableExtra = {
     },
     Entry{
         .context = "tauriel::StoragePage",
+        .source = "WEAR",
+        .tr =
+            {
+                "PEMAKAIAN",
+                "التآكل",
+                "USURE",
+                "SLIJTAGE",
+                "DESGASTE",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
+        .source = "CRC ERROR",
+        .tr =
+            {
+                "KESALAHAN CRC",
+                "خطأ CRC",
+                "ERREUR CRC",
+                "CRC-FOUT",
+                "ERROR CRC",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
         .source = "GOOD",
         .tr =
             {
