@@ -1,3 +1,14 @@
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QColor>
+#include <QComboBox>
+#include <QCompleter>
+#include <QCoreApplication>
+#include <QDialog>
+#include <QFile>
 #include <QFontDatabase>
 #include <QImage>
 #include <QLabel>
