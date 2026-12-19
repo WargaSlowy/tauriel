@@ -1839,6 +1839,18 @@ constexpr std::array kTableExtra = {
     },
     Entry{
         .context = "tauriel::StoragePage",
+        .source = "ROTATION",
+        .tr =
+            {
+                "ROTASI",
+                "معدل الدوران",
+                "ROTATION",
+                "ROTATIE",
+                "ROTACIÓN",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
         .source = "GOOD",
         .tr =
             {
