@@ -1135,6 +1135,22 @@ TEST(DiskInfo, FeatureList) {
   EXPECT_EQ(SystemInfo::FormatDiskFeatures("", false, false, true), "HMB");
 }
 
+TEST(DiskInfo, NandFlashTypeParsing) {
+  const std::string kQlc =
+      "Model      : KINGSTON SNV2S1000G\n"
+      "Controller : SM2267XT\n"
+      "Bank00: 0x89,0xd3,0xac,0x32 - Intel 144L(N38A) QLC  \n"
+      "Bank01: 0x89,0xd3,0xac,0x32 - Intel 144L(N38A) QLC\n";
+  EXPECT_EQ(SystemInfo::ParseNandFlashType(kQlc), "QLC");
+  EXPECT_EQ(SystemInfo::ParseNandFlashType("Bank00: ... - Kioxia BiCS5 TLC\n"),
+            "TLC");
+  EXPECT_EQ(SystemInfo::ParseNandFlashType("Bank00: ... - Micron MLC\r\n"),
+            "MLC");
+  EXPECT_EQ(SystemInfo::ParseNandFlashType("Bank00: ... - unknown\n"), "");
+  EXPECT_EQ(SystemInfo::ParseNandFlashType("Model: TLC SSD\n"), "");
+  EXPECT_EQ(SystemInfo::ParseNandFlashType(""), "");
+}
+
 TEST(DiskInfo, MoreStandardClassifications) {
   EXPECT_EQ(SystemInfo::DiskStandard("virtio_blk", ""), "VirtIO");
   EXPECT_EQ(SystemInfo::DiskStandard("ata_piix", ""), "ATA");
@@ -1154,9 +1170,12 @@ TEST(DiskInfo, LiveReaderWellFormed) {
   EXPECT_EQ(kInfo.device, kDisks.front());
   EXPECT_FALSE(kInfo.standard.empty());
   EXPECT_FALSE(kInfo.features.empty());
+  EXPECT_TRUE(kInfo.nand_type.empty() || kInfo.nand_type == "SLC" ||
+              kInfo.nand_type == "MLC" || kInfo.nand_type == "TLC" ||
+              kInfo.nand_type == "QLC" || kInfo.nand_type == "PLC");
   for (const std::string* field :
        {&kInfo.driver, &kInfo.serial, &kInfo.firmware, &kInfo.standard,
-        &kInfo.features}) {
+        &kInfo.features, &kInfo.nand_type}) {
     if (field->empty()) {
       continue;
     }

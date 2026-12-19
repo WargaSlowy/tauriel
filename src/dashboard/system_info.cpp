@@ -26,6 +26,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <system_error>
 #include <unordered_map>
@@ -992,6 +993,8 @@ std::vector<CpuTemperature> SystemInfo::GetCpuTemperature() {
 namespace {
 
 int ReadUdisksRotationRate(const std::string& disk);
+std::string ReadNandFlashType(const std::string& disk,
+                              std::string_view standard);
 
 std::string HwmonFilePath(const std::string& base, const std::string& stem,
                           std::string_view suffix) {
@@ -1181,6 +1184,36 @@ std::string SystemInfo::FormatRotationRate(int rpm) {
   return std::to_string(rpm) + " RPM";
 }
 
+std::string SystemInfo::ParseNandFlashType(std::string_view output) {
+  static constexpr std::array<std::string_view, 5> kTypes = {
+      "SLC", "MLC", "TLC", "QLC", "PLC",
+  };
+  std::size_t pos = 0;
+  while (pos < output.size()) {
+    const std::size_t kEnd = output.find('\n', pos);
+    std::string_view line = output.substr(pos, kEnd == std::string_view::npos
+                                                   ? std::string_view::npos
+                                                   : kEnd - pos);
+    pos = kEnd == std::string_view::npos ? output.size() : kEnd + 1;
+    if (!line.starts_with("Bank")) {
+      continue;
+    }
+    while (!line.empty() &&
+           std::isspace(static_cast<unsigned char>(line.back())) != 0) {
+      line.remove_suffix(1);
+    }
+    const std::size_t kSpace = line.find_last_of(" \t\r");
+    const std::string_view kToken =
+        kSpace == std::string_view::npos ? line : line.substr(kSpace + 1);
+    for (const std::string_view kType : kTypes) {
+      if (kToken == kType) {
+        return std::string(kType);
+      }
+    }
+  }
+  return {};
+}
+
 DiskInfo SystemInfo::GetDiskInfo(const std::string& device) {
   DiskInfo info;
   const std::vector<std::string> kDisks = WholeDiskNames();
@@ -1240,6 +1273,9 @@ DiskInfo SystemInfo::GetDiskInfo(const std::string& device) {
     hmb = true;
   }
   info.features = FormatDiskFeatures(kTransport, kTrim, kHasWriteCache, hmb);
+  if (!info.rotational) {
+    info.nand_type = ReadNandFlashType(disk, info.standard);
+  }
   return info;
 }
 
@@ -1558,6 +1594,70 @@ int ReadUdisksRotationRate(const std::string& disk) {
     return 0;
   }
   return *kRate;
+}
+
+std::string FlashIdToolPath() {
+  for (const char* path :
+       {"/usr/local/bin/ssd-flash-id", "/usr/bin/ssd-flash-id"}) {
+    struct stat st{};
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) ||
+        access(path, X_OK) != 0) {
+      continue;
+    }
+    if (geteuid() != 0 && (st.st_uid != 0 || (st.st_mode & S_ISUID) == 0)) {
+      continue;
+    }
+    return path;
+  }
+  return {};
+}
+
+std::string QueryNandFlashType(const std::string& disk,
+                               std::string_view standard) {
+  if (standard != "NVMe" && standard != "ATA") {
+    return {};
+  }
+  const std::string kTool = FlashIdToolPath();
+  if (kTool.empty()) {
+    return {};
+  }
+  std::string device = disk;
+  if (standard == "NVMe") {
+    device = NvmeControllerForDisk(disk);
+    if (device.empty()) {
+      return {};
+    }
+  }
+  // Fixed tool path and a sysfs-derived disk name; timeout keeps a stuck
+  // controller from holding up the first refresh.
+  const std::string kCommand =
+      "timeout 3 " + kTool + " /dev/" + device + " 2>/dev/null";
+  FILE* pipe = popen(  // NOLINT(bugprone-command-processor,cert-env33-c)
+      kCommand.c_str(), "r");
+  if (pipe == nullptr) {
+    return {};
+  }
+  std::ostringstream buffer;
+  std::array<char, 4096> line{};
+  while (std::fgets(line.data(), line.size(), pipe) != nullptr) {
+    buffer << line.data();
+  }
+  pclose(pipe);
+  return SystemInfo::ParseNandFlashType(buffer.str());
+}
+
+std::string ReadNandFlashType(const std::string& disk,
+                              std::string_view standard) {
+  static std::mutex mutex;
+  static std::map<std::string, std::string> cache;
+  std::scoped_lock lock(mutex);
+  const auto kIt = cache.find(disk);
+  if (kIt != cache.end()) {
+    return kIt->second;
+  }
+  std::string type = QueryNandFlashType(disk, standard);
+  cache.emplace(disk, type);
+  return type;
 }
 
 }  // namespace

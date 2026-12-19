@@ -76,6 +76,7 @@ struct DiskInfo {
   std::string features;
   bool rotational = false;  // queue/rotational says the media spins
   int rotation_rate = 0;    // RPM from UDisks2, 0 when unknown
+  std::string nand_type;    // SLC/MLC/TLC/QLC/PLC from optional ssd-flash-id
 };
 
 // SMART/health summary for NVMe or ATA drives. kind is "nvme" or "ata"
@@ -312,6 +313,7 @@ class SystemInfo {
   static std::string FormatDiskFeatures(std::string_view transport, bool trim,
                                         bool write_cache, bool hmb);
   static std::string FormatRotationRate(int rpm);
+  static std::string ParseNandFlashType(std::string_view flash_id_output);
   static DiskInfo GetDiskInfo(const std::string& device = "");
   // NVMe SMART/health log via the kernel admin passthrough ioctl. Pure
   // parser for a 512-byte log page; reader picks the whole disk by default.

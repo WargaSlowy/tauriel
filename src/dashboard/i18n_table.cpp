@@ -1851,6 +1851,18 @@ constexpr std::array kTableExtra = {
     },
     Entry{
         .context = "tauriel::StoragePage",
+        .source = "NAND",
+        .tr =
+            {
+                "NAND",
+                "NAND",
+                "NAND",
+                "NAND",
+                "NAND",
+            },
+    },
+    Entry{
+        .context = "tauriel::StoragePage",
         .source = "GOOD",
         .tr =
             {
