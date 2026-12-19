@@ -74,6 +74,8 @@ struct DiskInfo {
   std::string firmware;
   std::string standard;
   std::string features;
+  bool rotational = false;  // queue/rotational says the media spins
+  int rotation_rate = 0;    // RPM from UDisks2, 0 when unknown
 };
 
 // SMART/health summary for NVMe or ATA drives. kind is "nvme" or "ata"
@@ -309,6 +311,7 @@ class SystemInfo {
                                        std::string_view device_path);
   static std::string FormatDiskFeatures(std::string_view transport, bool trim,
                                         bool write_cache, bool hmb);
+  static std::string FormatRotationRate(int rpm);
   static DiskInfo GetDiskInfo(const std::string& device = "");
   // NVMe SMART/health log via the kernel admin passthrough ioctl. Pure
   // parser for a 512-byte log page; reader picks the whole disk by default.

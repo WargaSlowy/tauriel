@@ -991,6 +991,8 @@ std::vector<CpuTemperature> SystemInfo::GetCpuTemperature() {
 
 namespace {
 
+int ReadUdisksRotationRate(const std::string& disk);
+
 std::string HwmonFilePath(const std::string& base, const std::string& stem,
                           std::string_view suffix) {
   std::string path = base;
@@ -1172,6 +1174,13 @@ std::string SystemInfo::FormatDiskFeatures(std::string_view transport,
   return out;
 }
 
+std::string SystemInfo::FormatRotationRate(int rpm) {
+  if (rpm <= 0) {
+    return {};
+  }
+  return std::to_string(rpm) + " RPM";
+}
+
 DiskInfo SystemInfo::GetDiskInfo(const std::string& device) {
   DiskInfo info;
   const std::vector<std::string> kDisks = WholeDiskNames();
@@ -1186,6 +1195,10 @@ DiskInfo SystemInfo::GetDiskInfo(const std::string& device) {
   }
   info.device = disk;
   const std::string kBase = "/sys/block/" + disk;
+  info.rotational = TrimStr(ReadSysfsLine(kBase + "/queue/rotational")) == "1";
+  if (info.rotational) {
+    info.rotation_rate = ReadUdisksRotationRate(disk);
+  }
   const std::string kDevice = kBase + "/device";
   std::error_code ec;
   const std::filesystem::path kReal = std::filesystem::canonical(kDevice, ec);
@@ -1518,6 +1531,33 @@ std::optional<DiskHealth> ReadUdisksHealth(const std::string& disk) {
     return nvme;
   }
   return ReadUdisksAtaHealth(bus.get(), *kDrivePath);
+}
+
+// UDisks2 Drive.RotationRate is the only portable source for RPM; sysfs
+// only says whether the media spins. Returns 0 when the property is
+// missing, -1, or UDisks2 is not running.
+int ReadUdisksRotationRate(const std::string& disk) {
+  sd_bus* raw_bus = nullptr;
+  if (sd_bus_open_system(&raw_bus) < 0) {
+    return 0;
+  }
+  SdBusPtr bus(raw_bus);
+  sd_bus_set_method_call_timeout(bus.get(), 1500ULL * 1000ULL);
+
+  const std::string kBlockPath =
+      "/org/freedesktop/UDisks2/block_devices/" + disk;
+  const auto kDrivePath = SdBusObjectPathProperty(
+      bus.get(), kBlockPath, "org.freedesktop.UDisks2.Block", "Drive");
+  if (!kDrivePath || kDrivePath->empty()) {
+    return 0;
+  }
+  const auto kRate = SdBusTrivialProperty<std::int32_t>(
+      bus.get(), *kDrivePath, "org.freedesktop.UDisks2.Drive", "RotationRate",
+      'i');
+  if (!kRate || *kRate <= 0) {
+    return 0;
+  }
+  return *kRate;
 }
 
 }  // namespace

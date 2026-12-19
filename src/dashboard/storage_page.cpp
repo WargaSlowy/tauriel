@@ -409,6 +409,8 @@ void StoragePage::RenderDiskInfo() {
   kAdd(2, tr("FIRMWARE"), "diskInfoFirmware", disk_info_.firmware);
   kAdd(3, tr("STANDARD"), "diskInfoStandard", disk_info_.standard);
   kAdd(4, tr("FEATURES"), "diskInfoFeatures", disk_info_.features);
+  kAdd(5, tr("ROTATION"), "diskInfoRotation",
+       SystemInfo::FormatRotationRate(disk_info_.rotation_rate));
 }
 
 void StoragePage::RenderScanStatus() {
