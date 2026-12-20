@@ -75,6 +75,28 @@ QLabel#statValue {
   font-weight: 650;
 }
 
+QLabel#statValueSmall {
+  color: #dadada;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+QLabel#statMeta {
+  color: #b3b9b8;
+  font-size: 10px;
+}
+
+QLabel#statMetaValue {
+  color: #dadada;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+QLabel#cardNote {
+  color: #b3b9b8;
+  font-size: 10px;
+}
+
 QLabel#legend {
   color: #b3b9b8;
   font-size: 11px;
