@@ -54,6 +54,11 @@ class DashboardPage : public QWidget {
   int gpu_heat_tick_ = 0;
 
   QLabel* cpu_value_ = nullptr;
+  QLabel* cpu_meta_ = nullptr;
+  QLabel* cpu_now_ = nullptr;
+  QLabel* cpu_avg_ = nullptr;
+  QLabel* cpu_peak_ = nullptr;
+  QLabel* cpu_model_ = nullptr;
   QLabel* cpu_temp_ = nullptr;
   QLabel* cpu_throttle_ = nullptr;
   QLabel* cpu_freq_ = nullptr;
@@ -63,7 +68,12 @@ class DashboardPage : public QWidget {
   QLabel* cpu_throttle_name_ = nullptr;
   QLabel* cpu_freq_name_ = nullptr;
   QLabel* mem_value_ = nullptr;
+  QLabel* mem_meta_ = nullptr;
+  QLabel* mem_used_meta_ = nullptr;
+  QLabel* mem_cached_meta_ = nullptr;
+  QLabel* mem_free_meta_ = nullptr;
   QLabel* disk_value_ = nullptr;
+  QLabel* disk_meta_ = nullptr;
   QLabel* load1_ = nullptr;
   QLabel* load5_ = nullptr;
   QLabel* load15_ = nullptr;
@@ -84,6 +94,9 @@ class DashboardPage : public QWidget {
   QLabel* disk_free_value_ = nullptr;
   QLabel* disk_type_value_ = nullptr;
   QLabel* network_sub_ = nullptr;
+  QLabel* net_type_ = nullptr;
+  QLabel* net_state_ = nullptr;
+  QLabel* net_speed_ = nullptr;
   QLabel* rx_value_ = nullptr;
   QLabel* tx_value_ = nullptr;
   // Hidden at the 800x600 floor like the CPU legend names: the network
@@ -96,13 +109,16 @@ class DashboardPage : public QWidget {
   QLabel* kernel_value_ = nullptr;
   QLabel* arch_value_ = nullptr;
   QLabel* shell_value_ = nullptr;
+  QLabel* uptime_value_ = nullptr;
   QLabel* gpu_sub_ = nullptr;
   QLabel* gpu_util_ = nullptr;
   QLabel* gpu_vram_ = nullptr;
+  QLabel* gpu_gtt_ = nullptr;
   QLabel* gpu_temp_ = nullptr;
   QLabel* gpu_clock_ = nullptr;
   QLabel* gpu_util_name_ = nullptr;
   QLabel* gpu_vram_name_ = nullptr;
+  QLabel* gpu_gtt_name_ = nullptr;
   QLabel* gpu_temp_name_ = nullptr;
   QLabel* gpu_clock_name_ = nullptr;
 
