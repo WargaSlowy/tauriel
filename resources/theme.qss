@@ -6,6 +6,13 @@ QWidget#root {
   background: #141b1e;
 }
 
+QLabel#tooSmallText {
+  background: #141b1e;
+  color: #dadada;
+  font-size: 28px;
+  font-weight: 700;
+}
+
 QWidget#card {
   background: #232a2d;
   border: 1px solid #404749;

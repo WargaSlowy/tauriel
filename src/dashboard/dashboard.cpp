@@ -6,12 +6,11 @@
 #include <QIcon>
 #include <QLabel>
 #include <QList>
-#include <QPainter>
-#include <QPen>
 #include <QPixmap>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QStackedLayout>
 #include <QStackedWidget>
 #include <QStyle>
 #include <QTimer>
@@ -51,18 +50,10 @@ QPixmap BrandPixmap(int size) {
                        Qt::SmoothTransformation);
 }
 
-// 16x16 hazard tape tile: dark 45-degree bands on acid green
-// (matches the reference site's .tape-stripe).
-QPixmap StripePixmap() {
-  QPixmap tile(16, 16);
-  tile.fill(QColor(QStringLiteral("#8ccf7e")));
-  QPainter painter(&tile);
-  painter.setPen(QPen(QColor(QStringLiteral("#141b1e")), 6));
-  painter.drawLine(0, 16, 16, 0);
-  painter.drawLine(0, 32, 16, 16);  // wrap copy: caps clipped corners
-  painter.drawLine(0, 0, 16, -16);  // wrap copy
-  return tile;
-}
+constexpr int kCompactMinWidth = 900;
+constexpr int kCompactMinHeight = 720;
+constexpr int kFullMinWidth = 1159;
+constexpr int kFullMinHeight = 864;
 
 }  // namespace
 
@@ -76,25 +67,20 @@ class Dashboard : public QWidget {
     setWindowTitle("Tauriel");
     setWindowIcon(QIcon(BrandPixmap(256)));
     setObjectName("root");
-    setMinimumSize(800, 600);
-    resize(1180, 860);
+    setAttribute(Qt::WA_StyledBackground, true);
+    setMinimumSize(320, 240);
+    resize(1180, 864);
 
-    auto* root = new QVBoxLayout(this);
+    shell_ = new QStackedLayout(this);
+    shell_->setContentsMargins(0, 0, 0, 0);
+    auto* content = new QWidget(this);
+    auto* root = new QVBoxLayout(content);
     root->setContentsMargins(20, 16, 20, 20);
     root->setSpacing(14);
 
     root->addLayout(BuildHeader());
 
-    auto* stripe = new QWidget(this);
-    stripe->setObjectName(QStringLiteral("headerStripe"));
-    stripe->setFixedHeight(6);
-    stripe->setAutoFillBackground(true);
-    QPalette stripe_palette = stripe->palette();
-    stripe_palette.setBrush(QPalette::Window, StripePixmap());
-    stripe->setPalette(stripe_palette);
-    root->addWidget(stripe);
-
-    stack_ = new QStackedWidget(this);
+    stack_ = new QStackedWidget(content);
     dash_page_ = new DashboardPage;
     stack_->addWidget(dash_page_);
 
@@ -114,6 +100,13 @@ class Dashboard : public QWidget {
 
     root->addWidget(stack_, 1);
 
+    too_small_ = new QLabel(tr("WINDOW TOO SMALL"), this);
+    too_small_->setObjectName(QStringLiteral("tooSmallText"));
+    too_small_->setAlignment(Qt::AlignCenter);
+
+    shell_->addWidget(content);
+    shell_->addWidget(too_small_);
+
     timer_ = new QTimer(this);
     connect(timer_, &QTimer::timeout, this, &Dashboard::Refresh);
     timer_->start(5000);
@@ -121,19 +114,15 @@ class Dashboard : public QWidget {
     // now, so this arms AppsPage's delta baseline (first frame = all-zero).
     apps_page_->Refresh();
     Refresh();
+    UpdateSizeMode();
   }
 
  protected:
-  // resize(1180, 860) in the ctor runs before the pages exist and Qt
+  // resize(1180, 864) in the ctor runs before the pages exist and Qt
   // sends the resize event synchronously, so the guards are load-bearing.
   void resizeEvent(QResizeEvent* event) override {
     QWidget::resizeEvent(event);
-    if (dash_page_ != nullptr) {
-      dash_page_->SetCompact(width() < 1000 || height() < 860);
-    }
-    if (apps_page_ != nullptr) {
-      apps_page_->SetCompact(width() < 1000 || height() < 860);
-    }
+    UpdateSizeMode();
   }
 
   // Zero load while minimized: the timer stops outright. On restore it
@@ -153,6 +142,22 @@ class Dashboard : public QWidget {
   }
 
  private:
+  void UpdateSizeMode() {
+    if (shell_ == nullptr || too_small_ == nullptr || dash_page_ == nullptr ||
+        apps_page_ == nullptr) {
+      return;
+    }
+    const bool kTooSmall =
+        width() < kCompactMinWidth || height() < kCompactMinHeight;
+    shell_->setCurrentWidget(kTooSmall ? too_small_ : shell_->widget(0));
+    if (kTooSmall) {
+      return;
+    }
+    const bool kCompact = width() < kFullMinWidth || height() < kFullMinHeight;
+    dash_page_->SetCompact(kCompact);
+    apps_page_->SetCompact(kCompact);
+  }
+
   QHBoxLayout* BuildHeader() {
     auto* header = new QHBoxLayout;
     header->setSpacing(28);
@@ -212,6 +217,7 @@ class Dashboard : public QWidget {
     dash_page_->Retranslate();
     apps_page_->Retranslate();
     storage_page_->Retranslate();
+    too_small_->setText(tr("WINDOW TOO SMALL"));
   }
 
   void Refresh() {
@@ -238,6 +244,8 @@ class Dashboard : public QWidget {
                        .toUpper());
   }
 
+  QLabel* too_small_ = nullptr;
+  QStackedLayout* shell_ = nullptr;
   QLabel* meta_ = nullptr;
   QTimer* timer_ = nullptr;
 
