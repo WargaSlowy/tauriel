@@ -657,6 +657,18 @@ constexpr std::array kTable = {
             },
     },
     Entry{
+        .context = "tauriel::Dashboard",
+        .source = "WINDOW TOO SMALL",
+        .tr =
+            {
+                "JENDELA TERLALU KECIL",
+                "النافذة صغيرة جداً",
+                "FENÊTRE TROP PETITE",
+                "VENSTER TE KLEIN",
+                "VENTANA DEMASIADO PEQUEÑA",
+            },
+    },
+    Entry{
         .context = "tauriel::DashboardPage",
         .source = "(not available)",
         .tr =

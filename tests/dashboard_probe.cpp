@@ -177,21 +177,22 @@ int main(int argc, char** argv) {
   CHECK(dash->findChildren<QLabel*>(QStringLiteral("statValue")).size() >= 3);
   CHECK(dash->findChild<QLabel*>(QStringLiteral("axis")) != nullptr);
 
-  // Hazard tape strip sits under the header, thin enough never to crowd
-  // content at the 800x600 floor.
-  auto* stripe = dash->findChild<QWidget*>(QStringLiteral("headerStripe"));
-  CHECK(stripe != nullptr);
-  CHECK(stripe->isVisible());
-  CHECK(stripe->height() <= 8);
+  // Hazard tape strip is gone; the root paints a solid background.
+  CHECK(dash->findChild<QWidget*>(QStringLiteral("headerStripe")) == nullptr);
+  CHECK(dash->testAttribute(Qt::WA_StyledBackground));
+  CHECK(dash->minimumSize() == QSize(320, 240));
 
-  CHECK(dash->minimumSize() == QSize(800, 600));
+  auto* too_small = dash->findChild<QLabel*>(QStringLiteral("tooSmallText"));
+  CHECK(too_small != nullptr);
+  CHECK(!too_small->isVisible());
+  const auto kRootBg = QColor(QStringLiteral("#141b1e"));
 
   auto* stack = dash->findChild<QStackedWidget*>();
   CHECK(stack != nullptr);
   const auto kDashSubs =
       stack->widget(0)->findChildren<QLabel*>(QStringLiteral("cardSub"));
   CHECK(!kDashSubs.isEmpty());
-  dash->resize(800, 600);
+  dash->resize(900, 720);
   QApplication::processEvents();
   QApplication::processEvents();
   for (QLabel* sub : kDashSubs) {
@@ -285,7 +286,7 @@ int main(int argc, char** argv) {
   if (argc > 4) {
     dash->grab().save(QString::fromLocal8Bit(argv[4]));
   }
-  // No sibling widgets overlap inside any card at 800x600.
+  // No sibling widgets overlap inside any card at the compact floor.
   for (QWidget* card : dash->findChildren<QWidget*>(QStringLiteral("card"))) {
     const auto kIds = card->findChildren<QWidget*>();
     for (QWidget* a : kIds) {
@@ -300,9 +301,21 @@ int main(int argc, char** argv) {
       }
     }
   }
-  dash->resize(1180, 860);
+  // Below 900x720 the dashboard is replaced by one centered message over a
+  // solid background, so a 938x494 window never shows clipped widgets.
+  dash->resize(938, 494);
   QApplication::processEvents();
   QApplication::processEvents();
+  CHECK(too_small->isVisible());
+  CHECK(too_small->text() == QStringLiteral("WINDOW TOO SMALL"));
+  CHECK(!cpu_open->isVisible());
+  CHECK(dash->grab().toImage().pixelColor(0, 0) == kRootBg);
+
+  dash->resize(1180, 864);
+  QApplication::processEvents();
+  QApplication::processEvents();
+  CHECK(!too_small->isVisible());
+  CHECK(dash->grab().toImage().pixelColor(2, 2) == kRootBg);
   for (QLabel* sub : kDashSubs) {
     CHECK(sub->isVisible());
   }
@@ -315,10 +328,10 @@ int main(int argc, char** argv) {
   auto* nav_apps = dash->findChild<QPushButton*>(QStringLiteral("navOff"));
   CHECK(nav_dash != nullptr);
   CHECK(nav_apps != nullptr);
-  CHECK(dash->height() == 860);  // ctor default
+  CHECK(dash->height() == 864);  // ctor default
   // Settled value is 1030 (fresh or after a round trip; the old 870/693
   // readings were mid-transition cache). Guards bloat vs the pre-split
-  // 1502; the hard floor (minimumSize 800x600) is what prevents clipping.
+  // 1502; the message page covers anything below the 900x720 floor.
   CHECK(dash->minimumSizeHint().height() <=
         1100);                // measured 1030; was 1502 pre-split
   CHECK(!proc->isVisible());  // apps page starts hidden
@@ -468,8 +481,8 @@ int main(int argc, char** argv) {
       QString::fromStdString(kBetaFile.string())));  // Yes removes it
   CHECK(startup->rowCount() == 3);
 
-  // Compact floor: at 800x600 every apps-page table stays inside its card.
-  dash->resize(800, 600);
+  // Compact floor: at 900x720 every apps-page table stays inside its card.
+  dash->resize(900, 720);
   QApplication::processEvents();
   QApplication::processEvents();
   for (const char* name : {"pkgTable", "procTable", "startupTable"}) {
@@ -1193,7 +1206,7 @@ int main(int argc, char** argv) {
     }
   }
 
-  // Settings section: fourth nav entry, complete at the 800x600 floor.
+  // Settings section: fourth nav entry, complete at the compact floor.
   QPushButton* settings_btn = nullptr;
   for (QPushButton* b : dash->findChildren<QPushButton*>()) {
     if (b->text() == QStringLiteral("SETTINGS")) {
