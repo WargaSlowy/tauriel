@@ -198,6 +198,7 @@ struct ProcStat {
   int ppid = 0;
   std::uint64_t utime = 0;
   std::uint64_t stime = 0;
+  std::uint64_t start_time = 0;  // field 22: process instance identity
 };
 
 struct ProcessInfo {
@@ -207,6 +208,7 @@ struct ProcessInfo {
   std::string name;
   double cpu_percent = 0;
   double mem_percent = 0;
+  std::uint64_t start_time = 0;
 };
 
 struct ProcessChild {
@@ -217,10 +219,12 @@ struct ProcessChild {
 struct ProcessDetail {
   bool exists = false;
   bool cmdline_readable = false;
+  bool status_readable = false;
   std::string cmdline;
   std::string state;
   std::int64_t vm_rss_kb = 0;
   std::int64_t vm_size_kb = 0;
+  std::uint64_t start_time = 0;
 };
 
 // One row of the Startup Apps list, merged from the XDG autostart
@@ -393,13 +397,22 @@ class SystemInfo {
   // unvalidated name through the shell.
   static std::string UninstallPackage(const std::string& name);
 
-  // /proc readers. GetProcesses sorts by CPU% desc, caps at 200 rows, and
-  // returns all-zero cpu_percent on the first call (delta baseline primed).
+  // /proc readers. proc_root exists so fixture tests can point at a
+  // temporary proc tree; production callers use the default /proc.
+  // GetProcesses sorts by CPU% desc, caps at 200 rows, and returns
+  // all-zero cpu_percent on the first call (delta baseline primed).
   static bool ParseProcStat(const std::string& line, ProcStat& out);
-  static std::vector<ProcessInfo> GetProcesses();
-  static ProcessDetail GetProcessDetail(int pid);
-  static std::vector<ProcessChild> GetChildren(int ppid);
-  static std::string_view KillProcess(int pid, int sig);
+  static std::vector<ProcessInfo> GetProcesses(
+      const std::string& proc_root = "/proc");
+  static ProcessDetail GetProcessDetail(int pid,
+                                        const std::string& proc_root = "/proc");
+  static std::vector<ProcessChild> GetChildren(
+      int ppid, const std::string& proc_root = "/proc");
+  // Sends only SIGTERM or SIGKILL, to a valid pid other than init or this
+  // process, after confirming start_time still identifies the same
+  // process instance. "" = sent, otherwise the reason string.
+  static std::string_view KillProcess(int pid, int sig,
+                                      std::uint64_t expected_start_time);
 
   // Startup apps (XDG autostart). The only place .desktop files get
   // read or written: system files stay read-only, string results are

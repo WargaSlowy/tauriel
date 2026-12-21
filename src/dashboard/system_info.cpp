@@ -24,9 +24,11 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <system_error>
 #include <unordered_map>
@@ -2320,7 +2322,45 @@ bool SystemInfo::ParseProcStat(const std::string& line, ProcStat& out) {
       }
     }
   }
-  return static_cast<bool>(ss >> out.utime >> out.stime);
+  if (!(ss >> out.utime >> out.stime)) {
+    return false;
+  }
+  // Fields 16..21 are not read; field 22 is starttime. Short synthetic
+  // lines that stop after stime remain valid with start_time 0.
+  out.start_time = 0;
+  for (int i = 0; i < 6; ++i) {
+    if (!(ss >> token)) {
+      return true;
+    }
+  }
+  if (!(ss >> out.start_time)) {
+    out.start_time = 0;
+  }
+  return true;
+}
+
+bool ReadProcStat(const std::string& base, ProcStat& out) {
+  std::ifstream stat_file(base + "/stat");
+  std::string line;
+  if (!std::getline(stat_file, line)) {
+    return false;
+  }
+  return SystemInfo::ParseProcStat(line, out);
+}
+
+// Numeric /proc directory entry to a validated pid, nullopt otherwise.
+std::optional<int> ParsePidEntry(const char* name) {
+  if (name == nullptr || name[0] < '1' || name[0] > '9') {
+    return std::nullopt;
+  }
+  errno = 0;
+  char* end = nullptr;
+  const std::int64_t kPid = std::strtol(name, &end, 10);
+  if (errno != 0 || end == nullptr || *end != '\0' || kPid <= 0 ||
+      kPid > std::numeric_limits<int>::max()) {
+    return std::nullopt;
+  }
+  return static_cast<int>(kPid);
 }
 
 // MemTotal in bytes from /proc/meminfo; 0 when unreadable.
@@ -2338,9 +2378,13 @@ double MemTotalBytes() {
   return 0.0;
 }
 
-// Login name for /proc/<pid> via the Uid line in status, "?" when unknown.
-std::string ProcessUser(const std::string& base) {
+// Login name for /proc/<pid> via the Uid line in status, "?" when unknown,
+// nullopt when the status file vanished before or during the scan.
+std::optional<std::string> ProcessUser(const std::string& base) {
   std::ifstream status(base + "/status");
+  if (!status.is_open()) {
+    return std::nullopt;
+  }
   std::string line;
   while (std::getline(status, line)) {
     if (!line.starts_with("Uid:")) {
@@ -2350,27 +2394,37 @@ std::string ProcessUser(const std::string& base) {
     std::int64_t uid = 0;
     if (ss >> uid) {
       if (const passwd* pw = getpwuid(static_cast<uid_t>(uid))) {
-        return pw->pw_name;
+        return std::string(pw->pw_name);
       }
       return std::to_string(uid);
     }
     break;
   }
-  return "?";
+  return std::string("?");
 }
 
-// Resident share of RAM for /proc/<pid>/statm (field 2), clamped 0-100.
-double ProcessMemPercent(const std::string& base, double total_bytes) {
+// Resident share of RAM for /proc/<pid>/statm (field 2), clamped 0-100;
+// nullopt when statm vanished or is unparsable mid-scan.
+std::optional<double> ProcessMemPercent(const std::string& base,
+                                        double total_bytes) {
+  std::ifstream statm(base + "/statm");
+  if (!statm.is_open()) {
+    return std::nullopt;
+  }
+  std::uint64_t total_pages = 0;
+  std::uint64_t resident_pages = 0;
+  if (!(statm >> total_pages >> resident_pages)) {
+    return std::nullopt;
+  }
   if (total_bytes <= 0) {
     return 0.0;
   }
-  std::ifstream statm(base + "/statm");
-  std::string total_pages;
-  std::uint64_t resident_pages = 0;
-  statm >> total_pages >> resident_pages;
-  const auto kPageBytes = static_cast<double>(sysconf(_SC_PAGESIZE));
-  const auto kPercent =
-      100.0 * static_cast<double>(resident_pages) * kPageBytes / total_bytes;
+  const std::int64_t kPageSize = sysconf(_SC_PAGESIZE);
+  if (kPageSize <= 0) {
+    return 0.0;
+  }
+  const auto kPercent = 100.0 * static_cast<double>(resident_pages) *
+                        static_cast<double>(kPageSize) / total_bytes;
   return std::clamp(kPercent, 0.0, 100.0);
 }
 
@@ -2391,60 +2445,64 @@ double DeltaCpuPercent(std::uint64_t prev_ticks,
          kElapsed;
 }
 
-std::vector<ProcessInfo> SystemInfo::GetProcesses() {
+std::vector<ProcessInfo> SystemInfo::GetProcesses(
+    const std::string& proc_root) {
   constexpr std::size_t kProcessLimit = 200;
-  using PrevSample = std::unordered_map<
-      int, std::pair<std::uint64_t, std::chrono::steady_clock::time_point>>;
-  // Previous utime+stime per pid. Rebuilt from the live set on every scan
-  // (written into `current`, swapped in at the end) so exited pids are
-  // pruned instead of accumulating for the lifetime of the process.
+  struct PrevProcess {
+    std::uint64_t start_time = 0;
+    std::uint64_t ticks = 0;
+    std::chrono::steady_clock::time_point time;
+  };
+  using PrevSample = std::unordered_map<int, PrevProcess>;
+  // Previous process instance per pid. Rebuilt from the live set on every
+  // scan so exited pids are pruned; start_time rejects reused pids.
   static PrevSample previous;
   PrevSample current;
   const auto kNow = std::chrono::steady_clock::now();
   const double kMemTotal = MemTotalBytes();
 
   std::vector<ProcessInfo> processes;
-  DIR* proc = opendir("/proc");
+  DIR* proc = opendir(proc_root.c_str());
   if (proc == nullptr) {
     return processes;
   }
   for (dirent* entry = readdir(proc); entry != nullptr; entry = readdir(proc)) {
-    const char* entry_name = entry->d_name;
-    if (entry_name[0] < '1' || entry_name[0] > '9') {
+    const auto kParsedPid = ParsePidEntry(entry->d_name);
+    if (!kParsedPid) {
       continue;
     }
-    char* end = nullptr;
-    const auto kPid = std::strtol(entry_name, &end, 10);
-    if (end == nullptr || *end != '\0' || kPid <= 0) {
-      continue;
-    }
-    const std::string kBase = std::string("/proc/") + entry_name;
-
-    std::ifstream stat_file(kBase + "/stat");
-    std::string stat_line;
-    if (!std::getline(stat_file, stat_line)) {
+    const int kPid = *kParsedPid;
+    const std::string kBase = proc_root + "/" + entry->d_name;
+    ProcStat proc_stat;
+    if (!ReadProcStat(kBase, proc_stat)) {
       continue;  // process exited mid-scan
     }
-    ProcStat proc_stat;
-    if (!ParseProcStat(stat_line, proc_stat)) {
-      continue;
+    const auto kUser = ProcessUser(kBase);
+    const auto kMem = ProcessMemPercent(kBase, kMemTotal);
+    if (!kUser || !kMem) {
+      continue;  // process exited between stat and status/statm reads
     }
 
     ProcessInfo info;
-    info.pid = static_cast<int>(kPid);
+    info.pid = kPid;
     info.ppid = proc_stat.ppid;
     info.name = proc_stat.comm;
-    info.user = ProcessUser(kBase);
-    info.mem_percent = ProcessMemPercent(kBase, kMemTotal);
+    info.user = *kUser;
+    info.mem_percent = *kMem;
+    info.start_time = proc_stat.start_time;
 
     const std::uint64_t kTicks = proc_stat.utime + proc_stat.stime;
-    const auto kPidKey = static_cast<int>(kPid);
-    const auto kPrev = previous.find(kPidKey);
-    if (kPrev != previous.end()) {
-      info.cpu_percent = DeltaCpuPercent(kPrev->second.first,
-                                         kPrev->second.second, kTicks, kNow);
+    const auto kPrev = previous.find(kPid);
+    if (kPrev != previous.end() &&
+        kPrev->second.start_time == proc_stat.start_time) {
+      info.cpu_percent = DeltaCpuPercent(kPrev->second.ticks,
+                                         kPrev->second.time, kTicks, kNow);
     }
-    current[kPidKey] = {kTicks, kNow};
+    current[kPid] = PrevProcess{
+        .start_time = proc_stat.start_time,
+        .ticks = kTicks,
+        .time = kNow,
+    };
 
     processes.push_back(std::move(info));
   }
@@ -2471,16 +2529,19 @@ std::int64_t StatusKb(const std::string& line) {
   return kb;
 }
 
-ProcessDetail SystemInfo::GetProcessDetail(int pid) {
+ProcessDetail SystemInfo::GetProcessDetail(int pid,
+                                           const std::string& proc_root) {
   ProcessDetail detail;
-  const std::string kBase = "/proc/" + std::to_string(pid);
-
-  std::ifstream stat_file(kBase + "/stat");
-  std::string line;
-  if (!std::getline(stat_file, line)) {
+  if (pid <= 0) {
+    return detail;
+  }
+  const std::string kBase = proc_root + "/" + std::to_string(pid);
+  ProcStat proc_stat;
+  if (!ReadProcStat(kBase, proc_stat)) {
     return detail;  // no such pid, or it exited before we read it
   }
   detail.exists = true;
+  detail.start_time = proc_stat.start_time;
 
   std::ifstream cmdline_file(kBase + "/cmdline");
   if (cmdline_file.is_open()) {
@@ -2495,6 +2556,8 @@ ProcessDetail SystemInfo::GetProcessDetail(int pid) {
   }
 
   std::ifstream status_file(kBase + "/status");
+  detail.status_readable = status_file.is_open();
+  std::string line;
   while (std::getline(status_file, line)) {
     if (line.starts_with("State:")) {
       // Value is the rest of the line, e.g. "R (running)".
@@ -2506,37 +2569,38 @@ ProcessDetail SystemInfo::GetProcessDetail(int pid) {
       detail.vm_size_kb = StatusKb(line);
     }
   }
+
+  // Recheck the process instance after the per-file reads so a pid that
+  // vanished or was reused mid-read reports gone, not partial zeros.
+  ProcStat after;
+  if (!ReadProcStat(kBase, after) || after.start_time != proc_stat.start_time) {
+    return ProcessDetail{};
+  }
   return detail;
 }
 
-std::vector<ProcessChild> SystemInfo::GetChildren(int ppid) {
+std::vector<ProcessChild> SystemInfo::GetChildren(
+    int ppid, const std::string& proc_root) {
   std::vector<ProcessChild> children;
-  DIR* proc = opendir("/proc");
+  if (ppid <= 0) {
+    return children;
+  }
+  DIR* proc = opendir(proc_root.c_str());
   if (proc == nullptr) {
     return children;
   }
   for (dirent* entry = readdir(proc); entry != nullptr; entry = readdir(proc)) {
-    const char* entry_name = entry->d_name;
-    if (entry_name[0] < '1' || entry_name[0] > '9') {
+    const auto kPid = ParsePidEntry(entry->d_name);
+    if (!kPid) {
       continue;
     }
-    char* end = nullptr;
-    const auto kPid = std::strtol(entry_name, &end, 10);
-    if (end == nullptr || *end != '\0' || kPid <= 0) {
-      continue;
-    }
-
-    std::ifstream stat_file(std::string("/proc/") + entry_name + "/stat");
-    std::string stat_line;
-    if (!std::getline(stat_file, stat_line)) {
-      continue;  // process exited mid-scan
-    }
+    const std::string kBase = proc_root + "/" + entry->d_name;
     ProcStat proc_stat;
-    if (!ParseProcStat(stat_line, proc_stat) || proc_stat.ppid != ppid) {
-      continue;
+    if (!ReadProcStat(kBase, proc_stat) || proc_stat.ppid != ppid) {
+      continue;  // process exited mid-scan or has another parent
     }
     children.push_back(ProcessChild{
-        .pid = static_cast<int>(kPid),
+        .pid = *kPid,
         .name = proc_stat.comm,
     });
   }
@@ -2544,9 +2608,22 @@ std::vector<ProcessChild> SystemInfo::GetChildren(int ppid) {
   return children;
 }
 
-std::string_view SystemInfo::KillProcess(int pid, int sig) {
-  if (pid <= 0) {
+std::string_view SystemInfo::KillProcess(int pid, int sig,
+                                         std::uint64_t expected_start_time) {
+  if (pid <= 1 || pid == getpid()) {
     return "pid invalid";
+  }
+  if (sig != SIGTERM && sig != SIGKILL) {
+    return "signal invalid";
+  }
+  // ponytail: rechecking stat narrows but cannot close the PID reuse window
+  // before kill(); switch to pidfd_send_signal if the kernel floor allows.
+  ProcStat current;
+  if (!ReadProcStat("/proc/" + std::to_string(pid), current)) {
+    return "process gone";
+  }
+  if (current.start_time != expected_start_time) {
+    return "process changed";
   }
   if (::kill(pid, sig) == 0) {
     return "";
