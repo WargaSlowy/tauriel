@@ -169,10 +169,15 @@ void AppsPage::ShowProcessDetail(int row) {
   }
   const tauriel::ProcessInfo kInfo =
       last_processes_[static_cast<std::size_t>(row)];
-  const tauriel::ProcessDetail kDetail =
-      SystemInfo::GetProcessDetail(kInfo.pid);
+  tauriel::ProcessDetail detail = SystemInfo::GetProcessDetail(kInfo.pid);
+  if (detail.exists && detail.start_time != kInfo.start_time) {
+    // The pid now belongs to a different process instance: the row's
+    // process is gone.
+    detail = {};
+  }
   const std::vector<tauriel::ProcessChild> kChildren =
-      SystemInfo::GetChildren(kInfo.pid);
+      detail.exists ? SystemInfo::GetChildren(kInfo.pid)
+                    : std::vector<tauriel::ProcessChild>{};
 
   auto* dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("procDetail"));
@@ -213,33 +218,41 @@ void AppsPage::ShowProcessDetail(int row) {
   add_row(tr("PPID"), QString::number(kInfo.ppid));
   add_row(tr("USER"), QString::fromStdString(kInfo.user));
   QString state_value;
-  if (!kDetail.exists) {
+  if (!detail.exists) {
     state_value = tr("(gone)");
-  } else if (kDetail.state.empty()) {
+  } else if (detail.state.empty()) {
     state_value = tr("(unreadable)");
   } else {
-    state_value = QString::fromStdString(kDetail.state);
+    state_value = QString::fromStdString(detail.state);
   }
   add_row(tr("STATE"), state_value);
   add_row(QStringLiteral("CPU%"), QString::number(kInfo.cpu_percent, 'f', 1));
   add_row(QStringLiteral("MEM%"), QString::number(kInfo.mem_percent, 'f', 1));
-  add_row(QStringLiteral("RSS"),
-          !kDetail.exists ? tr("(gone)")
-                          : QString::fromStdString(
-                                std::to_string(kDetail.vm_rss_kb) + " kB"));
-  add_row(QStringLiteral("VSZ"),
-          !kDetail.exists ? tr("(gone)")
-                          : QString::fromStdString(
-                                std::to_string(kDetail.vm_size_kb) + " kB"));
+  QString rss_value;
+  QString vsz_value;
+  if (!detail.exists) {
+    rss_value = tr("(gone)");
+    vsz_value = tr("(gone)");
+  } else if (!detail.status_readable) {
+    rss_value = tr("(unreadable)");
+    vsz_value = tr("(unreadable)");
+  } else {
+    rss_value =
+        QString::fromStdString(std::to_string(detail.vm_rss_kb) + " kB");
+    vsz_value =
+        QString::fromStdString(std::to_string(detail.vm_size_kb) + " kB");
+  }
+  add_row(QStringLiteral("RSS"), rss_value);
+  add_row(QStringLiteral("VSZ"), vsz_value);
   QString cmd_value;
-  if (!kDetail.exists) {
+  if (!detail.exists) {
     cmd_value = tr("(gone)");
-  } else if (!kDetail.cmdline_readable) {
+  } else if (!detail.cmdline_readable) {
     cmd_value = tr("(unreadable)");
-  } else if (kDetail.cmdline.empty()) {
+  } else if (detail.cmdline.empty()) {
     cmd_value = QStringLiteral("[%1]").arg(QString::fromStdString(kInfo.name));
   } else {
-    cmd_value = QString::fromStdString(kDetail.cmdline);
+    cmd_value = QString::fromStdString(detail.cmdline);
   }
   add_row(tr("CMD"), cmd_value);
 
@@ -273,8 +286,9 @@ void AppsPage::ShowProcessDetail(int row) {
   main_layout->addLayout(footer);
 
   const int kPid = kInfo.pid;
+  const auto kStartTime = kInfo.start_time;
   const QString kName = QString::fromStdString(kInfo.name);
-  auto confirm_kill = [dialog, status, kPid, kName](int sig) {
+  auto confirm_kill = [dialog, status, kPid, kStartTime, kName](int sig) {
     const bool kTerm = sig == SIGTERM;
     const QString kConfirmText =
         (kTerm ? tr("Stop %1 (pid %2) with SIGTERM?")
@@ -291,8 +305,9 @@ void AppsPage::ShowProcessDetail(int row) {
     // No icon: the amber Warning glyph would break the EB palette.
     box->setIcon(QMessageBox::NoIcon);
     connect(box->button(QMessageBox::Yes), &QAbstractButton::clicked, dialog,
-            [dialog, status, kPid, sig] {
-              const auto kError = SystemInfo::KillProcess(kPid, sig);
+            [dialog, status, kPid, kStartTime, sig] {
+              const auto kError =
+                  SystemInfo::KillProcess(kPid, sig, kStartTime);
               if (kError.empty()) {
                 dialog->close();
               } else {
