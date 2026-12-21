@@ -971,9 +971,9 @@ std::vector<CpuTemperature> SystemInfo::GetCpuTemperature() {
       std::string path = kBase;
       path += '/';
       path += file;
-      std::ifstream in(path);
-      double millideg = 0;
-      if (!(in >> millideg)) {
+      const auto kCelsius =
+          SystemInfo::ParseMillidegreesCelsius(ReadSysfsLine(path));
+      if (!kCelsius) {
         continue;
       }
       std::string label = chip;
@@ -986,7 +986,7 @@ std::vector<CpuTemperature> SystemInfo::GetCpuTemperature() {
       if (std::getline(label_file, line) && !line.empty()) {
         label = line;
       }
-      temps.push_back({.label = label, .celsius = millideg / 1000.0});
+      temps.push_back({.label = label, .celsius = *kCelsius});
     }
   }
   return temps;
@@ -1104,7 +1104,13 @@ std::optional<double> SystemInfo::ParseMillidegreesCelsius(
   if (!(stream >> milli)) {
     return std::nullopt;
   }
-  return milli / 1000.0;
+  const double kCelsius = milli / 1000.0;
+  // Some hwmon drivers report absolute zero (-273.15 C) when no sensor is
+  // available; reject it and any other non-physical reading.
+  if (!std::isfinite(kCelsius) || kCelsius <= -273.15) {
+    return std::nullopt;
+  }
+  return kCelsius;
 }
 
 std::vector<DiskTemperature> SystemInfo::GetDiskTemperatures() {

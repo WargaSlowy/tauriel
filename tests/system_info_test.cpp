@@ -1258,6 +1258,9 @@ TEST(DiskTemperature, ParsesMillidegrees) {
   EXPECT_DOUBLE_EQ(*kCold, -5.0);
   EXPECT_FALSE(SystemInfo::ParseMillidegreesCelsius("").has_value());
   EXPECT_FALSE(SystemInfo::ParseMillidegreesCelsius("garbage").has_value());
+  // Absolute zero is an unavailable-sensor sentinel, not a real reading.
+  EXPECT_FALSE(SystemInfo::ParseMillidegreesCelsius("-273150\n").has_value());
+  EXPECT_FALSE(SystemInfo::ParseMillidegreesCelsius("-300000\n").has_value());
 }
 
 TEST(DiskTemperature, LiveReaderSortedAndWellFormed) {
