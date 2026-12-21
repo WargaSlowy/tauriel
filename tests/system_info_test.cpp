@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <csignal>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -92,6 +93,7 @@ TEST(ParseProcStat, ValidLine) {
   EXPECT_EQ(ps.ppid, 1);
   EXPECT_EQ(ps.utime, 10);
   EXPECT_EQ(ps.stime, 20);
+  EXPECT_EQ(ps.start_time, 1U);
 }
 
 TEST(ParseProcStat, CommKeepsInnerParens) {
@@ -311,6 +313,8 @@ TEST(Processes, DetailForSelfGoneAndKernelThread) {
   const tauriel::ProcessDetail kSelf = SystemInfo::GetProcessDetail(getpid());
   EXPECT_TRUE(kSelf.exists);
   EXPECT_TRUE(kSelf.cmdline_readable);
+  EXPECT_TRUE(kSelf.status_readable);
+  EXPECT_GT(kSelf.start_time, 0U);
   EXPECT_NE(kSelf.cmdline.find("system_info_test"), std::string::npos);
   EXPECT_FALSE(kSelf.state.empty());
   EXPECT_GT(kSelf.vm_rss_kb, 0);
@@ -426,24 +430,42 @@ TEST(CpuReaders, StaticInfoCachesSensorsHonest) {
 }
 
 TEST(Kill, GuardsAndSignals) {
-  // pid 0 would signal our own process group: the guard must refuse first.
-  EXPECT_EQ(SystemInfo::KillProcess(0, SIGTERM), "pid invalid");
+  // pid 0 would signal our own process group, pid 1 is init and self-kill
+  // would take down the monitor: every guard refuses before the signal.
+  EXPECT_EQ(SystemInfo::KillProcess(0, SIGTERM, 0), "pid invalid");
+  EXPECT_EQ(SystemInfo::KillProcess(-1, SIGTERM, 0), "pid invalid");
+  EXPECT_EQ(SystemInfo::KillProcess(1, SIGTERM, 0), "pid invalid");
+  EXPECT_EQ(SystemInfo::KillProcess(getpid(), SIGTERM, 0), "pid invalid");
 
-  // SIGTERM: our child dies from the signal, waitpid proves it.
   const pid_t kChild = fork();
   if (kChild == 0) {
     execlp("sleep", "sleep", "30", static_cast<char*>(nullptr));
     _exit(127);
   }
   ASSERT_GT(kChild, 0);
-  EXPECT_TRUE(SystemInfo::KillProcess(kChild, SIGTERM).empty());
+  const tauriel::ProcessDetail kDetail = SystemInfo::GetProcessDetail(kChild);
+  ASSERT_TRUE(kDetail.exists);
+  ASSERT_GT(kDetail.start_time, 0U);
+
+  // Only SIGTERM and SIGKILL are accepted; other signals never reach kill().
+  EXPECT_EQ(SystemInfo::KillProcess(kChild, SIGUSR1, kDetail.start_time),
+            "signal invalid");
+  // A different process instance at the same pid must not be signalled.
+  EXPECT_EQ(SystemInfo::KillProcess(kChild, SIGTERM, kDetail.start_time + 1),
+            "process changed");
   int status = 0;
+  EXPECT_EQ(waitpid(kChild, &status, WNOHANG), 0);  // still alive
+
+  // SIGTERM: our child dies from the signal, waitpid proves it.
+  EXPECT_TRUE(
+      SystemInfo::KillProcess(kChild, SIGTERM, kDetail.start_time).empty());
   ASSERT_EQ(waitpid(kChild, &status, 0), kChild);
   EXPECT_TRUE(WIFSIGNALED(status));
   EXPECT_EQ(WTERMSIG(status), SIGTERM);
 
   // Reaped pid: ESRCH mapped to the pinned reason string.
-  EXPECT_EQ(SystemInfo::KillProcess(kChild, SIGTERM), "process gone");
+  EXPECT_EQ(SystemInfo::KillProcess(kChild, SIGTERM, kDetail.start_time),
+            "process gone");
 
   // SIGKILL: separate child, separate signal.
   const pid_t kChild2 = fork();
@@ -452,7 +474,10 @@ TEST(Kill, GuardsAndSignals) {
     _exit(127);
   }
   ASSERT_GT(kChild2, 0);
-  EXPECT_TRUE(SystemInfo::KillProcess(kChild2, SIGKILL).empty());
+  const tauriel::ProcessDetail kDetail2 = SystemInfo::GetProcessDetail(kChild2);
+  ASSERT_TRUE(kDetail2.exists);
+  EXPECT_TRUE(
+      SystemInfo::KillProcess(kChild2, SIGKILL, kDetail2.start_time).empty());
   ASSERT_EQ(waitpid(kChild2, &status, 0), kChild2);
   EXPECT_TRUE(WIFSIGNALED(status));
   EXPECT_EQ(WTERMSIG(status), SIGKILL);
@@ -565,6 +590,153 @@ std::string ReadTextFile(const std::string& path) {
   std::ostringstream buf;
   buf << in.rdbuf();
   return buf.str();
+}
+
+// Minimal /proc/<pid>/stat line with every field the reader parses filled.
+std::string ProcStatLine(int pid, const std::string& comm, int ppid,
+                         std::uint64_t start_time, std::uint64_t utime = 10,
+                         std::uint64_t stime = 20) {
+  return std::to_string(pid) + " (" + comm + ") S " + std::to_string(ppid) +
+         " 1 1 0 -1 4194304 100 0 0 0 " + std::to_string(utime) + " " +
+         std::to_string(stime) + " 0 0 20 0 1 0 " + std::to_string(start_time) +
+         " 1000000 500 0 0 0 0";
+}
+
+void WriteFakeProcEntry(const std::string& root, int pid,
+                        const std::string& comm, int ppid,
+                        std::uint64_t start_time, bool with_tail = true) {
+  const std::string kDir = root + "/" + std::to_string(pid);
+  std::filesystem::create_directories(kDir);
+  WriteTextFile(kDir + "/stat", ProcStatLine(pid, comm, ppid, start_time));
+  if (!with_tail) {
+    return;
+  }
+  const std::string kUid = std::to_string(getuid());
+  WriteTextFile(kDir + "/status", "Name:\t" + comm + "\nUid:\t" + kUid + "\t" +
+                                      kUid + "\t" + kUid + "\t" + kUid + "\n");
+  WriteTextFile(kDir + "/statm", "1000000 1000000 0 0 0 0 0\n");
+}
+
+TEST(Processes, EnumerationSkipsVanishedEntries) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  const int kAlive = 2147483001;
+  const int kVanishedMidRead = 2147483002;
+  const int kVanishedBeforeStat = 2147483003;
+  const int kMalformedStat = 2147483004;
+  WriteFakeProcEntry(kRoot, kAlive, "alive", 1, 424242);
+
+  // stat was readable, then the process exited before status/statm: the
+  // row must be dropped instead of reporting "?" and 0.0.
+  std::filesystem::create_directories(kRoot + "/" +
+                                      std::to_string(kVanishedMidRead));
+  WriteTextFile(kRoot + "/" + std::to_string(kVanishedMidRead) + "/stat",
+                ProcStatLine(kVanishedMidRead, "vanishing", 1, 7));
+
+  // The pid vanished before stat itself could be opened.
+  std::filesystem::create_directories(kRoot + "/" +
+                                      std::to_string(kVanishedBeforeStat));
+  // Malformed stat and non-numeric or out-of-range entry names are ignored.
+  std::filesystem::create_directories(kRoot + "/" +
+                                      std::to_string(kMalformedStat));
+  WriteTextFile(kRoot + "/" + std::to_string(kMalformedStat) + "/stat",
+                "garbage\n");
+  std::filesystem::create_directories(kRoot + "/notapid");
+  std::filesystem::create_directories(kRoot + "/99999999999999999999");
+
+  const std::vector<tauriel::ProcessInfo> kRows =
+      SystemInfo::GetProcesses(kRoot);
+  ASSERT_EQ(kRows.size(), 1U);
+  EXPECT_EQ(kRows[0].pid, kAlive);
+  EXPECT_EQ(kRows[0].ppid, 1);
+  EXPECT_EQ(kRows[0].name, "alive");
+  EXPECT_FALSE(kRows[0].user.empty());
+  EXPECT_NE(kRows[0].user, "?");
+  EXPECT_EQ(kRows[0].start_time, 424242U);
+  EXPECT_GE(kRows[0].mem_percent, 0.0);
+  EXPECT_LE(kRows[0].mem_percent, 100.0);
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(Processes, ReusedPidDoesNotCarryCpuDelta) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  const int kPid = 2147483010;
+  const std::string kDir = kRoot + "/" + std::to_string(kPid);
+  WriteFakeProcEntry(kRoot, kPid, "old", 1, 100);
+  ASSERT_EQ(SystemInfo::GetProcesses(kRoot).size(), 1U);
+
+  usleep(60000);
+  // Same pid, different start time and higher ticks: that is a reused pid,
+  // not the previous process burning CPU.
+  WriteTextFile(kDir + "/stat", ProcStatLine(kPid, "new", 1, 200, 110, 20));
+  const std::vector<tauriel::ProcessInfo> kRows =
+      SystemInfo::GetProcesses(kRoot);
+  ASSERT_EQ(kRows.size(), 1U);
+  EXPECT_EQ(kRows[0].start_time, 200U);
+  EXPECT_EQ(kRows[0].cpu_percent, 0.0);
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(Processes, ChildrenSkipsVanishedEntries) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  const int kParent = 2147483020;
+  const int kChild = 2147483021;
+  WriteFakeProcEntry(kRoot, kParent, "parent", 1, 1);
+  WriteFakeProcEntry(kRoot, kChild, "child", kParent, 2);
+  // A directory whose stat vanished mid-scan, plus an unrelated process.
+  std::filesystem::create_directories(kRoot + "/2147483022");
+  WriteFakeProcEntry(kRoot, 2147483023, "other", 1, 3);
+
+  const std::vector<tauriel::ProcessChild> kChildren =
+      SystemInfo::GetChildren(kParent, kRoot);
+  ASSERT_EQ(kChildren.size(), 1U);
+  EXPECT_EQ(kChildren[0].pid, kChild);
+  EXPECT_EQ(kChildren[0].name, "child");
+  EXPECT_TRUE(SystemInfo::GetChildren(0, kRoot).empty());
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(Processes, DetailFixtureReadsAndUnreadableFields) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  const int kPid = 2147483030;
+  const std::string kDir = kRoot + "/" + std::to_string(kPid);
+  std::filesystem::create_directories(kDir);
+  WriteTextFile(kDir + "/stat", ProcStatLine(kPid, "detail", 7, 987654));
+  WriteTextFile(kDir + "/cmdline", std::string("arg0\0arg1", 9));
+  WriteTextFile(kDir + "/status",
+                "Name:\tdetail\nState:\tS (sleeping)\nUid:\t" +
+                    std::to_string(getuid()) +
+                    "\nVmRSS:\t 123 kB\nVmSize:\t 456 kB\n");
+
+  const tauriel::ProcessDetail kDetail =
+      SystemInfo::GetProcessDetail(kPid, kRoot);
+  EXPECT_TRUE(kDetail.exists);
+  EXPECT_TRUE(kDetail.cmdline_readable);
+  EXPECT_TRUE(kDetail.status_readable);
+  EXPECT_EQ(kDetail.start_time, 987654U);
+  EXPECT_EQ(kDetail.cmdline, "arg0 arg1");
+  EXPECT_EQ(kDetail.state, "S (sleeping)");
+  EXPECT_EQ(kDetail.vm_rss_kb, 123);
+  EXPECT_EQ(kDetail.vm_size_kb, 456);
+
+  // stat present but cmdline/status gone: still exists, fields unreadable
+  // instead of silently zeroed and claimed readable.
+  const int kNoTail = 2147483031;
+  const std::string kNoTailDir = kRoot + "/" + std::to_string(kNoTail);
+  std::filesystem::create_directories(kNoTailDir);
+  WriteTextFile(kNoTailDir + "/stat", ProcStatLine(kNoTail, "partial", 1, 5));
+  const tauriel::ProcessDetail kPartial =
+      SystemInfo::GetProcessDetail(kNoTail, kRoot);
+  EXPECT_TRUE(kPartial.exists);
+  EXPECT_FALSE(kPartial.cmdline_readable);
+  EXPECT_FALSE(kPartial.status_readable);
+
+  EXPECT_FALSE(SystemInfo::GetProcessDetail(0, kRoot).exists);
+  EXPECT_FALSE(SystemInfo::GetProcessDetail(2147483032, kRoot).exists);
+  std::filesystem::remove_all(kRoot);
 }
 
 // Captures XDG_CONFIG_HOME/XDG_CONFIG_DIRS on the way in, restores or
@@ -1086,6 +1258,9 @@ TEST(DiskTemperature, ParsesMillidegrees) {
   EXPECT_DOUBLE_EQ(*kCold, -5.0);
   EXPECT_FALSE(SystemInfo::ParseMillidegreesCelsius("").has_value());
   EXPECT_FALSE(SystemInfo::ParseMillidegreesCelsius("garbage").has_value());
+  // Absolute zero is an unavailable-sensor sentinel, not a real reading.
+  EXPECT_FALSE(SystemInfo::ParseMillidegreesCelsius("-273150\n").has_value());
+  EXPECT_FALSE(SystemInfo::ParseMillidegreesCelsius("-300000\n").has_value());
 }
 
 TEST(DiskTemperature, LiveReaderSortedAndWellFormed) {

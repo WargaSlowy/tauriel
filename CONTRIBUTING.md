@@ -40,6 +40,50 @@ Two tests run: `system_info_test` (assert-based unit tests) and `dashboard_probe
 - Add or update tests covering edge cases, failure/error paths, and invariants affected by your change.
 - In your final response, report the exact verification commands you ran, whether each passed or failed, and any edge cases or remaining risks uncovered.
 
+## Safety rules
+
+These apply to every change that touches processes, packages, storage,
+services, commands, or user data. They are non-negotiable and override
+convenience shortcuts.
+
+- **Least privilege.** Default to the normal user. Never request root or
+  polkit for read-only monitoring. Request elevation only when a specific
+  operation requires it, explain why, and never escalate silently.
+- **Authorization.** Never run a destructive or privileged operation
+  without explicit user authorization. Confirm the exact target and action
+  first, and keep privileged operations behind clear boundaries.
+- **No shell injection.** Never execute arbitrary shell commands supplied
+  by UI input, configuration, or external files. Prefer direct execution
+  with separate arguments over shell interpolation; apply timeouts, capture
+  exit codes and stderr, reap subprocesses, and avoid logging sensitive
+  arguments.
+- **Processes.** Validate the PID and verify process identity (for example
+  `/proc/<pid>/stat` start time) before sending a signal. Refuse
+  non-positive PIDs, PID 1, and the monitor's own PID. Accept only SIGTERM
+  and SIGKILL, distinguish them clearly, require explicit confirmation for
+  forced termination, and report permission errors, missing processes, and
+  identity mismatches without retrying as root. Handle processes that
+  disappear during enumeration, detail reads, and child scans without
+  crashes or fabricated values.
+- **Packages.** Show the exact package-manager command before execution
+  where practical, confirm installs and removals, and never auto-remove
+  dependencies without explaining the consequences. Validate package
+  names, reject untrusted commands or hooks, handle interrupted or failed
+  operations, and resync package state after any attempt.
+- **Storage cleanup.** Show the files and total size before deletion, never
+  auto-delete user data, protect important system directories and mount
+  boundaries, reject path traversal and symlink escapes, require clear
+  confirmation, and record operations without sensitive file contents.
+- **Services.** Show the impact before disabling a service, distinguish
+  system from user services, warn about critical services, require explicit
+  confirmation, and provide recovery instructions.
+- **Privacy.** Keep metrics local by default. Transmit nothing without
+  explicit consent, avoid unnecessary personal data, and make diagnostic
+  exports transparent while excluding sensitive data by default.
+- **Acceptance criteria.** No silent destructive operations, no unnecessary
+  root privileges, no shell injection, no unsafe filesystem deletion, and
+  clear authorization boundaries around every privileged operation.
+
 ## Code style
 
 - **Strict builds, both compilers.** GCC and clang with `-Werror`. Building with only one of them is half a check.
