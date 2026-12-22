@@ -305,14 +305,16 @@ class SystemInfo {
   // Pure cpuinfo text parser: model/vendor only, skips lines whose colon
   // ends the line (no value), vendor falls back to "unknown".
   static CpuStaticInfo ParseCpuInfo(const std::string& content);
-  static std::vector<CpuTemperature> GetCpuTemperature();
+  static std::vector<CpuTemperature> GetCpuTemperature(
+      const std::string& hwmon_root = "/sys/class/hwmon");
   // Disk temperature sensors from /sys/class/hwmon (nvme/drivetemp chips),
   // sorted by device then label. Pure helpers parse chip names and
-  // millidegree sysfs readings.
+  // millidegree sysfs readings. hwmon_root exists for fixture tests.
   static bool IsDiskTemperatureChip(std::string_view name);
   static std::optional<double> ParseMillidegreesCelsius(
       const std::string& content);
-  static std::vector<DiskTemperature> GetDiskTemperatures();
+  static std::vector<DiskTemperature> GetDiskTemperatures(
+      const std::string& hwmon_root = "/sys/class/hwmon");
   // Static drive metadata for a whole disk (first whole disk by default).
   // Pure helpers classify the interface standard and format capabilities.
   static std::string_view DiskStandard(std::string_view driver,
