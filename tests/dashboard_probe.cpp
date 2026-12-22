@@ -492,9 +492,11 @@ int main(int argc, char** argv) {
     CHECK(table->geometry().bottom() <= table->parentWidget()->height());
   }
 
+  // Sorting moves rows: the clicked row's identity must travel with it,
+  // never stay at the old visual position.
+  proc->sortItems(0, Qt::DescendingOrder);
   const QString kPid0 = proc->item(0, 0)->text();
-  proc->cellDoubleClicked(0,
-                          0);  // signals are public in Qt6, handler runs inline
+  proc->cellDoubleClicked(0, 0);
   auto* dialog = dash->findChild<QDialog*>(QStringLiteral("procDetail"));
   CHECK(dialog != nullptr);
   CHECK(dialog->isVisible());

@@ -2375,9 +2375,9 @@ std::optional<int> ParsePidEntry(const char* name) {
   return static_cast<int>(kPid);
 }
 
-// MemTotal in bytes from /proc/meminfo; 0 when unreadable.
-double MemTotalBytes() {
-  std::ifstream meminfo("/proc/meminfo");
+// MemTotal in bytes from <proc_root>/meminfo; 0 when unreadable.
+double MemTotalBytes(const std::string& proc_root) {
+  std::ifstream meminfo(proc_root + "/meminfo");
   std::string line;
   while (std::getline(meminfo, line)) {
     if (line.starts_with("MemTotal:")) {
@@ -2471,7 +2471,7 @@ std::vector<ProcessInfo> SystemInfo::GetProcesses(
   static PrevSample previous;
   PrevSample current;
   const auto kNow = std::chrono::steady_clock::now();
-  const double kMemTotal = MemTotalBytes();
+  const double kMemTotal = MemTotalBytes(proc_root);
 
   std::vector<ProcessInfo> processes;
   DIR* proc = opendir(proc_root.c_str());
@@ -2627,6 +2627,11 @@ std::string_view SystemInfo::KillProcess(int pid, int sig,
   }
   if (sig != SIGTERM && sig != SIGKILL) {
     return "signal invalid";
+  }
+  // Zero is the kernel-thread/boot identity value and means the caller has
+  // no verified instance to match against.
+  if (expected_start_time == 0) {
+    return "process changed";
   }
   // ponytail: rechecking stat narrows but cannot close the PID reuse window
   // before kill(); switch to pidfd_send_signal if the kernel floor allows.

@@ -4,6 +4,7 @@
 #include "system_info.hpp"
 
 #include <gtest/gtest.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -48,9 +49,11 @@ TEST(SelectPackageManager, FamilyMapping) {
       {.id = "opensuse-leap", .id_like = "suse opensuse", .want = "rpm"},
       {.id = "opensuse-tumbleweed", .id_like = "", .want = "rpm"},
       {.id = "gentoo", .id_like = "", .want = ""},
-      {.id = "alpine",
-       .id_like = "",
-       .want = "",},  // apk unsupported: honest empty, not a guess
+      {
+          .id = "alpine",
+          .id_like = "",
+          .want = "",
+      },  // apk unsupported: honest empty, not a guess
       {.id = "", .id_like = "", .want = ""},
   };
   for (const Case& c : kCases) {
@@ -469,6 +472,7 @@ TEST(Kill, GuardsAndSignals) {
   EXPECT_EQ(SystemInfo::KillProcess(-1, SIGTERM, 0), "pid invalid");
   EXPECT_EQ(SystemInfo::KillProcess(1, SIGTERM, 0), "pid invalid");
   EXPECT_EQ(SystemInfo::KillProcess(getpid(), SIGTERM, 0), "pid invalid");
+  EXPECT_EQ(SystemInfo::KillProcess(2147483647, SIGTERM, 1), "process gone");
 
   const pid_t kChild = fork();
   if (kChild == 0) {
@@ -483,6 +487,8 @@ TEST(Kill, GuardsAndSignals) {
   // Only SIGTERM and SIGKILL are accepted; other signals never reach kill().
   EXPECT_EQ(SystemInfo::KillProcess(kChild, SIGUSR1, kDetail.start_time),
             "signal invalid");
+  // Zero start_time means the caller has no verified process instance.
+  EXPECT_EQ(SystemInfo::KillProcess(kChild, SIGTERM, 0), "process changed");
   // A different process instance at the same pid must not be signalled.
   EXPECT_EQ(SystemInfo::KillProcess(kChild, SIGTERM, kDetail.start_time + 1),
             "process changed");
@@ -708,6 +714,143 @@ TEST(Processes, ReusedPidDoesNotCarryCpuDelta) {
   ASSERT_EQ(kRows.size(), 1U);
   EXPECT_EQ(kRows[0].start_time, 200U);
   EXPECT_EQ(kRows[0].cpu_percent, 0.0);
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(Processes, CpuDeltaUsesSameInstanceAndElapsedWindow) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  const int kPid = 2147483011;
+  const std::string kDir = kRoot + "/" + std::to_string(kPid);
+  WriteFakeProcEntry(kRoot, kPid, "busy", 1, 500);
+  WriteTextFile(kDir + "/stat", ProcStatLine(kPid, "busy", 1, 500, 10, 20));
+  const auto kClkTck = static_cast<std::uint64_t>(sysconf(_SC_CLK_TCK));
+  ASSERT_GT(kClkTck, 0U);
+
+  const std::vector<tauriel::ProcessInfo> kFirst =
+      SystemInfo::GetProcesses(kRoot);
+  ASSERT_EQ(kFirst.size(), 1U);
+  EXPECT_EQ(kFirst[0].cpu_percent, 0.0);
+
+  usleep(70000);
+  WriteTextFile(kDir + "/stat",
+                ProcStatLine(kPid, "busy", 1, 500, 10 + kClkTck / 10, 20));
+  const std::vector<tauriel::ProcessInfo> kBusy =
+      SystemInfo::GetProcesses(kRoot);
+  ASSERT_EQ(kBusy.size(), 1U);
+  EXPECT_GT(kBusy[0].cpu_percent, 0.0);
+  EXPECT_EQ(kBusy[0].start_time, 500U);
+
+  usleep(70000);
+  // Same ticks over a real window: zero, not accumulated stale CPU.
+  const std::vector<tauriel::ProcessInfo> kIdle =
+      SystemInfo::GetProcesses(kRoot);
+  ASSERT_EQ(kIdle.size(), 1U);
+  EXPECT_EQ(kIdle[0].cpu_percent, 0.0);
+
+  // Counter regression is rejected instead of underflowing.
+  WriteTextFile(kDir + "/stat", ProcStatLine(kPid, "busy", 1, 500, 5, 5));
+  usleep(70000);
+  const std::vector<tauriel::ProcessInfo> kRegressed =
+      SystemInfo::GetProcesses(kRoot);
+  ASSERT_EQ(kRegressed.size(), 1U);
+  EXPECT_EQ(kRegressed[0].cpu_percent, 0.0);
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(Processes, MemoryPercentUsesProcRootMeminfo) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  const std::int64_t kPageSize = sysconf(_SC_PAGESIZE);
+  ASSERT_GT(kPageSize, 0);
+  WriteTextFile(kRoot + "/meminfo", "MemTotal:       16384 kB\n");
+  constexpr std::uint64_t kTotalBytes = 16384ULL * 1024ULL;
+  const auto kHalfPages =
+      kTotalBytes / (2ULL * static_cast<std::uint64_t>(kPageSize));
+
+  const int kHalf = 2147483012;
+  const int kOver = 2147483013;
+  const int kZero = 2147483014;
+  WriteFakeProcEntry(kRoot, kHalf, "half", 1, 1);
+  WriteTextFile(kRoot + "/" + std::to_string(kHalf) + "/statm",
+                "1000000 " + std::to_string(kHalfPages) + " 0 0 0 0 0\n");
+  WriteFakeProcEntry(kRoot, kOver, "over", 1, 2);
+  WriteTextFile(kRoot + "/" + std::to_string(kOver) + "/statm",
+                "1000000 999999999 0 0 0 0 0\n");
+  WriteFakeProcEntry(kRoot, kZero, "zero", 1, 3);
+  WriteTextFile(kRoot + "/" + std::to_string(kZero) + "/statm",
+                "1000000 0 0 0 0 0 0\n");
+
+  const std::vector<tauriel::ProcessInfo> kRows =
+      SystemInfo::GetProcesses(kRoot);
+  ASSERT_EQ(kRows.size(), 3U);
+  for (const tauriel::ProcessInfo& row : kRows) {
+    if (row.pid == kHalf) {
+      EXPECT_DOUBLE_EQ(row.mem_percent, 50.0);
+    } else if (row.pid == kOver) {
+      EXPECT_DOUBLE_EQ(row.mem_percent, 100.0);
+    } else if (row.pid == kZero) {
+      EXPECT_DOUBLE_EQ(row.mem_percent, 0.0);
+    } else {
+      ADD_FAILURE() << "unexpected pid " << row.pid;
+    }
+  }
+
+  // Missing MemTotal cannot divide by zero or invent a share.
+  std::filesystem::remove(kRoot + "/meminfo");
+  const std::vector<tauriel::ProcessInfo> kNoTotal =
+      SystemInfo::GetProcesses(kRoot);
+  ASSERT_EQ(kNoTotal.size(), 3U);
+  for (const tauriel::ProcessInfo& row : kNoTotal) {
+    EXPECT_EQ(row.mem_percent, 0.0);
+  }
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(Processes, PermissionDeniedFieldsAreUnreadable) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  const int kPid = 2147483015;
+  const std::string kDir = kRoot + "/" + std::to_string(kPid);
+  WriteFakeProcEntry(kRoot, kPid, "locked", 1, 77);
+  const std::string kCmdline = kDir + "/cmdline";
+  const std::string kStatus = kDir + "/status";
+  WriteTextFile(kCmdline, std::string("secret\0arg", 10));
+  ASSERT_EQ(::chmod(kRoot.c_str(), 0755), 0);
+  ASSERT_EQ(::chmod(kDir.c_str(), 0755), 0);
+  ASSERT_EQ(::chmod((kDir + "/stat").c_str(), 0644), 0);
+  ASSERT_EQ(::chmod(kCmdline.c_str(), 0), 0);
+  ASSERT_EQ(::chmod(kStatus.c_str(), 0), 0);
+
+  const uid_t kOldEuid = geteuid();
+  bool switched = false;
+  if (kOldEuid == 0) {
+    if (::seteuid(65534) != 0) {
+      ::chmod(kCmdline.c_str(), 0644);
+      ::chmod(kStatus.c_str(), 0644);
+      std::filesystem::remove_all(kRoot);
+      GTEST_SKIP() << "cannot drop effective uid for permission test";
+    }
+    switched = true;
+  }
+  const tauriel::ProcessDetail kDetail =
+      SystemInfo::GetProcessDetail(kPid, kRoot);
+  const std::vector<tauriel::ProcessInfo> kRows =
+      SystemInfo::GetProcesses(kRoot);
+  if (switched) {
+    ASSERT_EQ(::seteuid(kOldEuid), 0);
+  }
+  ::chmod(kCmdline.c_str(), 0644);
+  ::chmod(kStatus.c_str(), 0644);
+
+  EXPECT_TRUE(kDetail.exists);
+  EXPECT_EQ(kDetail.start_time, 77U);
+  EXPECT_FALSE(kDetail.cmdline_readable);
+  EXPECT_FALSE(kDetail.status_readable);
+  EXPECT_TRUE(kDetail.cmdline.empty());
+  // Unreadable status/statm drops the enumeration row instead of
+  // fabricating a user or memory share.
+  EXPECT_TRUE(kRows.empty());
   std::filesystem::remove_all(kRoot);
 }
 
