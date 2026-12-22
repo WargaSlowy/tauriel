@@ -7,6 +7,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
@@ -22,6 +23,9 @@ namespace {
 using tauriel::DistroInfo;
 using tauriel::StartupApp;
 using tauriel::SystemInfo;
+
+std::string MakeTempRoot();
+void WriteTextFile(const std::string& path, const std::string& content);
 
 TEST(SelectPackageManager, FamilyMapping) {
   struct Case {
@@ -46,7 +50,7 @@ TEST(SelectPackageManager, FamilyMapping) {
       {.id = "gentoo", .id_like = "", .want = ""},
       {.id = "alpine",
        .id_like = "",
-       .want = ""},  // apk unsupported: honest empty, not a guess
+       .want = "",},  // apk unsupported: honest empty, not a guess
       {.id = "", .id_like = "", .want = ""},
   };
   for (const Case& c : kCases) {
@@ -279,6 +283,7 @@ TEST(Processes, DeltaFloorUniquePidsAndSelf) {
   EXPECT_LE(first.size(), 200U);
 
   usleep(150000);
+  const auto kBeforeSecond = std::chrono::steady_clock::now();
   std::vector<tauriel::ProcessInfo> second = SystemInfo::GetProcesses();
   ASSERT_FALSE(second.empty());
   // Per-process CPU% is per-core (htop semantics), so one busy process can
@@ -290,13 +295,19 @@ TEST(Processes, DeltaFloorUniquePidsAndSelf) {
     EXPECT_LE(p.cpu_percent, kMaxCpu);
   }
 
-  // Third call immediately after the second: every window is a few
-  // milliseconds, so the floor must report all-zero instead of a
-  // tiny-window explosion.
+  // Third call immediately after the second: when the whole gap stays under
+  // the 50 ms floor, every row must report zero instead of a tiny-window
+  // explosion. A loaded runner can exceed the floor legitimately.
+  const auto kBeforeThird = std::chrono::steady_clock::now();
   std::vector<tauriel::ProcessInfo> third = SystemInfo::GetProcesses();
   ASSERT_FALSE(third.empty());
-  for (const tauriel::ProcessInfo& p : third) {
-    EXPECT_EQ(p.cpu_percent, 0.0);
+  const double kGapMs =
+      std::chrono::duration<double, std::milli>(kBeforeThird - kBeforeSecond)
+          .count();
+  if (kGapMs < 45.0) {
+    for (const tauriel::ProcessInfo& p : third) {
+      EXPECT_EQ(p.cpu_percent, 0.0);
+    }
   }
 
   bool saw_self = false;
@@ -427,6 +438,28 @@ TEST(CpuReaders, StaticInfoCachesSensorsHonest) {
   const tauriel::ThrottlingInfo kThrottle = SystemInfo::GetThrottling();
   // Sensor availability is stable between two immediate calls.
   EXPECT_EQ(SystemInfo::GetThrottling().available, kThrottle.available);
+}
+
+TEST(CpuReaders, TemperatureFixtureSkipsSentinelAndKeepsValid) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  std::filesystem::create_directories(kRoot + "/hwmon0");
+  std::filesystem::create_directories(kRoot + "/hwmon1");
+  WriteTextFile(kRoot + "/hwmon0/temp1_input", "-273150\n");
+  WriteTextFile(kRoot + "/hwmon0/temp1_label", "dead\n");
+  WriteTextFile(kRoot + "/hwmon0/temp2_input", "45500\n");
+  WriteTextFile(kRoot + "/hwmon0/temp2_label", "pkg\n");
+  WriteTextFile(kRoot + "/hwmon1/temp1_input", "50000\n");
+
+  const std::vector<tauriel::CpuTemperature> kTemps =
+      SystemInfo::GetCpuTemperature(kRoot);
+  ASSERT_EQ(kTemps.size(), 2U);
+  EXPECT_EQ(kTemps[0].label, "pkg");
+  EXPECT_DOUBLE_EQ(kTemps[0].celsius, 45.5);
+  EXPECT_EQ(kTemps[1].label, "hwmon1");
+  EXPECT_DOUBLE_EQ(kTemps[1].celsius, 50.0);
+  EXPECT_TRUE(SystemInfo::GetCpuTemperature(kRoot + "/missing").empty());
+  std::filesystem::remove_all(kRoot);
 }
 
 TEST(Kill, GuardsAndSignals) {
@@ -736,6 +769,49 @@ TEST(Processes, DetailFixtureReadsAndUnreadableFields) {
 
   EXPECT_FALSE(SystemInfo::GetProcessDetail(0, kRoot).exists);
   EXPECT_FALSE(SystemInfo::GetProcessDetail(2147483032, kRoot).exists);
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(Processes, MissingProcRootYieldsEmpty) {
+  const std::string kMissing = "/no/such/tauriel-proc-root";
+  EXPECT_TRUE(SystemInfo::GetProcesses(kMissing).empty());
+  EXPECT_TRUE(SystemInfo::GetChildren(1, kMissing).empty());
+  const tauriel::ProcessDetail kDetail =
+      SystemInfo::GetProcessDetail(1, kMissing);
+  EXPECT_FALSE(kDetail.exists);
+  EXPECT_FALSE(kDetail.cmdline_readable);
+  EXPECT_FALSE(kDetail.status_readable);
+}
+
+TEST(Processes, MalformedStatDetailIsGone) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  const int kPid = 2147483040;
+  const std::string kDir = kRoot + "/" + std::to_string(kPid);
+  std::filesystem::create_directories(kDir);
+  WriteTextFile(kDir + "/stat", "garbage\n");
+  const tauriel::ProcessDetail kDetail =
+      SystemInfo::GetProcessDetail(kPid, kRoot);
+  EXPECT_FALSE(kDetail.exists);
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(Processes, EnumerationCapsAtTwoHundredRows) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  constexpr int kFirstPid = 2147483100;
+  constexpr int kCount = 205;
+  for (int i = 0; i < kCount; ++i) {
+    WriteFakeProcEntry(kRoot, kFirstPid + i, "p" + std::to_string(i), 1,
+                       1000 + static_cast<std::uint64_t>(i));
+  }
+  const std::vector<tauriel::ProcessInfo> kRows =
+      SystemInfo::GetProcesses(kRoot);
+  ASSERT_EQ(kRows.size(), 200U);
+  for (const tauriel::ProcessInfo& row : kRows) {
+    EXPECT_GE(row.pid, kFirstPid);
+    EXPECT_LT(row.pid, kFirstPid + kCount);
+  }
   std::filesystem::remove_all(kRoot);
 }
 
@@ -1280,6 +1356,40 @@ TEST(DiskTemperature, LiveReaderSortedAndWellFormed) {
   }
 }
 
+TEST(DiskTemperature, FixtureFiltersChipsSentinelAndSorts) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  std::filesystem::create_directories(kRoot + "/hwmon0");
+  WriteTextFile(kRoot + "/hwmon0/name", "nvme\n");
+  WriteTextFile(kRoot + "/hwmon0/temp1_input", "42000\n");
+  WriteTextFile(kRoot + "/hwmon0/temp1_label", "Composite\n");
+
+  std::filesystem::create_directories(kRoot + "/hwmon1");
+  WriteTextFile(kRoot + "/hwmon1/name", "nvme\n");
+  WriteTextFile(kRoot + "/hwmon1/temp1_input", "-273150\n");
+
+  std::filesystem::create_directories(kRoot + "/hwmon2");
+  WriteTextFile(kRoot + "/hwmon2/name", "drivetemp\n");
+  WriteTextFile(kRoot + "/hwmon2/temp1_input", "35000\n");
+  WriteTextFile(kRoot + "/hwmon2/temp1_label", "Drive\n");
+
+  std::filesystem::create_directories(kRoot + "/hwmon3");
+  WriteTextFile(kRoot + "/hwmon3/name", "k10temp\n");
+  WriteTextFile(kRoot + "/hwmon3/temp1_input", "50000\n");
+
+  const std::vector<tauriel::DiskTemperature> kTemps =
+      SystemInfo::GetDiskTemperatures(kRoot);
+  ASSERT_EQ(kTemps.size(), 2U);
+  EXPECT_EQ(kTemps[0].device, "hwmon0");
+  EXPECT_EQ(kTemps[0].label, "Composite");
+  EXPECT_DOUBLE_EQ(kTemps[0].celsius, 42.0);
+  EXPECT_EQ(kTemps[1].device, "hwmon2");
+  EXPECT_EQ(kTemps[1].label, "Drive");
+  EXPECT_DOUBLE_EQ(kTemps[1].celsius, 35.0);
+  EXPECT_TRUE(SystemInfo::GetDiskTemperatures(kRoot + "/missing").empty());
+  std::filesystem::remove_all(kRoot);
+}
+
 TEST(DiskInfo, StandardClassification) {
   EXPECT_EQ(SystemInfo::DiskStandard(
                 "nvme", "/sys/devices/pci0000:00/0000:01:00.0/nvme/nvme0"),
@@ -1333,6 +1443,12 @@ TEST(DiskInfo, MoreStandardClassifications) {
   EXPECT_EQ(SystemInfo::DiskStandard(
                 "sd", "/sys/devices/pci0000:00/ata1/host0/target0:0:0/0:0:0:0"),
             "ATA");
+}
+
+TEST(DiskInfo, RotationRateFormatting) {
+  EXPECT_EQ(SystemInfo::FormatRotationRate(7200), "7200 RPM");
+  EXPECT_TRUE(SystemInfo::FormatRotationRate(0).empty());
+  EXPECT_TRUE(SystemInfo::FormatRotationRate(-1).empty());
 }
 
 TEST(DiskInfo, LiveReaderWellFormed) {

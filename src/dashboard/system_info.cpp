@@ -935,9 +935,10 @@ CpuStaticInfo SystemInfo::GetCpuStaticInfo() {
   return kInfo;
 }
 
-std::vector<CpuTemperature> SystemInfo::GetCpuTemperature() {
+std::vector<CpuTemperature> SystemInfo::GetCpuTemperature(
+    const std::string& hwmon_root) {
   std::vector<CpuTemperature> temps;
-  DIR* hwmon = opendir("/sys/class/hwmon");
+  DIR* hwmon = opendir(hwmon_root.c_str());
   if (hwmon == nullptr) {
     return temps;
   }
@@ -952,8 +953,10 @@ std::vector<CpuTemperature> SystemInfo::GetCpuTemperature() {
   std::ranges::sort(chips);
 
   for (const std::string& chip : chips) {
-    const std::string kBase = "/sys/class/hwmon/" + chip;
-    DIR* dir = opendir(kBase.c_str());
+    std::string base = hwmon_root;
+    base += '/';
+    base += chip;
+    DIR* dir = opendir(base.c_str());
     if (dir == nullptr) {
       continue;
     }
@@ -968,7 +971,7 @@ std::vector<CpuTemperature> SystemInfo::GetCpuTemperature() {
     std::ranges::sort(inputs);
 
     for (const std::string& file : inputs) {
-      std::string path = kBase;
+      std::string path = base;
       path += '/';
       path += file;
       const auto kCelsius =
@@ -977,7 +980,7 @@ std::vector<CpuTemperature> SystemInfo::GetCpuTemperature() {
         continue;
       }
       std::string label = chip;
-      std::string label_path = kBase;
+      std::string label_path = base;
       label_path += '/';
       label_path.append(file, 0, file.size() - 6);
       label_path += "_label";
@@ -1052,31 +1055,33 @@ std::string HwmonDevice(const std::string& base, const std::string& chip) {
 }
 
 std::optional<DiskTemperature> ReadDiskTemperatureChip(
-    const std::string& chip) {
-  const std::string kBase = "/sys/class/hwmon/" + chip;
-  const std::string kChipName = TrimStr(ReadSysfsLine(kBase + "/name"));
+    const std::string& chip, const std::string& hwmon_root) {
+  std::string base = hwmon_root;
+  base += '/';
+  base += chip;
+  const std::string kChipName = TrimStr(ReadSysfsLine(base + "/name"));
   if (!SystemInfo::IsDiskTemperatureChip(kChipName)) {
     return std::nullopt;
   }
-  const auto kTemp = ReadHwmonTemp(kBase, HwmonTempStems(kBase));
+  const auto kTemp = ReadHwmonTemp(base, HwmonTempStems(base));
   if (!kTemp.has_value()) {
     return std::nullopt;
   }
   std::string label =
-      TrimStr(ReadSysfsLine(HwmonFilePath(kBase, kTemp->first, "_label")));
+      TrimStr(ReadSysfsLine(HwmonFilePath(base, kTemp->first, "_label")));
   if (label.empty()) {
     label = kChipName;
   }
   return DiskTemperature{
-      .device = HwmonDevice(kBase, chip),
+      .device = HwmonDevice(base, chip),
       .label = std::move(label),
       .celsius = kTemp->second,
   };
 }
 
-std::vector<std::string> DiskHwmonChips() {
+std::vector<std::string> DiskHwmonChips(const std::string& hwmon_root) {
   std::vector<std::string> chips;
-  DIR* root = opendir("/sys/class/hwmon");
+  DIR* root = opendir(hwmon_root.c_str());
   if (root == nullptr) {
     return chips;
   }
@@ -1113,10 +1118,11 @@ std::optional<double> SystemInfo::ParseMillidegreesCelsius(
   return kCelsius;
 }
 
-std::vector<DiskTemperature> SystemInfo::GetDiskTemperatures() {
+std::vector<DiskTemperature> SystemInfo::GetDiskTemperatures(
+    const std::string& hwmon_root) {
   std::vector<DiskTemperature> temps;
-  for (const std::string& chip : DiskHwmonChips()) {
-    if (auto entry = ReadDiskTemperatureChip(chip)) {
+  for (const std::string& chip : DiskHwmonChips(hwmon_root)) {
+    if (auto entry = ReadDiskTemperatureChip(chip, hwmon_root)) {
       temps.push_back(std::move(*entry));
     }
   }
