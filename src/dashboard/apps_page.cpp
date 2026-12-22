@@ -40,6 +40,19 @@ void ShowError(QWidget* parent, const std::string& message,
   box->show();
 }
 
+// Snapshot index stored on a row's first item so sorting cannot associate
+// a clicked visual row with a different record.
+int RowSnapshotIndex(const QTableWidget* table, int row) {
+  if (table == nullptr || row < 0) {
+    return -1;
+  }
+  const QTableWidgetItem* item = table->item(row, 0);
+  if (item == nullptr || !item->data(Qt::UserRole).isValid()) {
+    return -1;
+  }
+  return item->data(Qt::UserRole).toInt();
+}
+
 }  // namespace
 
 AppsPage::AppsPage(QWidget* parent) : QWidget(parent) { Build(); }
@@ -164,11 +177,13 @@ void AppsPage::Build() {
 }
 
 void AppsPage::ShowProcessDetail(int row) {
-  if (row < 0 || static_cast<std::size_t>(row) >= last_processes_.size()) {
+  const int kIndex = RowSnapshotIndex(proc_table_, row);
+  if (kIndex < 0 ||
+      static_cast<std::size_t>(kIndex) >= last_processes_.size()) {
     return;
   }
   const tauriel::ProcessInfo kInfo =
-      last_processes_[static_cast<std::size_t>(row)];
+      last_processes_[static_cast<std::size_t>(kIndex)];
   tauriel::ProcessDetail detail = SystemInfo::GetProcessDetail(kInfo.pid);
   if (detail.exists && detail.start_time != kInfo.start_time) {
     // The pid now belongs to a different process instance: the row's
@@ -342,6 +357,9 @@ void AppsPage::Refresh() {
   for (const auto& process : kProcesses) {
     auto* pid_item = new QTableWidgetItem(QString::number(process.pid));
     pid_item->setData(Qt::DisplayRole, process.pid);  // numeric sort key
+    // Sorting moves rows; keep the snapshot index on the row's own item so
+    // double-click resolves the same process the row displays.
+    pid_item->setData(Qt::UserRole, row);
     proc_table_->setItem(row, 0, pid_item);
     proc_table_->setItem(
         row, 1, new QTableWidgetItem(QString::fromStdString(process.user)));
@@ -380,11 +398,7 @@ void AppsPage::FillPackageTable(const QString& filter) {
 }
 
 void AppsPage::ShowPackageDetail(int row) {
-  const QTableWidgetItem* item = row >= 0 ? pkg_table_->item(row, 0) : nullptr;
-  if (item == nullptr) {
-    return;
-  }
-  const int kIndex = item->data(Qt::UserRole).toInt();
+  const int kIndex = RowSnapshotIndex(pkg_table_, row);
   if (kIndex < 0 || static_cast<std::size_t>(kIndex) >= packages_.size()) {
     return;
   }
