@@ -2043,6 +2043,78 @@ constexpr std::array kTableExtra = {
                 "NO COMPATIBLE",
             },
     },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "CONNECTION",
+        .tr =
+            {
+                "KONEKSI",
+                "الاتصال",
+                "CONNEXION",
+                "VERBINDING",
+                "CONEXIÓN",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "CONNECTED",
+        .tr =
+            {
+                "TERHUBUNG",
+                "متصل",
+                "CONNECTÉ",
+                "VERBONDEN",
+                "CONECTADO",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "DISCONNECTED",
+        .tr =
+            {
+                "TERPUTUS",
+                "غير متصل",
+                "DÉCONNECTÉ",
+                "VERBROKEN",
+                "DESCONECTADO",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "IP ADDRESS",
+        .tr =
+            {
+                "ALAMAT IP",
+                "عنوان IP",
+                "ADRESSE IP",
+                "IP-ADRES",
+                "DIRECCIÓN IP",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "RX TOTAL",
+        .tr =
+            {
+                "TOTAL TERIMA",
+                "إجمالي الاستقبال",
+                "TOTAL REÇU",
+                "TOTAAL ONTVANGEN",
+                "TOTAL RECIBIDO",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "TX TOTAL",
+        .tr =
+            {
+                "TOTAL KIRIM",
+                "إجمالي الإرسال",
+                "TOTAL ENVOYÉ",
+                "TOTAAL VERZONDEN",
+                "TOTAL ENVIADO",
+            },
+    },
 };
 
 constexpr bool TableRowsWellFormed(const auto& table) {

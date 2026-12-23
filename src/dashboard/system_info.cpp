@@ -1,8 +1,11 @@
 #include "system_info.hpp"
 
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <linux/nvme_ioctl.h>
+#include <netinet/in.h>
 #include <pwd.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -16,6 +19,7 @@
 #include <array>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -191,6 +195,62 @@ std::string NetInterfaceName(const std::string& line, std::size_t colon) {
   return line.substr(kFirst, colon - kFirst);
 }
 
+std::optional<std::uint64_t> ParseHexField(std::string_view text) {
+  if (text.empty()) {
+    return std::nullopt;
+  }
+  std::uint64_t value = 0;
+  const auto [kPtr, kEc] =
+      std::from_chars(text.data(), text.data() + text.size(), value, 16);
+  if (kEc != std::errc{} || kPtr != text.data() + text.size() ||
+      value > std::numeric_limits<std::uint32_t>::max()) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+std::string FormatRouteGateway(std::uint64_t value) {
+  std::ostringstream out;
+  out << (value & 0xFFU) << '.' << ((value >> 8U) & 0xFFU) << '.'
+      << ((value >> 16U) & 0xFFU) << '.' << ((value >> 24U) & 0xFFU);
+  return out.str();
+}
+
+// IPv4/IPv6 addresses per interface from getifaddrs; no fork or shell.
+std::map<std::string, std::vector<std::string>> ReadInterfaceAddresses() {
+  std::map<std::string, std::vector<std::string>> addrs;
+  ifaddrs* list = nullptr;
+  if (getifaddrs(&list) != 0) {
+    return addrs;
+  }
+  for (ifaddrs* entry = list; entry != nullptr; entry = entry->ifa_next) {
+    if (entry->ifa_addr == nullptr || entry->ifa_name == nullptr) {
+      continue;
+    }
+    const int kFamily = entry->ifa_addr->sa_family;
+    if (kFamily != AF_INET && kFamily != AF_INET6) {
+      continue;
+    }
+    const void* raw = nullptr;
+    if (kFamily == AF_INET) {
+      raw = &reinterpret_cast<const sockaddr_in*>(entry->ifa_addr)->sin_addr;
+    } else {
+      raw = &reinterpret_cast<const sockaddr_in6*>(entry->ifa_addr)->sin6_addr;
+    }
+    std::array<char, INET6_ADDRSTRLEN> buf{};
+    if (inet_ntop(kFamily, raw, buf.data(), buf.size()) == nullptr) {
+      continue;
+    }
+    auto& list_for_iface = addrs[entry->ifa_name];
+    const std::string kAddr(buf.data());
+    if (std::ranges::find(list_for_iface, kAddr) == list_for_iface.end()) {
+      list_for_iface.push_back(kAddr);
+    }
+  }
+  freeifaddrs(list);
+  return addrs;
+}
+
 // Whitespace-separated tokens of an os-release ID_LIKE value.
 std::vector<std::string> Tokenize(std::string_view text) {
   std::vector<std::string> tokens;
@@ -205,59 +265,6 @@ std::vector<std::string> Tokenize(std::string_view text) {
 bool Contains(const std::vector<std::string>& tokens,
               const std::string& wanted) {
   return std::ranges::find(tokens, wanted) != tokens.end();
-}
-
-// First interface that carries traffic: a link-up one if any exists (an
-// idle Ethernet with the cable out reports "down" and must not shadow the
-// Wi-Fi that is actually in use), else the first non-loopback entry.
-std::string FindNetInterface() {
-  std::ifstream netdev("/proc/net/dev");
-  std::string line;
-  std::getline(netdev, line);  // column header
-  std::getline(netdev, line);  // column header
-  std::string fallback;
-  while (std::getline(netdev, line)) {
-    const auto kColon = line.find(':');
-    if (kColon == std::string::npos) {
-      continue;
-    }
-    const std::string kName = NetInterfaceName(line, kColon);
-    if (kName.empty() || kName == "lo") {
-      continue;
-    }
-    if (ReadSysfsLine("/sys/class/net/" + kName + "/operstate") == "up") {
-      return kName;
-    }
-    if (fallback.empty()) {
-      fallback = kName;
-    }
-  }
-  return fallback;
-}
-
-// The 16 rx/tx counters of one interface, or an empty vector if the
-// interface is not listed.
-std::vector<std::uint64_t> ReadNetCounters(const std::string& iface) {
-  std::ifstream netdev("/proc/net/dev");
-  std::string line;
-  while (std::getline(netdev, line)) {
-    const auto kColon = line.find(':');
-    if (kColon == std::string::npos) {
-      continue;
-    }
-    if (NetInterfaceName(line, kColon) != iface) {
-      continue;
-    }
-    std::istringstream ss(line.substr(kColon + 1));
-    // rx: bytes packets errs drop fifo frame compressed multicast
-    // tx: bytes packets errs drop fifo colls carrier compressed
-    std::vector<std::uint64_t> fields(16, 0);
-    for (auto& field : fields) {
-      ss >> field;
-    }
-    return fields;
-  }
-  return {};
 }
 
 }  // namespace
@@ -756,54 +763,218 @@ IoRate SystemInfo::GetDiskIo() {
   return rate;
 }
 
-NetRate SystemInfo::GetNetworkIo() {
-  NetRate rate;
-  if (net_iface_.empty()) {
-    net_iface_ = FindNetInterface();
+std::vector<NetCounters> SystemInfo::ParseProcNetDev(
+    const std::string& content) {
+  std::vector<NetCounters> rows;
+  std::istringstream stream(content);
+  std::string line;
+  while (std::getline(stream, line)) {
+    const auto kColon = line.find(':');
+    if (kColon == std::string::npos) {
+      continue;
+    }
+    const std::string kName = NetInterfaceName(line, kColon);
+    if (kName.empty()) {
+      continue;
+    }
+    std::istringstream fields_stream(line.substr(kColon + 1));
+    // rx: bytes packets errs drop fifo frame compressed multicast
+    // tx: bytes packets errs drop fifo colls carrier compressed
+    std::array<std::uint64_t, 16> fields{};
+    bool complete = true;
+    for (std::uint64_t& field : fields) {
+      if (!(fields_stream >> field)) {
+        complete = false;
+        break;
+      }
+    }
+    if (!complete) {
+      continue;
+    }
+    rows.push_back({
+        .interface = kName,
+        .rx_bytes = fields[0],
+        .tx_bytes = fields[8],
+    });
   }
-  if (net_iface_.empty()) {
-    return rate;
-  }
-  rate.interface = net_iface_;
+  return rows;
+}
 
-  std::vector<std::uint64_t> counters = ReadNetCounters(net_iface_);
-  if (counters.empty()) {
-    // The interface vanished (USB unplug, driver reload): fall back to the
-    // next one and re-prime, so no delta is ever computed across two
-    // different interfaces' counter bases.
-    net_iface_ = FindNetInterface();
-    net_primed_ = false;
-    if (net_iface_.empty()) {
-      rate.interface.clear();
-      return rate;
-    }
-    rate.interface = net_iface_;
-    counters = ReadNetCounters(net_iface_);
-    if (counters.empty()) {
-      net_iface_.clear();
-      rate.interface.clear();
-      return rate;
+NetInterfaceInfo SystemInfo::SampleNetInterface(
+    const NetCounters& counter,
+    const std::map<std::string, std::vector<std::string>>& addresses,
+    std::chrono::steady_clock::time_point now) {
+  NetInterfaceInfo info;
+  info.interface = counter.interface;
+  const NetStaticInfo kStatic = GetNetStaticInfo(counter.interface);
+  info.type = kStatic.type;
+  info.operstate = kStatic.operstate;
+  info.speed = kStatic.speed;
+  const auto kAddrIt = addresses.find(counter.interface);
+  if (kAddrIt != addresses.end()) {
+    info.addresses = kAddrIt->second;
+  }
+  info.rx_bytes = counter.rx_bytes;
+  info.tx_bytes = counter.tx_bytes;
+
+  const auto kPrevIt = net_prev_.find(counter.interface);
+  if (kPrevIt != net_prev_.end()) {
+    const double kElapsed =
+        std::chrono::duration<double>(now - kPrevIt->second.time).count();
+    if (kElapsed > 0 && counter.rx_bytes >= kPrevIt->second.rx_bytes &&
+        counter.tx_bytes >= kPrevIt->second.tx_bytes) {
+      info.rx_mb_s =
+          static_cast<double>(counter.rx_bytes - kPrevIt->second.rx_bytes) /
+          kElapsed / kBytesPerMb;
+      info.tx_mb_s =
+          static_cast<double>(counter.tx_bytes - kPrevIt->second.tx_bytes) /
+          kElapsed / kBytesPerMb;
     }
   }
+  net_prev_[counter.interface] = {
+      .rx_bytes = counter.rx_bytes,
+      .tx_bytes = counter.tx_bytes,
+      .time = now,
+  };
+  return info;
+}
+
+void SystemInfo::SelectNetworkInterfaceIfNeeded(
+    const std::vector<NetInterfaceInfo>& rows) {
+  const bool kSelectedPresent =
+      std::ranges::any_of(rows, [this](const NetInterfaceInfo& row) {
+        return row.interface == net_iface_;
+      });
+  if (!net_iface_.empty() && kSelectedPresent) {
+    return;
+  }
+  net_iface_.clear();
+  for (const NetInterfaceInfo& row : rows) {
+    if (row.interface != "lo" && row.operstate == "up") {
+      net_iface_ = row.interface;
+      return;
+    }
+  }
+  for (const NetInterfaceInfo& row : rows) {
+    if (row.interface != "lo") {
+      net_iface_ = row.interface;
+      return;
+    }
+  }
+}
+
+std::vector<NetInterfaceInfo> SystemInfo::GetNetworkInterfaces(
+    const std::string& proc_net_dev) {
+  std::ifstream netdev(proc_net_dev);
+  if (!netdev) {
+    net_prev_.clear();
+    return {};
+  }
+  std::ostringstream buffer;
+  buffer << netdev.rdbuf();
+  const std::vector<NetCounters> kCounters = ParseProcNetDev(buffer.str());
 
   const auto kNow = std::chrono::steady_clock::now();
-  if (net_primed_) {
-    const double kElapsed = ElapsedSeconds(net_prev_.time);
-    if (kElapsed > 0 && counters[0] >= net_prev_.rx_bytes &&
-        counters[8] >= net_prev_.tx_bytes) {
-      rate.rx_mb_s = static_cast<double>(counters[0] - net_prev_.rx_bytes) /
-                     kElapsed / kBytesPerMb;
-      rate.tx_mb_s = static_cast<double>(counters[8] - net_prev_.tx_bytes) /
-                     kElapsed / kBytesPerMb;
+  const auto kAddresses = ReadInterfaceAddresses();
+  std::vector<NetInterfaceInfo> rows;
+  rows.reserve(kCounters.size());
+  for (const NetCounters& counter : kCounters) {
+    rows.push_back(SampleNetInterface(counter, kAddresses, kNow));
+  }
+
+  for (auto it = net_prev_.begin(); it != net_prev_.end();) {
+    const bool kPresent = std::ranges::any_of(
+        kCounters,
+        [&it](const NetCounters& c) { return c.interface == it->first; });
+    if (kPresent) {
+      ++it;
+    } else {
+      it = net_prev_.erase(it);
     }
   }
-  net_prev_ = {
-      .rx_bytes = counters[0],
-      .tx_bytes = counters[8],
-      .time = kNow,
-  };
-  net_primed_ = true;
+  SelectNetworkInterfaceIfNeeded(rows);
+  return rows;
+}
+
+void SystemInfo::SetNetworkInterface(const std::string& name) {
+  net_iface_ = name;
+}
+
+std::string SystemInfo::SelectedNetworkInterface() const { return net_iface_; }
+
+NetRate SystemInfo::GetNetworkIo() {
+  const std::vector<NetInterfaceInfo> kRows = GetNetworkInterfaces();
+  NetRate rate;
+  for (const NetInterfaceInfo& row : kRows) {
+    if (row.interface == net_iface_) {
+      rate.interface = row.interface;
+      rate.rx_mb_s = row.rx_mb_s;
+      rate.tx_mb_s = row.tx_mb_s;
+      return rate;
+    }
+  }
   return rate;
+}
+
+NetConnectionStatus SystemInfo::ParseProcNetRoute(const std::string& content) {
+  NetConnectionStatus status;
+  if (content.empty()) {
+    return status;
+  }
+  std::istringstream stream(content);
+  std::string line;
+  bool header_seen = false;
+  while (std::getline(stream, line)) {
+    std::istringstream fields(line);
+    std::string iface;
+    std::string destination;
+    std::string gateway;
+    std::string flags;
+    std::string refcnt;
+    std::string use;
+    std::string metric;
+    std::string mask;
+    std::string mtu;
+    std::string window;
+    std::string irtt;
+    if (!(fields >> iface >> destination >> gateway >> flags >> refcnt >> use >>
+          metric >> mask >> mtu >> window >> irtt)) {
+      continue;
+    }
+    if (iface == "Iface" && destination == "Destination") {
+      header_seen = true;
+      continue;
+    }
+    const auto kDest = ParseHexField(destination);
+    const auto kMask = ParseHexField(mask);
+    const auto kFlags = ParseHexField(flags);
+    const auto kGateway = ParseHexField(gateway);
+    if (!kDest || !kMask || !kFlags || !kGateway) {
+      continue;
+    }
+    status.available = true;
+    if (!status.connected && *kDest == 0 && *kMask == 0 &&
+        (*kFlags & 0x1U) != 0) {
+      status.connected = true;
+      status.interface = iface;
+      status.gateway =
+          *kGateway == 0 ? std::string{} : FormatRouteGateway(*kGateway);
+    }
+  }
+  if (header_seen) {
+    status.available = true;
+  }
+  return status;
+}
+
+NetConnectionStatus SystemInfo::GetNetworkRoute() {
+  std::ifstream route("/proc/net/route");
+  if (!route) {
+    return {};
+  }
+  std::ostringstream buffer;
+  buffer << route.rdbuf();
+  return ParseProcNetRoute(buffer.str());
 }
 
 std::string SystemInfo::PathBase(const std::string& path) {

@@ -208,6 +208,37 @@ int main(int argc, char** argv) {
       dash->findChild<QPushButton*>(QStringLiteral("netDetailOpen"));
   CHECK(net_open != nullptr);
   CHECK(net_open->isVisible());
+  auto* net_select =
+      dash->findChild<QComboBox*>(QStringLiteral("netIfaceSelect"));
+  CHECK(net_select != nullptr);
+  CHECK(net_select->isVisible());
+  CHECK(net_select->count() >= 1);
+  CHECK(net_select->findText(QStringLiteral("lo")) >= 0);
+  CHECK(!net_select->currentText().isEmpty());
+  auto* net_conn = dash->findChild<QLabel*>(QStringLiteral("netConn"));
+  CHECK(net_conn != nullptr);
+  CHECK(net_conn->text() == QStringLiteral("CONNECTED") ||
+        net_conn->text() == QStringLiteral("DISCONNECTED") ||
+        net_conn->text() == QStringLiteral("n/a"));
+  auto* net_chart_parent =
+      dash->findChild<QWidget*>(QStringLiteral("netChart"));
+  CHECK(net_chart_parent != nullptr);
+  auto* net_sub_label = net_chart_parent->parentWidget()->findChild<QLabel*>(
+      QStringLiteral("cardSub"));
+  CHECK(net_sub_label != nullptr);
+  const QString kOriginalIface = net_select->currentText();
+  CHECK(net_sub_label->text() == kOriginalIface.toUpper());
+  const int kLoIndex = net_select->findText(QStringLiteral("lo"));
+  CHECK(kLoIndex >= 0);
+  if (kOriginalIface != QStringLiteral("lo")) {
+    net_select->setCurrentIndex(kLoIndex);
+    QApplication::processEvents();
+    CHECK(net_select->currentText() == QStringLiteral("lo"));
+    CHECK(net_sub_label->text() == QStringLiteral("LO"));
+    net_select->setCurrentIndex(net_select->findText(kOriginalIface));
+    QApplication::processEvents();
+    CHECK(net_sub_label->text() == kOriginalIface.toUpper());
+  }
   // Compact must never clip text: legends keep their full advance width and
   // the button keeps its sizeHint, or the label renders mid-word ("SYSTE").
   bool fits = true;
@@ -682,6 +713,37 @@ int main(int argc, char** argv) {
   auto* net_dialog = dash->findChild<QDialog*>(QStringLiteral("netDetail"));
   CHECK(net_dialog != nullptr);
   CHECK(net_dialog->isVisible());
+  auto* net_status_label =
+      net_dialog->findChild<QLabel*>(QStringLiteral("netConnectionStatus"));
+  CHECK(net_status_label != nullptr);
+  CHECK(!net_status_label->text().isEmpty());
+  auto* net_ifaces_table = net_dialog->findChild<QTableWidget*>(
+      QStringLiteral("netInterfacesTable"));
+  CHECK(net_ifaces_table != nullptr);
+  CHECK(net_ifaces_table->columnCount() == 7);
+  CHECK(net_ifaces_table->rowCount() == net_select->count());
+  CHECK(net_ifaces_table->rowCount() >= 1);
+  bool selected_row_has_state = false;
+  bool lo_has_address = false;
+  for (int r = 0; r < net_ifaces_table->rowCount(); ++r) {
+    QTableWidgetItem* iface_cell = net_ifaces_table->item(r, 0);
+    QTableWidgetItem* state_cell = net_ifaces_table->item(r, 1);
+    QTableWidgetItem* ip_cell = net_ifaces_table->item(r, 2);
+    CHECK(iface_cell != nullptr);
+    CHECK(!iface_cell->text().isEmpty());
+    CHECK(state_cell != nullptr);
+    CHECK(ip_cell != nullptr);
+    if (iface_cell->text() == net_select->currentText() &&
+        !state_cell->text().isEmpty()) {
+      selected_row_has_state = true;
+    }
+    if (iface_cell->text() == QStringLiteral("lo") &&
+        ip_cell->text().contains(QStringLiteral("127.0.0.1"))) {
+      lo_has_address = true;
+    }
+  }
+  CHECK(selected_row_has_state);
+  CHECK(lo_has_address);
   auto* net_table =
       net_dialog->findChild<QTableWidget*>(QStringLiteral("netDetailTable"));
   CHECK(net_table != nullptr);

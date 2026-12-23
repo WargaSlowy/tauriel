@@ -1,13 +1,17 @@
 #include "dashboard_page.hpp"
 
+#include <QComboBox>
 #include <QDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <array>
 #include <deque>
+#include <map>
 #include <vector>
 
 #include "card.hpp"
@@ -102,6 +106,34 @@ void PushClamped(std::deque<double>& history, double value, std::size_t limit) {
 
 std::vector<double> ToVector(const std::deque<double>& history) {
   return {history.begin(), history.end()};
+}
+
+QString FormatNetBytes(std::uint64_t bytes) {
+  static constexpr std::array<const char*, 5> kUnits = {
+      "B", "KB", "MB", "GB", "TB",
+  };
+  auto value = static_cast<double>(bytes);
+  std::size_t unit = 0;
+  while (value >= 1024.0 && unit + 1 < kUnits.size()) {
+    value /= 1024.0;
+    ++unit;
+  }
+  if (unit == 0) {
+    return QStringLiteral("%1 B").arg(static_cast<qulonglong>(bytes));
+  }
+  return QStringLiteral("%1 %2")
+      .arg(value, 0, 'f', 1)
+      .arg(QString::fromLatin1(kUnits[unit]));
+}
+
+const NetInterfaceInfo* FindNetInterface(
+    const std::vector<NetInterfaceInfo>& rows, const std::string& name) {
+  for (const NetInterfaceInfo& row : rows) {
+    if (row.interface == name) {
+      return &row;
+    }
+  }
+  return nullptr;
 }
 
 }  // namespace
@@ -377,6 +409,22 @@ QGridLayout* DashboardPage::BuildBottomRow() {
 
   auto network = MakeCard(tr("Network I/O"), "", this);
   network_sub_ = network.subtitle;
+  auto* net_pick = new QHBoxLayout;
+  net_select_ = new QComboBox;
+  net_select_->setObjectName(QStringLiteral("netIfaceSelect"));
+  connect(net_select_, &QComboBox::currentTextChanged, this,
+          [this](const QString& text) {
+            const std::string kName = text.toStdString();
+            if (kName == net_iface_name_) {
+              return;
+            }
+            info_.SetNetworkInterface(kName);
+            net_iface_name_ = kName;
+            UpdateNetworkDisplay();
+          });
+  net_pick->addWidget(net_select_);
+  net_pick->addStretch(1);
+  network.body->addLayout(net_pick);
   net_chart_ = new AreaChart;
   net_chart_->setObjectName(QStringLiteral("netChart"));
   net_chart_->SetScaleFloor(1.0);  // rates are MB/s, not percent
@@ -401,6 +449,8 @@ QGridLayout* DashboardPage::BuildBottomRow() {
   add_net_meta(0, tr("TYPE"), &net_type_);
   add_net_meta(1, tr("OPERSTATE"), &net_state_);
   add_net_meta(2, tr("SPEED"), &net_speed_);
+  add_net_meta(3, tr("CONNECTION"), &net_conn_);
+  net_conn_->setObjectName(QStringLiteral("netConn"));
   network.body->addWidget(net_meta);
   auto* network_legend = new QHBoxLayout;
   rx_value_ = AddLegendValue(network_legend, tr("Download"), &rx_name_);
@@ -594,26 +644,87 @@ void DashboardPage::RefreshStorage() {
 }
 
 void DashboardPage::RefreshNetwork() {
-  const NetRate kNet = info_.GetNetworkIo();
-  net_iface_name_ = kNet.interface;
-  network_sub_->setText(QString::fromStdString(kNet.interface).toUpper());
-  const NetStaticInfo kStatic = SystemInfo::GetNetStaticInfo(kNet.interface);
+  net_interfaces_ = info_.GetNetworkInterfaces();
+  net_route_ = SystemInfo::GetNetworkRoute();
+  net_iface_name_ = info_.SelectedNetworkInterface();
+
+  const auto kPrune = [this](std::map<std::string, std::deque<double>>& map) {
+    for (auto it = map.begin(); it != map.end();) {
+      const bool kPresent =
+          FindNetInterface(net_interfaces_, it->first) != nullptr;
+      if (kPresent) {
+        ++it;
+      } else {
+        it = map.erase(it);
+      }
+    }
+  };
+  kPrune(net_rx_histories_);
+  kPrune(net_tx_histories_);
+  for (const NetInterfaceInfo& row : net_interfaces_) {
+    PushClamped(net_rx_histories_[row.interface], row.rx_mb_s, kNetHistory);
+    PushClamped(net_tx_histories_[row.interface], row.tx_mb_s, kNetHistory);
+  }
+
+  const QSignalBlocker kBlocker(net_select_);
+  net_select_->clear();
+  for (const NetInterfaceInfo& row : net_interfaces_) {
+    net_select_->addItem(QString::fromStdString(row.interface));
+  }
+  const int kSelected =
+      net_select_->findText(QString::fromStdString(net_iface_name_));
+  if (kSelected >= 0) {
+    net_select_->setCurrentIndex(kSelected);
+  }
+  UpdateNetworkDisplay();
+}
+
+void DashboardPage::UpdateNetworkDisplay() {
   const auto kUpper = [](const std::string& value) {
     return value.empty() ? QStringLiteral("n/a")
                          : QString::fromStdString(value).toUpper();
   };
-  net_type_->setText(kUpper(kStatic.type));
-  net_state_->setText(kUpper(kStatic.operstate));
-  net_speed_->setText(kStatic.speed.empty()
-                          ? QStringLiteral("n/a")
-                          : QStringLiteral("%1 MBIT/S")
-                                .arg(QString::fromStdString(kStatic.speed)));
-  PushClamped(net_rx_history_, kNet.rx_mb_s, kNetHistory);
-  PushClamped(net_tx_history_, kNet.tx_mb_s, kNetHistory);
-  net_chart_->SetSeries(ToVector(net_rx_history_));
-  net_chart_->SetSecondarySeries(ToVector(net_tx_history_));
-  rx_value_->setText(QStringLiteral("%1 MB/s").arg(kNet.rx_mb_s, 0, 'f', 1));
-  tx_value_->setText(QStringLiteral("%1 MB/s").arg(kNet.tx_mb_s, 0, 'f', 1));
+  const NetInterfaceInfo* net_info =
+      FindNetInterface(net_interfaces_, net_iface_name_);
+  if (net_info == nullptr) {
+    network_sub_->setText(QStringLiteral("n/a"));
+    net_type_->setText(QStringLiteral("n/a"));
+    net_state_->setText(QStringLiteral("n/a"));
+    net_speed_->setText(QStringLiteral("n/a"));
+    net_chart_->SetSeries({});
+    net_chart_->SetSecondarySeries({});
+    rx_value_->setText(QStringLiteral("n/a"));
+    tx_value_->setText(QStringLiteral("n/a"));
+  } else {
+    network_sub_->setText(
+        QString::fromStdString(net_info->interface).toUpper());
+    net_type_->setText(kUpper(net_info->type));
+    net_state_->setText(kUpper(net_info->operstate));
+    net_speed_->setText(
+        net_info->speed.empty()
+            ? QStringLiteral("n/a")
+            : QStringLiteral("%1 MBIT/S")
+                  .arg(QString::fromStdString(net_info->speed)));
+    const auto kRxIt = net_rx_histories_.find(net_info->interface);
+    const auto kTxIt = net_tx_histories_.find(net_info->interface);
+    net_chart_->SetSeries(kRxIt == net_rx_histories_.end()
+                              ? std::vector<double>{}
+                              : ToVector(kRxIt->second));
+    net_chart_->SetSecondarySeries(kTxIt == net_tx_histories_.end()
+                                       ? std::vector<double>{}
+                                       : ToVector(kTxIt->second));
+    rx_value_->setText(
+        QStringLiteral("%1 MB/s").arg(net_info->rx_mb_s, 0, 'f', 1));
+    tx_value_->setText(
+        QStringLiteral("%1 MB/s").arg(net_info->tx_mb_s, 0, 'f', 1));
+  }
+  if (!net_route_.available) {
+    net_conn_->setText(QStringLiteral("n/a"));
+  } else if (net_route_.connected) {
+    net_conn_->setText(tr("CONNECTED"));
+  } else {
+    net_conn_->setText(tr("DISCONNECTED"));
+  }
 }
 
 void DashboardPage::RefreshSystem() {
@@ -807,10 +918,100 @@ void DashboardPage::ShowNetDetail() {
   dialog->setObjectName(QStringLiteral("netDetail"));
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowModality(Qt::ApplicationModal);
-  dialog->resize(640, 500);
-  dialog->setMinimumSize(480, 320);
+  dialog->resize(860, 620);
+  dialog->setMinimumSize(640, 400);
 
   auto* main_layout = new QVBoxLayout(dialog);
+
+  QString status_text;
+  if (!net_route_.available) {
+    status_text = QStringLiteral("n/a");
+  } else if (net_route_.connected) {
+    status_text = tr("CONNECTED");
+  } else {
+    status_text = tr("DISCONNECTED");
+  }
+  QString summary = tr("CONNECTION") + QStringLiteral(": ") + status_text;
+  if (net_route_.available && net_route_.connected) {
+    if (!net_route_.interface.empty()) {
+      summary +=
+          QStringLiteral(" · ") + QString::fromStdString(net_route_.interface);
+    }
+    if (!net_route_.gateway.empty()) {
+      summary +=
+          QStringLiteral(" · ") + QString::fromStdString(net_route_.gateway);
+    }
+  }
+  auto* status_label = new QLabel(summary, dialog);
+  status_label->setObjectName(QStringLiteral("netConnectionStatus"));
+  status_label->setWordWrap(true);
+  main_layout->addWidget(status_label);
+
+  // Absent sysfs fields stay (not available), never an empty cell.
+  auto avail = [](const std::string& v) {
+    return v.empty() ? tr("(not available)") : QString::fromStdString(v);
+  };
+
+  auto* ifaces_table = new QTableWidget(dialog);
+  ifaces_table->setObjectName(QStringLiteral("netInterfacesTable"));
+  ifaces_table->setColumnCount(7);
+  ifaces_table->setHorizontalHeaderLabels({
+      tr("INTERFACE"),
+      tr("STATE"),
+      tr("IP ADDRESS"),
+      tr("Download"),
+      tr("Upload"),
+      tr("RX TOTAL"),
+      tr("TX TOTAL"),
+  });
+  ifaces_table->setShowGrid(true);
+  ifaces_table->verticalHeader()->setVisible(false);
+  ifaces_table->setAlternatingRowColors(true);
+  ifaces_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  ifaces_table->setWordWrap(true);
+  ifaces_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  ifaces_table->horizontalHeader()->setSectionResizeMode(
+      0, QHeaderView::ResizeToContents);
+  ifaces_table->horizontalHeader()->setSectionResizeMode(
+      1, QHeaderView::ResizeToContents);
+  ifaces_table->horizontalHeader()->setSectionResizeMode(2,
+                                                         QHeaderView::Stretch);
+  for (int col = 3; col < 7; ++col) {
+    ifaces_table->horizontalHeader()->setSectionResizeMode(
+        col, QHeaderView::ResizeToContents);
+  }
+  for (const NetInterfaceInfo& row : net_interfaces_) {
+    const int kRow = ifaces_table->rowCount();
+    ifaces_table->insertRow(kRow);
+    ifaces_table->setItem(
+        kRow, 0, new QTableWidgetItem(QString::fromStdString(row.interface)));
+    const QString kState =
+        row.operstate.empty() ? tr("(not available)")
+                              : QString::fromStdString(row.operstate).toUpper();
+    ifaces_table->setItem(kRow, 1, new QTableWidgetItem(kState));
+    QString addresses;
+    for (const std::string& addr : row.addresses) {
+      if (!addresses.isEmpty()) {
+        addresses += QStringLiteral(", ");
+      }
+      addresses += QString::fromStdString(addr);
+    }
+    ifaces_table->setItem(
+        kRow, 2,
+        new QTableWidgetItem(addresses.isEmpty() ? tr("(not available)")
+                                                 : addresses));
+    ifaces_table->setItem(kRow, 3,
+                          new QTableWidgetItem(QStringLiteral("%1 MB/s").arg(
+                              row.rx_mb_s, 0, 'f', 1)));
+    ifaces_table->setItem(kRow, 4,
+                          new QTableWidgetItem(QStringLiteral("%1 MB/s").arg(
+                              row.tx_mb_s, 0, 'f', 1)));
+    ifaces_table->setItem(kRow, 5,
+                          new QTableWidgetItem(FormatNetBytes(row.rx_bytes)));
+    ifaces_table->setItem(kRow, 6,
+                          new QTableWidgetItem(FormatNetBytes(row.tx_bytes)));
+  }
+  main_layout->addWidget(ifaces_table, 1);
 
   auto* table = new QTableWidget(dialog);
   table->setObjectName(QStringLiteral("netDetailTable"));
@@ -829,10 +1030,6 @@ void DashboardPage::ShowNetDetail() {
       0, QHeaderView::ResizeToContents);
   table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
 
-  // Absent sysfs fields stay (not available), never an empty cell.
-  auto avail = [](const std::string& v) {
-    return v.empty() ? tr("(not available)") : QString::fromStdString(v);
-  };
   auto add_row = [table, &avail](const QString& key, const std::string& value) {
     const int kRow = table->rowCount();
     table->insertRow(kRow);
@@ -863,6 +1060,7 @@ void DashboardPage::ShowNetDetail() {
 
   // Same lesson as the CPU dialog: measure wraps only after show().
   dialog->show();
+  ifaces_table->resizeRowsToContents();
   table->resizeRowsToContents();
 }
 
