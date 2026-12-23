@@ -1,10 +1,12 @@
 #ifndef TAURIEL_DASHBOARD_PAGE_HPP
 #define TAURIEL_DASHBOARD_PAGE_HPP
 
+#include <QComboBox>
 #include <QGridLayout>
 #include <QLabel>
 #include <QWidget>
 #include <deque>
+#include <map>
 #include <vector>
 
 #include "chart.hpp"
@@ -34,6 +36,7 @@ class DashboardPage : public QWidget {
   void RefreshMemory();
   void RefreshStorage();
   void RefreshNetwork();
+  void UpdateNetworkDisplay();
   void RefreshGpu();
   void RefreshSystem();
   void ShowCpuDetail();
@@ -45,9 +48,11 @@ class DashboardPage : public QWidget {
   SystemInfo info_;
 
   std::string net_iface_name_;  // last charted interface, feeds the dialog
+  std::map<std::string, std::deque<double>> net_rx_histories_;
+  std::map<std::string, std::deque<double>> net_tx_histories_;
+  std::vector<NetInterfaceInfo> net_interfaces_;
+  NetConnectionStatus net_route_;
   std::deque<double> cpu_history_;
-  std::deque<double> net_rx_history_;
-  std::deque<double> net_tx_history_;
   std::vector<std::vector<double>> core_history_;
   std::vector<std::vector<double>> gpu_history_;
   int heat_tick_ = 0;
@@ -97,6 +102,7 @@ class DashboardPage : public QWidget {
   QLabel* net_type_ = nullptr;
   QLabel* net_state_ = nullptr;
   QLabel* net_speed_ = nullptr;
+  QLabel* net_conn_ = nullptr;
   QLabel* rx_value_ = nullptr;
   QLabel* tx_value_ = nullptr;
   // Hidden at the 800x600 floor like the CPU legend names: the network
@@ -122,6 +128,7 @@ class DashboardPage : public QWidget {
   QLabel* gpu_temp_name_ = nullptr;
   QLabel* gpu_clock_name_ = nullptr;
 
+  QComboBox* net_select_ = nullptr;
   AreaChart* cpu_chart_ = nullptr;
   AreaChart* net_chart_ = nullptr;
   HeatmapGrid* core_heat_ = nullptr;

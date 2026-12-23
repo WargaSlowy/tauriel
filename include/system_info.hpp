@@ -118,6 +118,37 @@ struct NetRate {
   std::string interface;
 };
 
+// Raw /proc/net/dev counters for one interface. rx/tx bytes are totals since
+// boot; the parser drops lines that do not carry all 16 numeric counters.
+struct NetCounters {
+  std::string interface;
+  std::uint64_t rx_bytes = 0;
+  std::uint64_t tx_bytes = 0;
+};
+
+// One interface snapshot: counters, delta rates, and static sysfs/address
+// facts. Empty strings/addresses mean absent data, never a fabricated value.
+struct NetInterfaceInfo {
+  std::string interface;
+  std::string type;
+  std::string operstate;
+  std::vector<std::string> addresses;  // IPv4 then IPv6, empty when absent
+  std::string speed;
+  std::uint64_t rx_bytes = 0;
+  std::uint64_t tx_bytes = 0;
+  double rx_mb_s = 0;
+  double tx_mb_s = 0;
+};
+
+// Connection status from /proc/net/route: an active default route means
+// connected; available=false means the file was absent/unparseable.
+struct NetConnectionStatus {
+  bool available = false;
+  bool connected = false;
+  std::string interface;
+  std::string gateway;
+};
+
 // Static sysfs info of one interface for the detail dialog. Empty fields
 // mean the file or symlink is absent; the UI renders them as
 // (not available), never faked.
@@ -259,6 +290,16 @@ class SystemInfo {
   std::vector<double> GetPerCoreUsage();
   IoRate GetDiskIo();
   NetRate GetNetworkIo();
+  // Samples every interface from /proc/net/dev with a per-interface delta
+  // baseline; proc_net_dev exists for fixture tests.
+  std::vector<NetInterfaceInfo> GetNetworkInterfaces(
+      const std::string& proc_net_dev = "/proc/net/dev");
+  void SetNetworkInterface(const std::string& name);
+  [[nodiscard]] std::string SelectedNetworkInterface() const;
+  // Pure /proc/net/dev and /proc/net/route parsers; no I/O.
+  static std::vector<NetCounters> ParseProcNetDev(const std::string& content);
+  static NetConnectionStatus ParseProcNetRoute(const std::string& content);
+  static NetConnectionStatus GetNetworkRoute();
 
   // Whole disks in /proc/diskstats order (partitions and pseudo devices
   // rejected). SetDiskDevice("") means auto-pick the first whole disk; a
@@ -453,12 +494,18 @@ class SystemInfo {
   // Longest matching /proc/mounts prefix for path; empty when unreadable.
   static std::string FilesystemType(const std::string& path);
 
+  NetInterfaceInfo SampleNetInterface(
+      const NetCounters& counter,
+      const std::map<std::string, std::vector<std::string>>& addresses,
+      std::chrono::steady_clock::time_point now);
+  void SelectNetworkInterfaceIfNeeded(
+      const std::vector<NetInterfaceInfo>& rows);
+
   CpuJiffies previous_{};
   std::vector<CpuJiffies> previous_cores_;
   IoPrev disk_prev_{};
-  NetPrev net_prev_{};
+  std::map<std::string, NetPrev> net_prev_;
   bool disk_primed_ = false;
-  bool net_primed_ = false;
   std::string disk_name_;
   std::string net_iface_;
 };
