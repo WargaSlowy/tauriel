@@ -93,6 +93,25 @@ QLabel#netConn {
   font-weight: 600;
 }
 
+QWidget#sysBentoTile {
+  background: #1b2326;
+  border: 1px solid #303a3d;
+}
+QLabel#sysTileKey {
+  color: #b3b9b8;
+  font-size: 10px;
+}
+QLabel#sysBentoValue {
+  color: #dadada;
+  font-size: 13px;
+  font-weight: 650;
+}
+QLabel#sysBentoValueHero {
+  color: #dadada;
+  font-size: 19px;
+  font-weight: 700;
+}
+
 QLabel#cardNote {
   color: #b3b9b8;
   font-size: 10px;

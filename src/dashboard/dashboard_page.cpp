@@ -64,19 +64,23 @@ QLabel* AddStat(QHBoxLayout* row, const QString& key,
   return value;
 }
 
-QLabel* AddStat(QGridLayout* grid, const QString& key, int r, int c) {
-  auto* column = new QVBoxLayout;
+QLabel* AddBentoTile(QGridLayout* grid, const QString& key, int r, int c,
+                     int col_span, const char* value_object) {
+  auto* tile = new QWidget;
+  tile->setObjectName(QStringLiteral("sysBentoTile"));
+  auto* column = new QVBoxLayout(tile);
+  column->setContentsMargins(7, 5, 7, 6);
   column->setSpacing(2);
 
   auto* label = new QLabel(key.toUpper());
-  label->setObjectName("statKey");
+  label->setObjectName(QStringLiteral("sysTileKey"));
   column->addWidget(label);
 
   auto* value = new QLabel(QStringLiteral("n/a"));
-  value->setObjectName("statValue");
+  value->setObjectName(QString::fromLatin1(value_object));
   column->addWidget(value);
 
-  grid->addLayout(column, r, c);
+  grid->addWidget(tile, r, c, 1, col_span);
   return value;
 }
 
@@ -469,17 +473,24 @@ QGridLayout* DashboardPage::BuildBottomRow() {
   auto system = MakeCard(tr("System Info"), "", this);
   system_sub_ = system.subtitle;
   auto* system_grid = new QGridLayout;
-  system_grid->setSpacing(14);
-  system_grid->setHorizontalSpacing(20);
-  system_grid->setColumnStretch(0, 1);
-  system_grid->setColumnStretch(1, 1);
-  distro_value_ = AddStat(system_grid, tr("Distro"), 0, 0);
-  packages_value_ = AddStat(system_grid, tr("Packages"), 0, 1);
-  kernel_value_ = AddStat(system_grid, tr("Kernel"), 1, 0);
-  arch_value_ = AddStat(system_grid, tr("Arch"), 1, 1);
-  shell_value_ = AddStat(system_grid, tr("Shell"), 2, 0);
-  uptime_value_ = AddStat(system_grid, tr("UPTIME"), 2, 1);
-  kernel_value_->setObjectName("statValueSmall");
+  system_grid->setSpacing(6);
+  for (int col = 0; col < 6; ++col) {
+    system_grid->setColumnStretch(col, 1);
+  }
+  distro_value_ =
+      AddBentoTile(system_grid, tr("Distro"), 0, 0, 4, "sysBentoValueHero");
+  distro_value_->setWordWrap(true);
+  packages_value_ =
+      AddBentoTile(system_grid, tr("Packages"), 0, 4, 2, "sysBentoValueHero");
+  kernel_value_ =
+      AddBentoTile(system_grid, tr("Kernel"), 1, 0, 4, "sysBentoValue");
+  kernel_value_->setWordWrap(true);
+  uptime_value_ =
+      AddBentoTile(system_grid, tr("UPTIME"), 1, 4, 2, "sysBentoValue");
+  arch_value_ = AddBentoTile(system_grid, tr("Arch"), 2, 0, 3, "sysBentoValue");
+  shell_value_ =
+      AddBentoTile(system_grid, tr("Shell"), 2, 3, 3, "sysBentoValue");
+  shell_value_->setWordWrap(true);
   system.body->addLayout(system_grid);
   row->addWidget(system.widget, 0, 1);
 
