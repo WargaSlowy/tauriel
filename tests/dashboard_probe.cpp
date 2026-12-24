@@ -748,6 +748,28 @@ int main(int argc, char** argv) {
       net_dialog->findChild<QTableWidget*>(QStringLiteral("netDetailTable"));
   CHECK(net_table != nullptr);
   CHECK(net_table->rowCount() == 11);  // spec row list, all present
+  // System Info is a six-tile bento grid; values stay inside their tiles.
+  const auto kBentoTiles =
+      dash->findChildren<QWidget*>(QStringLiteral("sysBentoTile"));
+  CHECK(kBentoTiles.size() == 6);
+  for (QWidget* tile : kBentoTiles) {
+    CHECK(tile->isVisible());
+    const auto kLabels = tile->findChildren<QLabel*>();
+    CHECK(kLabels.size() == 2);
+    QLabel* value = nullptr;
+    for (QLabel* label : kLabels) {
+      if (label->objectName() != QStringLiteral("sysTileKey")) {
+        value = label;
+      }
+    }
+    CHECK(value != nullptr);
+    if (value != nullptr) {
+      CHECK(!value->text().isEmpty());
+      CHECK(value->wordWrap() ||
+            value->width() >=
+                value->fontMetrics().horizontalAdvance(value->text()));
+    }
+  }
   bool has_iface = false;
   for (int r = 0; r < net_table->rowCount(); ++r) {
     QTableWidgetItem* field_cell = net_table->item(r, 0);
