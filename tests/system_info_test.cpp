@@ -357,6 +357,21 @@ TEST(Processes, DetailForMissingPositivePidIsGone) {
   EXPECT_TRUE(SystemInfo::GetChildren(2147483647).empty());
 }
 
+TEST(Processes, ResourceHeavyThresholds) {
+  auto is_heavy = [](double cpu, double mem) {
+    tauriel::ProcessInfo process;
+    process.cpu_percent = cpu;
+    process.mem_percent = mem;
+    return SystemInfo::IsResourceHeavy(process);
+  };
+  EXPECT_FALSE(is_heavy(0.0, 0.0));
+  EXPECT_FALSE(is_heavy(tauriel::kHeavyProcessCpuPercent - 0.1,
+                        tauriel::kHeavyProcessMemPercent - 0.1));
+  EXPECT_TRUE(is_heavy(tauriel::kHeavyProcessCpuPercent, 0.0));
+  EXPECT_TRUE(is_heavy(0.0, tauriel::kHeavyProcessMemPercent));
+  EXPECT_TRUE(is_heavy(150.0, 0.0));
+}
+
 TEST(CpuStaticInfo, ParsesValuesAndSkipsColonTerminatedLines) {
   // A colon as the last character (seen on CI runners' cpuinfo) must be
   // skipped, never a substr() out_of_range crash.

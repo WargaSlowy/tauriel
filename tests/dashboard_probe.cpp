@@ -2,6 +2,7 @@
 #include <unistd.h>
 
 #include <QApplication>
+#include <QBrush>
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
@@ -168,6 +169,25 @@ int main(int argc, char** argv) {
   // of constructor work between two rapid samples.
   for (int r = 0; r < proc->rowCount(); ++r) {
     CHECK(proc->item(r, 2)->text() == QStringLiteral("0.0"));
+  }
+
+  // Resource-heavy rows carry the red foreground on every cell; other rows
+  // keep the stylesheet color.
+  for (int r = 0; r < proc->rowCount(); ++r) {
+    tauriel::ProcessInfo info;
+    info.cpu_percent = proc->item(r, 2)->text().toDouble();
+    info.mem_percent = proc->item(r, 3)->text().toDouble();
+    const bool kHeavy = tauriel::SystemInfo::IsResourceHeavy(info);
+    for (int col = 0; col < proc->columnCount(); ++col) {
+      const QVariant kForeground = proc->item(r, col)->data(Qt::ForegroundRole);
+      if (kHeavy) {
+        CHECK(kForeground.canConvert<QBrush>());
+        CHECK(kForeground.value<QBrush>().color() ==
+              QColor(QStringLiteral("#e57474")));
+      } else {
+        CHECK(!kForeground.isValid());
+      }
+    }
   }
 
   // Spec: tables render without gridlines.

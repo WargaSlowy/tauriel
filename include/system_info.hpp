@@ -232,6 +232,10 @@ struct ProcStat {
   std::uint64_t start_time = 0;  // field 22: process instance identity
 };
 
+// Apps-page red highlight thresholds (percent of one core / total RAM).
+inline constexpr double kHeavyProcessCpuPercent = 50.0;
+inline constexpr double kHeavyProcessMemPercent = 10.0;
+
 struct ProcessInfo {
   int pid = 0;
   int ppid = 0;
@@ -447,6 +451,7 @@ class SystemInfo {
   static bool ParseProcStat(const std::string& line, ProcStat& out);
   static std::vector<ProcessInfo> GetProcesses(
       const std::string& proc_root = "/proc");
+  static bool IsResourceHeavy(const ProcessInfo& process);
   static ProcessDetail GetProcessDetail(int pid,
                                         const std::string& proc_root = "/proc");
   static std::vector<ProcessChild> GetChildren(
