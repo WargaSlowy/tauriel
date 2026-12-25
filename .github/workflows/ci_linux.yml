@@ -38,7 +38,7 @@ jobs:
 
       - name: Static analysis
         if: matrix.cc == 'clang'
-        run: clang-tidy -p build src/main.cpp src/dashboard/*.cpp
+        run: clang-tidy -p build $(find src -name '*.cpp' | sort)
 
       - name: Test
         run: ctest --test-dir build --output-on-failure

@@ -3,7 +3,7 @@
 #include <QFontDatabase>
 #include <QWidget>
 
-#include "dashboard.hpp"
+#include "tauriel/ui/dashboard/dashboard.hpp"
 
 namespace {
 

@@ -1,0 +1,1528 @@
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <QApplication>
+#include <QBrush>
+#include <QCheckBox>
+#include <QColor>
+#include <QComboBox>
+#include <QCompleter>
+#include <QCoreApplication>
+#include <QDialog>
+#include <QFile>
+#include <QFontDatabase>
+#include <QImage>
+#include <QLabel>
+#include <QLayout>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSettings>
+#include <QStackedWidget>
+#include <QStringList>
+#include <QTableWidget>
+#include <QThread>
+#include <QTimer>
+#include <array>
+#include <csignal>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include "tauriel/applications/package_manager.hpp"
+#include "tauriel/applications/startup_manager.hpp"
+#include "tauriel/core/host_info.hpp"
+#include "tauriel/hardware/disk_health.hpp"
+#include "tauriel/hardware/disk_info.hpp"
+#include "tauriel/hardware/sensors.hpp"
+#include "tauriel/monitoring/cpu/cpu_monitor.hpp"
+#include "tauriel/monitoring/gpu/gpu_monitor.hpp"
+#include "tauriel/monitoring/network/network_monitor.hpp"
+#include "tauriel/monitoring/process/process_monitor.hpp"
+#include "tauriel/monitoring/storage/storage_monitor.hpp"
+#include "tauriel/ui/dashboard/chart.hpp"
+#include "tauriel/ui/dashboard/dashboard.hpp"
+#include "tauriel/ui/i18n/i18n_table.hpp"
+#include "tauriel/ui/settings/config.hpp"
+#include "tauriel/ui/storage/storage_page.hpp"
+
+#define CHECK(cond)                                                      \
+  do {                                                                   \
+    if (!(cond)) {                                                       \
+      (void)std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, \
+                         #cond);                                         \
+      return 1;                                                          \
+    }                                                                    \
+  } while (0)
+
+namespace {
+
+// Mirror main.cpp so the probe screenshot matches the real app.
+void InstallThemeAndFont(QApplication& app) {
+  const QStringList kFaces = {
+      QStringLiteral(":/fonts/JetBrainsMono-Regular.ttf"),
+      QStringLiteral(":/fonts/JetBrainsMono-SemiBold.ttf"),
+      QStringLiteral(":/fonts/JetBrainsMono-Bold.ttf"),
+  };
+  int regular = -1;
+  for (const QString& face : kFaces) {
+    const int kId = QFontDatabase::addApplicationFont(face);
+    if (regular < 0) {
+      regular = kId;
+    }
+  }
+  if (regular >= 0) {
+    const QStringList kFamilies =
+        QFontDatabase::applicationFontFamilies(regular);
+    if (!kFamilies.isEmpty()) {
+      QApplication::setFont(QFont(kFamilies.constFirst()));
+    }
+  }
+
+  QFile theme(QStringLiteral(":/theme.qss"));
+  if (theme.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    app.setStyleSheet(QString::fromUtf8(theme.readAll()));
+  }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  // Fixture world: copy the .desktop fixtures into a temp XDG tree and
+  // repoint the env at it before any widget exists, so the probe can
+  // never read or write the real ~/.config/autostart or /etc/xdg/autostart.
+  const std::filesystem::path kFixtureDir =
+      std::filesystem::path(__FILE__).parent_path().parent_path() / "fixtures";
+  std::error_code ec;
+  std::filesystem::create_directories("/tmp/opencode", ec);
+  CHECK(!ec);  // mkdtemp needs the parent to already exist
+  std::string tmp_template = "/tmp/opencode/tauriel-probe-XXXXXX";
+  const char* made = mkdtemp(tmp_template.data());
+  CHECK(made != nullptr);
+  const std::filesystem::path kRoot{tmp_template};
+  const std::filesystem::path kConfigHome = kRoot / "config";
+  const std::filesystem::path kConfigDirs = kRoot / "system";
+  std::filesystem::create_directories(kConfigHome, ec);
+  CHECK(!ec);
+  std::filesystem::create_directories(kConfigDirs, ec);
+  CHECK(!ec);
+  std::filesystem::copy(kFixtureDir / "autostart", kConfigHome / "autostart",
+                        std::filesystem::copy_options::recursive, ec);
+  CHECK(!ec);
+  std::filesystem::copy(kFixtureDir / "system-autostart",
+                        kConfigDirs / "autostart",
+                        std::filesystem::copy_options::recursive, ec);
+  CHECK(!ec);
+  CHECK(setenv("XDG_CONFIG_HOME", kConfigHome.c_str(), 1) == 0);
+  CHECK(setenv("XDG_CONFIG_DIRS", kConfigDirs.c_str(), 1) == 0);
+
+  // Directory scanner fixture: alpha is bigger than beta, root file only
+  // counts toward totals, nested files aggregate into alpha.
+  const std::filesystem::path kScanRoot = kRoot / "scan";
+  std::filesystem::create_directories(kScanRoot / "alpha" / "nested", ec);
+  CHECK(!ec);
+  std::filesystem::create_directories(kScanRoot / "beta", ec);
+  CHECK(!ec);
+  {
+    QFile alpha_a(
+        QString::fromStdString((kScanRoot / "alpha" / "a.bin").string()));
+    CHECK(alpha_a.open(QIODevice::WriteOnly));
+    CHECK(alpha_a.write(QByteArray(2048, 'a')) == 2048);
+    alpha_a.close();
+    QFile alpha_b(QString::fromStdString(
+        (kScanRoot / "alpha" / "nested" / "b.bin").string()));
+    CHECK(alpha_b.open(QIODevice::WriteOnly));
+    CHECK(alpha_b.write(QByteArray(1024, 'b')) == 1024);
+    alpha_b.close();
+    QFile beta_c(
+        QString::fromStdString((kScanRoot / "beta" / "c.bin").string()));
+    CHECK(beta_c.open(QIODevice::WriteOnly));
+    CHECK(beta_c.write(QByteArray(512, 'c')) == 512);
+    beta_c.close();
+    QFile root_d(QString::fromStdString((kScanRoot / "root.bin").string()));
+    CHECK(root_d.open(QIODevice::WriteOnly));
+    CHECK(root_d.write(QByteArray(256, 'd')) == 256);
+    root_d.close();
+  }
+
+  QApplication app(argc, argv);
+  InstallThemeAndFont(app);
+  CHECK(!app.styleSheet().isEmpty());  // theme must be loaded
+
+  QWidget* dash = tauriel::CreateDashboard();
+  dash->show();
+  QApplication::processEvents();
+
+  auto* pkg = dash->findChild<QTableWidget*>(QStringLiteral("pkgTable"));
+  CHECK(pkg != nullptr);
+  CHECK(pkg->columnCount() == 2);
+  CHECK(pkg->rowCount() > 0);
+
+  auto* filter = dash->findChild<QLineEdit*>(QStringLiteral("pkgFilter"));
+  CHECK(filter != nullptr);
+  filter->setText(QStringLiteral("zzz_no_such_package_zzz"));
+  CHECK(pkg->rowCount() == 0);
+  filter->setText(QString());
+  CHECK(pkg->rowCount() > 0);
+
+  auto* proc = dash->findChild<QTableWidget*>(QStringLiteral("procTable"));
+  CHECK(proc != nullptr);
+  CHECK(proc->columnCount() == 5);
+  CHECK(proc->rowCount() > 0);
+  CHECK(proc->rowCount() <= 200);
+
+  // First painted frame is the zero baseline, not a delta over the ~12 ms
+  // of constructor work between two rapid samples.
+  for (int r = 0; r < proc->rowCount(); ++r) {
+    CHECK(proc->item(r, 2)->text() == QStringLiteral("0.0"));
+  }
+
+  // Resource-heavy rows carry the red foreground on every cell; other rows
+  // keep the stylesheet color.
+  for (int r = 0; r < proc->rowCount(); ++r) {
+    tauriel::ProcessInfo info;
+    info.cpu_percent = proc->item(r, 2)->text().toDouble();
+    info.mem_percent = proc->item(r, 3)->text().toDouble();
+    const bool kHeavy = tauriel::ProcessMonitor::IsResourceHeavy(info);
+    for (int col = 0; col < proc->columnCount(); ++col) {
+      const QVariant kForeground = proc->item(r, col)->data(Qt::ForegroundRole);
+      if (kHeavy) {
+        CHECK(kForeground.canConvert<QBrush>());
+        CHECK(kForeground.value<QBrush>().color() ==
+              QColor(QStringLiteral("#e57474")));
+      } else {
+        CHECK(!kForeground.isValid());
+      }
+    }
+  }
+
+  // Spec: tables render without gridlines.
+  CHECK(!pkg->showGrid());
+  CHECK(!proc->showGrid());
+
+  CHECK(dash->findChildren<QLabel*>(QStringLiteral("statValue")).size() >= 3);
+  CHECK(dash->findChild<QLabel*>(QStringLiteral("axis")) != nullptr);
+
+  // Hazard tape strip is gone; the root paints a solid background.
+  CHECK(dash->findChild<QWidget*>(QStringLiteral("headerStripe")) == nullptr);
+  CHECK(dash->testAttribute(Qt::WA_StyledBackground));
+  CHECK(dash->minimumSize() == QSize(320, 240));
+
+  auto* too_small = dash->findChild<QLabel*>(QStringLiteral("tooSmallText"));
+  CHECK(too_small != nullptr);
+  CHECK(!too_small->isVisible());
+  const auto kRootBg = QColor(QStringLiteral("#141b1e"));
+
+  auto* stack = dash->findChild<QStackedWidget*>();
+  CHECK(stack != nullptr);
+  const auto kDashSubs =
+      stack->widget(0)->findChildren<QLabel*>(QStringLiteral("cardSub"));
+  CHECK(!kDashSubs.isEmpty());
+  dash->resize(900, 720);
+  QApplication::processEvents();
+  QApplication::processEvents();
+  for (QLabel* sub : kDashSubs) {
+    CHECK(!sub->isVisible());
+  }
+  // The CPU card's Detail button must survive compact mode.
+  auto* cpu_open =
+      dash->findChild<QPushButton*>(QStringLiteral("cpuDetailOpen"));
+  CHECK(cpu_open != nullptr);
+  CHECK(cpu_open->isVisible());
+  // The network card's Detail button must also survive compact mode.
+  auto* net_open =
+      dash->findChild<QPushButton*>(QStringLiteral("netDetailOpen"));
+  CHECK(net_open != nullptr);
+  CHECK(net_open->isVisible());
+  auto* net_select =
+      dash->findChild<QComboBox*>(QStringLiteral("netIfaceSelect"));
+  CHECK(net_select != nullptr);
+  CHECK(net_select->isVisible());
+  CHECK(net_select->count() >= 1);
+  CHECK(net_select->findText(QStringLiteral("lo")) >= 0);
+  CHECK(!net_select->currentText().isEmpty());
+  auto* net_conn = dash->findChild<QLabel*>(QStringLiteral("netConn"));
+  CHECK(net_conn != nullptr);
+  CHECK(net_conn->text() == QStringLiteral("CONNECTED") ||
+        net_conn->text() == QStringLiteral("DISCONNECTED") ||
+        net_conn->text() == QStringLiteral("n/a"));
+  auto* net_chart_parent =
+      dash->findChild<QWidget*>(QStringLiteral("netChart"));
+  CHECK(net_chart_parent != nullptr);
+  auto* net_sub_label = net_chart_parent->parentWidget()->findChild<QLabel*>(
+      QStringLiteral("cardSub"));
+  CHECK(net_sub_label != nullptr);
+  const QString kOriginalIface = net_select->currentText();
+  CHECK(net_sub_label->text() == kOriginalIface.toUpper());
+  const int kLoIndex = net_select->findText(QStringLiteral("lo"));
+  CHECK(kLoIndex >= 0);
+  if (kOriginalIface != QStringLiteral("lo")) {
+    net_select->setCurrentIndex(kLoIndex);
+    QApplication::processEvents();
+    CHECK(net_select->currentText() == QStringLiteral("lo"));
+    CHECK(net_sub_label->text() == QStringLiteral("LO"));
+    net_select->setCurrentIndex(net_select->findText(kOriginalIface));
+    QApplication::processEvents();
+    CHECK(net_sub_label->text() == kOriginalIface.toUpper());
+  }
+  // Compact must never clip text: legends keep their full advance width and
+  // the button keeps its sizeHint, or the label renders mid-word ("SYSTE").
+  bool fits = true;
+  for (QLabel* text : dash->findChildren<QLabel*>(QStringLiteral("legend"))) {
+    if (!text->isVisible()) {
+      continue;  // hidden at compact (secondary lines dropped wholesale)
+    }
+    fits = fits &&
+           text->width() >= text->fontMetrics().horizontalAdvance(text->text());
+  }
+  fits = fits && cpu_open->width() >= cpu_open->sizeHint().width();
+  fits = fits && net_open->width() >= net_open->sizeHint().width();
+  // Heatmaps paint every column out to the right edge (axis "now"), not just
+  // up to sizeHint; an unpainted edge leaves the card background showing.
+  for (QWidget* widget : dash->findChildren<QWidget*>()) {
+    auto* heat = dynamic_cast<tauriel::HeatmapGrid*>(widget);
+    if (heat == nullptr) {
+      continue;
+    }
+    QImage img(heat->size(), QImage::Format_ARGB32);
+    img.fill(Qt::transparent);
+    heat->render(&img);
+    fits =
+        fits && qAlpha(img.pixel(heat->width() - 4, heat->height() - 2)) == 255;
+  }
+  CHECK(fits);
+  // The chart ceiling must cover BOTH series: with an upload-heavy sample
+  // (tx >> rx) the dashed upload line has to stay inside the plot area,
+  // not scale off the top of the widget.
+  tauriel::AreaChart plot;
+  plot.resize(300, 150);
+  plot.SetSeries({0.5, 0.5});
+  plot.SetSecondarySeries({50.0, 50.0});
+  QImage plot_img(plot.size(), QImage::Format_ARGB32);
+  plot_img.fill(Qt::transparent);
+  plot.render(&plot_img);
+  bool upload_line_seen = false;
+  for (int y = 0; y < plot_img.height() / 4 && !upload_line_seen; ++y) {
+    for (int x = 0; x < plot_img.width(); ++x) {
+      const QColor kPixel = plot_img.pixelColor(x, y);
+      // The dashed upload stroke (#b3b9b8) blends toward the opaque panel
+      // background but stays a light neutral gray; the panel, grid lines
+      // and the green download series are all darker or tinted.
+      if (kPixel.red() > 90 && qAbs(kPixel.red() - kPixel.green()) < 15 &&
+          qAbs(kPixel.green() - kPixel.blue()) < 15) {
+        upload_line_seen = true;
+      }
+    }
+  }
+  CHECK(upload_line_seen);
+  // The network card's badge reads MB/s, not the CPU card's percent sign.
+  auto* net_chart_widget =
+      dash->findChild<QWidget*>(QStringLiteral("netChart"));
+  CHECK(net_chart_widget != nullptr);
+  auto* net_chart = dynamic_cast<tauriel::AreaChart*>(net_chart_widget);
+  CHECK(net_chart != nullptr);
+  CHECK(!net_chart->BadgeText().contains(QLatin1Char('%')));
+  CHECK(net_chart->BadgeText().contains(QStringLiteral("MB/s")));
+
+  // Direct chart accessor edges: min size, suffix badge, cell geometry.
+  tauriel::AreaChart accessor_chart;
+  accessor_chart.SetMinHeight(64);
+  CHECK(accessor_chart.minimumSizeHint() == QSize(160, 64));
+  accessor_chart.SetSeries({1.0, 2.5});
+  accessor_chart.SetBadgeSuffix(QStringLiteral(" MB/s"));
+  CHECK(accessor_chart.BadgeText() == QStringLiteral("2.5 MB/s"));
+  tauriel::HeatmapGrid heat;
+  CHECK(heat.sizeHint() == QSize(200, 14));
+  heat.SetCellSize(10, 2);
+  heat.SetCells({{0.5, 0.5}, {-1.0, 0.5}});
+  CHECK(heat.sizeHint() == QSize(22, 22));
+  tauriel::DonutChart donut;
+  CHECK(donut.minimumSizeHint() == QSize(120, 120));
+  donut.SetMinSide(80);
+  CHECK(donut.minimumSizeHint() == QSize(80, 80));
+  if (argc > 4) {
+    dash->grab().save(QString::fromLocal8Bit(argv[4]));
+  }
+  // No sibling widgets overlap inside any card at the compact floor.
+  for (QWidget* card : dash->findChildren<QWidget*>(QStringLiteral("card"))) {
+    const auto kIds = card->findChildren<QWidget*>();
+    for (QWidget* a : kIds) {
+      for (QWidget* b : kIds) {
+        if (a == b || a->isAncestorOf(b) || b->isAncestorOf(a) ||
+            !a->isVisible() || !b->isVisible()) {
+          continue;
+        }
+        const QRect kRa(a->mapToGlobal(QPoint(0, 0)), a->size());
+        const QRect kRb(b->mapToGlobal(QPoint(0, 0)), b->size());
+        CHECK(!kRa.intersects(kRb));
+      }
+    }
+  }
+  // Below 900x720 the dashboard is replaced by one centered message over a
+  // solid background, so a 938x494 window never shows clipped widgets.
+  dash->resize(938, 494);
+  QApplication::processEvents();
+  QApplication::processEvents();
+  CHECK(too_small->isVisible());
+  CHECK(too_small->text() == QStringLiteral("WINDOW TOO SMALL"));
+  CHECK(!cpu_open->isVisible());
+  CHECK(dash->grab().toImage().pixelColor(0, 0) == kRootBg);
+
+  dash->resize(1180, 864);
+  QApplication::processEvents();
+  QApplication::processEvents();
+  CHECK(!too_small->isVisible());
+  CHECK(dash->grab().toImage().pixelColor(2, 2) == kRootBg);
+  for (QLabel* sub : kDashSubs) {
+    CHECK(sub->isVisible());
+  }
+
+  if (argc > 1) {
+    dash->grab().save(QString::fromLocal8Bit(argv[1]));
+  }
+
+  auto* nav_dash = dash->findChild<QPushButton*>(QStringLiteral("navOn"));
+  auto* nav_apps = dash->findChild<QPushButton*>(QStringLiteral("navOff"));
+  CHECK(nav_dash != nullptr);
+  CHECK(nav_apps != nullptr);
+  CHECK(dash->height() == 864);  // ctor default
+  // Settled value is 1030 (fresh or after a round trip; the old 870/693
+  // readings were mid-transition cache). Guards bloat vs the pre-split
+  // 1502; the message page covers anything below the 900x720 floor.
+  CHECK(dash->minimumSizeHint().height() <=
+        1100);                // measured 1030; was 1502 pre-split
+  CHECK(!proc->isVisible());  // apps page starts hidden
+  CHECK(nav_dash->objectName() == QStringLiteral("navOn"));
+  CHECK(nav_apps->objectName() == QStringLiteral("navOff"));
+
+  nav_apps->click();
+  QApplication::processEvents();
+  CHECK(proc->isVisible() && pkg->isVisible());
+  CHECK(nav_apps->objectName() == QStringLiteral("navOn"));
+  CHECK(nav_dash->objectName() == QStringLiteral("navOff"));
+  // Navigation must not trigger a sample: first frame stays zero.
+  for (int r = 0; r < proc->rowCount(); ++r) {
+    CHECK(proc->item(r, 2)->text() == QStringLiteral("0.0"));
+  }
+
+  nav_apps->click();  // rapid double click must not corrupt state
+  QApplication::processEvents();
+  CHECK(proc->isVisible());
+  CHECK(nav_apps->objectName() == QStringLiteral("navOn"));
+
+  nav_dash->click();
+  QApplication::processEvents();
+  CHECK(!proc->isVisible());
+  CHECK(pkg->rowCount() > 0);  // data survives the round trip
+
+  nav_apps->click();  // end on the apps page
+  QApplication::processEvents();
+  CHECK(proc->isVisible());
+  {
+    // The action column must never clip its buttons: a stale cell-widget
+    // rect leaves DELETE narrower than its sizeHint and it renders as
+    // "ELET" in the painted table.
+    auto* st = dash->findChild<QTableWidget*>(QStringLiteral("startupTable"));
+    for (QPushButton* b : st->findChildren<QPushButton*>()) {
+      if (b->isVisible()) {
+        CHECK(b->width() >= b->sizeHint().width());
+      }
+    }
+  }
+  if (argc > 2) {
+    dash->grab().save(QString::fromLocal8Bit(argv[2]));
+  }
+
+  // Startup Apps: everything below reads and writes only the temp XDG
+  // tree installed at the top of main, never the real autostart dirs.
+  auto* startup =
+      dash->findChild<QTableWidget*>(QStringLiteral("startupTable"));
+  CHECK(startup != nullptr);
+  CHECK(startup->rowCount() == 4);  // alpha, beta, delta, gamma
+  // The user copy of alpha carries a different Name than the system copy,
+  // so row 0 proves the merge let the user file win.
+  CHECK(startup->item(0, 0)->text() == QStringLiteral("Tauriel FX Alpha"));
+
+  const std::filesystem::path kUserAutostart = kRoot / "config" / "autostart";
+
+  // Toggle: gamma is system-only and enabled, so switching it off must
+  // drop a user override holding Hidden=true onto disk.
+  auto* gamma_check = qobject_cast<QCheckBox*>(startup->cellWidget(3, 2));
+  CHECK(gamma_check != nullptr);
+  gamma_check->click();
+  QApplication::processEvents();
+  QFile gamma_file(QString::fromStdString(
+      (kUserAutostart / "tauriel-fx-gamma.desktop").string()));
+  CHECK(gamma_file.open(QIODevice::ReadOnly | QIODevice::Text));
+  CHECK(QString::fromUtf8(gamma_file.readAll())
+            .contains(QStringLiteral("Hidden=true")));
+  gamma_file.close();
+
+  // Edit: the dialog opens with all five fields prefilled from the row,
+  // and saving rewrites the governing user file on disk.
+  auto* row0_actions = startup->cellWidget(0, 3);
+  CHECK(row0_actions != nullptr);
+  auto* edit_btn =
+      row0_actions->findChild<QPushButton*>(QStringLiteral("startupEdit"));
+  CHECK(edit_btn != nullptr);
+  edit_btn->click();
+  QApplication::processEvents();
+  auto* edit_dialog = dash->findChild<QDialog*>(QStringLiteral("startupEdit"));
+  CHECK(edit_dialog != nullptr);
+  CHECK(edit_dialog->isVisible());
+  const auto kFields = edit_dialog->findChildren<QLineEdit*>();
+  CHECK(kFields.size() == 5);
+  QStringList prefill;
+  for (QLineEdit* field : kFields) {
+    prefill << field->text();
+  }
+  prefill.sort();
+  QStringList expected{
+      QStringLiteral("Tauriel FX Alpha"),    QStringLiteral("Alpha Switcher"),
+      QStringLiteral("Alpha startup entry"), QStringLiteral("alpha-icon"),
+      QStringLiteral("echo alpha"),
+  };
+  expected.sort();
+  CHECK(prefill == expected);
+  QLineEdit* name_field = nullptr;
+  for (QLineEdit* field : kFields) {
+    if (field->text() == QStringLiteral("Tauriel FX Alpha")) {
+      name_field = field;
+    }
+  }
+  CHECK(name_field != nullptr);
+  name_field->setText(QStringLiteral("Tauriel FX Alpha Edited"));
+  auto* save_btn =
+      edit_dialog->findChild<QPushButton*>(QStringLiteral("startupSave"));
+  CHECK(save_btn != nullptr);
+  save_btn->click();
+  QApplication::processEvents();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  QFile alpha_file(QString::fromStdString(
+      (kUserAutostart / "tauriel-fx-alpha.desktop").string()));
+  CHECK(alpha_file.open(QIODevice::ReadOnly | QIODevice::Text));
+  CHECK(QString::fromUtf8(alpha_file.readAll())
+            .contains(QStringLiteral("Name=Tauriel FX Alpha Edited")));
+  alpha_file.close();
+
+  // Delete: the confirm box names the row's file; No keeps it on disk,
+  // Yes removes it (read back from disk, not just widget state).
+  auto* row1_actions = startup->cellWidget(1, 3);
+  CHECK(row1_actions != nullptr);
+  auto* delete_btn =
+      row1_actions->findChild<QPushButton*>(QStringLiteral("startupDelete"));
+  CHECK(delete_btn != nullptr);
+  const std::filesystem::path kBetaFile =
+      kUserAutostart / "tauriel-fx-beta.desktop";
+  delete_btn->click();
+  QApplication::processEvents();
+  auto* del_confirm =
+      dash->findChild<QMessageBox*>(QStringLiteral("startupDeleteConfirm"));
+  CHECK(del_confirm != nullptr);
+  CHECK(del_confirm->isVisible());
+  CHECK(
+      del_confirm->text().contains(QStringLiteral("tauriel-fx-beta.desktop")));
+  del_confirm->button(QMessageBox::No)->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(QFile::exists(
+      QString::fromStdString(kBetaFile.string())));  // No keeps it
+
+  delete_btn->click();  // the No path never reloaded the table
+  QApplication::processEvents();
+  del_confirm =
+      dash->findChild<QMessageBox*>(QStringLiteral("startupDeleteConfirm"));
+  CHECK(del_confirm != nullptr);
+  del_confirm->button(QMessageBox::Yes)->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(!QFile::exists(
+      QString::fromStdString(kBetaFile.string())));  // Yes removes it
+  CHECK(startup->rowCount() == 3);
+
+  // Compact floor: at 900x720 every apps-page table stays inside its card.
+  dash->resize(900, 720);
+  QApplication::processEvents();
+  QApplication::processEvents();
+  for (const char* name : {"pkgTable", "procTable", "startupTable"}) {
+    auto* table = dash->findChild<QTableWidget*>(QString::fromUtf8(name));
+    CHECK(table != nullptr);
+    CHECK(table->isVisible());
+    CHECK(table->geometry().bottom() <= table->parentWidget()->height());
+  }
+
+  // Sorting moves rows: the clicked row's identity must travel with it,
+  // never stay at the old visual position.
+  proc->sortItems(0, Qt::DescendingOrder);
+  const QString kPid0 = proc->item(0, 0)->text();
+  proc->cellDoubleClicked(0, 0);
+  auto* dialog = dash->findChild<QDialog*>(QStringLiteral("procDetail"));
+  CHECK(dialog != nullptr);
+  CHECK(dialog->isVisible());
+  auto* detail_table =
+      dialog->findChild<QTableWidget*>(QStringLiteral("procDetailTable"));
+  CHECK(detail_table != nullptr);
+  bool has_pid = false;
+  for (int r = 0; r < detail_table->rowCount(); ++r) {
+    QTableWidgetItem* value_cell = detail_table->item(r, 1);
+    if (value_cell != nullptr && value_cell->text() == kPid0) {
+      has_pid = true;
+    }
+  }
+  CHECK(has_pid);  // the clicked row's pid is shown
+  bool has_children = false;
+  for (int r = 0; r < detail_table->rowCount(); ++r) {
+    QTableWidgetItem* field_cell = detail_table->item(r, 0);
+    QTableWidgetItem* value_cell = detail_table->item(r, 1);
+    if (field_cell != nullptr &&
+        field_cell->text() == QStringLiteral("CHILDREN") &&
+        value_cell != nullptr && !value_cell->text().isEmpty()) {
+      has_children = true;
+    }
+  }
+  CHECK(has_children);  // CHILDREN row exists with a value
+  // Row heights must already be measured at the final column widths:
+  // re-measuring after show() must be a no-op. Measuring before the table
+  // enters the layout computed wrap heights against the pre-layout width
+  // (a 227px CMD row), which then failed to paint - the empty CMD row bug.
+  int cmd_row = -1;
+  for (int r = 0; r < detail_table->rowCount(); ++r) {
+    if (detail_table->item(r, 0)->text() == QStringLiteral("CMD")) {
+      cmd_row = r;
+    }
+  }
+  CHECK(cmd_row >= 0);
+  const int kCmdHeight = detail_table->rowHeight(cmd_row);
+  detail_table->resizeRowsToContents();
+  CHECK(detail_table->rowHeight(cmd_row) == kCmdHeight);
+  // Opening the dialog must not sample: first frame stays zero (anti-fake-CPU).
+  for (int r = 0; r < proc->rowCount(); ++r) {
+    CHECK(proc->item(r, 2)->text() == QStringLiteral("0.0"));
+  }
+  if (argc > 3) {
+    dialog->grab().save(QString::fromLocal8Bit(argv[3]));
+  }
+  auto* close_btn =
+      dialog->findChild<QPushButton*>(QStringLiteral("procDetailClose"));
+  CHECK(close_btn != nullptr);
+  close_btn->click();  // synchronous hide; WA_DeleteOnClose defers deletion
+  CHECK(!dialog->isVisible());
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+  const pid_t kVictim = fork();
+  if (kVictim == 0) {
+    execlp("sh", "sh", "-c", "while :; do :; done",
+           static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  CHECK(kVictim > 0);
+  const pid_t kWatchdog = fork();
+  if (kWatchdog == 0) {
+    sleep(30);
+    kill(kVictim, SIGKILL);
+    _exit(0);
+  }
+  if (kWatchdog < 0) {
+    kill(kVictim, SIGKILL);  // no watchdog: never leak the burner
+  }
+  CHECK(kWatchdog > 0);
+
+  // Table holds only the top 200 by CPU (this machine runs ~300), so wait
+  // up to 3 s for 1 Hz refreshes to pull the burner in.
+  int victim_row = -1;
+  for (int i = 0; i < 600 && victim_row < 0; ++i) {
+    QCoreApplication::processEvents();
+    QThread::msleep(10);
+    for (int r = 0; r < proc->rowCount(); ++r) {
+      if (proc->item(r, 0)->text() == QString::number(kVictim)) {
+        victim_row = r;
+      }
+    }
+  }
+  CHECK(victim_row >= 0);
+
+  proc->cellDoubleClicked(victim_row, 0);
+  dialog = dash->findChild<QDialog*>(QStringLiteral("procDetail"));
+  CHECK(dialog != nullptr);
+  CHECK(dialog->isVisible());
+  auto* sigterm =
+      dialog->findChild<QPushButton*>(QStringLiteral("procDetailSigterm"));
+  auto* sigkill =
+      dialog->findChild<QPushButton*>(QStringLiteral("procDetailSigkill"));
+  CHECK(sigterm != nullptr);
+  CHECK(sigkill != nullptr);
+  auto* status = dialog->findChild<QLabel*>(QStringLiteral("procDetailStatus"));
+  CHECK(status != nullptr);
+  CHECK(status->text().isEmpty());
+  detail_table =
+      dialog->findChild<QTableWidget*>(QStringLiteral("procDetailTable"));
+  CHECK(detail_table != nullptr);
+  CHECK(detail_table->horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff);
+  if (argc > 3) {
+    dialog->grab().save(QStringLiteral("/tmp/opencode/page-proc-kill.png"));
+  }
+
+  // Cancel path: confirm opens, No changes nothing.
+  sigterm->click();
+  auto* confirm =
+      dash->findChild<QMessageBox*>(QStringLiteral("procKillConfirm"));
+  CHECK(confirm != nullptr);
+  CHECK(confirm->isVisible());
+  CHECK(confirm->text().contains(QString::number(kVictim)));
+  CHECK(confirm->text().contains(QStringLiteral("SIGTERM")));
+  CHECK(confirm->icon() == QMessageBox::NoIcon);  // monochrome: no amber
+  if (argc > 3) {
+    confirm->grab().save(QStringLiteral("/tmp/opencode/page-proc-confirm.png"));
+  }
+  confirm->button(QMessageBox::No)->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(dialog->isVisible());
+  CHECK(status->text().isEmpty());
+  int wstatus = 0;
+  CHECK(waitpid(kVictim, &wstatus, WNOHANG) == 0);  // burner still alive
+
+  // SIGKILL confirm names the other signal (fresh box, old one deleted).
+  sigkill->click();
+  confirm = dash->findChild<QMessageBox*>(QStringLiteral("procKillConfirm"));
+  CHECK(confirm != nullptr);
+  CHECK(confirm->text().contains(QStringLiteral("SIGKILL")));
+  confirm->button(QMessageBox::No)->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(dialog->isVisible());
+
+  // Confirm path: Yes kills the burner and closes the dialog.
+  sigterm->click();
+  confirm = dash->findChild<QMessageBox*>(QStringLiteral("procKillConfirm"));
+  CHECK(confirm != nullptr);
+  confirm->button(QMessageBox::Yes)->click();
+  CHECK(!dialog->isVisible());
+  CHECK(waitpid(kVictim, &wstatus, 0) == kVictim);
+  CHECK(WIFSIGNALED(wstatus));
+  CHECK(WTERMSIG(wstatus) == SIGTERM);
+  kill(kWatchdog, SIGKILL);  // watchdog has nothing left to guard
+
+  nav_dash->click();
+  QApplication::processEvents();
+  CHECK(cpu_open->isVisible());
+  cpu_open->click();
+  auto* cpu_dialog = dash->findChild<QDialog*>(QStringLiteral("cpuDetail"));
+  CHECK(cpu_dialog != nullptr);
+  CHECK(cpu_dialog->isVisible());
+  auto* cpu_table =
+      cpu_dialog->findChild<QTableWidget*>(QStringLiteral("cpuDetailTable"));
+  CHECK(cpu_table != nullptr);
+  bool has_model = false;
+  for (int r = 0; r < cpu_table->rowCount(); ++r) {
+    QTableWidgetItem* field_cell = cpu_table->item(r, 0);
+    QTableWidgetItem* value_cell = cpu_table->item(r, 1);
+    if (field_cell != nullptr && value_cell != nullptr &&
+        field_cell->text() == QStringLiteral("MODEL") &&
+        !value_cell->text().isEmpty()) {
+      has_model = true;
+    }
+  }
+  CHECK(has_model);  // static CPU info is always present on Linux
+  auto* core_table =
+      cpu_dialog->findChild<QTableWidget*>(QStringLiteral("cpuCoreTable"));
+  CHECK(core_table != nullptr);
+  CHECK(core_table->rowCount() >= 1);  // per-core rows exist
+  if (argc > 3) {
+    cpu_dialog->grab().save(
+        QStringLiteral("/tmp/opencode/page-cpu-detail.png"));
+  }
+  auto* cpu_close =
+      cpu_dialog->findChild<QPushButton*>(QStringLiteral("cpuDetailClose"));
+  CHECK(cpu_close != nullptr);
+  cpu_close->click();
+  CHECK(!cpu_dialog->isVisible());
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+  net_open->click();
+  auto* net_dialog = dash->findChild<QDialog*>(QStringLiteral("netDetail"));
+  CHECK(net_dialog != nullptr);
+  CHECK(net_dialog->isVisible());
+  auto* net_status_label =
+      net_dialog->findChild<QLabel*>(QStringLiteral("netConnectionStatus"));
+  CHECK(net_status_label != nullptr);
+  CHECK(!net_status_label->text().isEmpty());
+  auto* net_ifaces_table = net_dialog->findChild<QTableWidget*>(
+      QStringLiteral("netInterfacesTable"));
+  CHECK(net_ifaces_table != nullptr);
+  CHECK(net_ifaces_table->columnCount() == 7);
+  CHECK(net_ifaces_table->rowCount() == net_select->count());
+  CHECK(net_ifaces_table->rowCount() >= 1);
+  bool selected_row_has_state = false;
+  bool lo_has_address = false;
+  for (int r = 0; r < net_ifaces_table->rowCount(); ++r) {
+    QTableWidgetItem* iface_cell = net_ifaces_table->item(r, 0);
+    QTableWidgetItem* state_cell = net_ifaces_table->item(r, 1);
+    QTableWidgetItem* ip_cell = net_ifaces_table->item(r, 2);
+    CHECK(iface_cell != nullptr);
+    CHECK(!iface_cell->text().isEmpty());
+    CHECK(state_cell != nullptr);
+    CHECK(ip_cell != nullptr);
+    if (iface_cell->text() == net_select->currentText() &&
+        !state_cell->text().isEmpty()) {
+      selected_row_has_state = true;
+    }
+    if (iface_cell->text() == QStringLiteral("lo") &&
+        ip_cell->text().contains(QStringLiteral("127.0.0.1"))) {
+      lo_has_address = true;
+    }
+  }
+  CHECK(selected_row_has_state);
+  CHECK(lo_has_address);
+  auto* net_table =
+      net_dialog->findChild<QTableWidget*>(QStringLiteral("netDetailTable"));
+  CHECK(net_table != nullptr);
+  CHECK(net_table->rowCount() == 11);  // spec row list, all present
+  // System Info is a six-tile bento grid; values stay inside their tiles.
+  const auto kBentoTiles =
+      dash->findChildren<QWidget*>(QStringLiteral("sysBentoTile"));
+  CHECK(kBentoTiles.size() == 6);
+  for (QWidget* tile : kBentoTiles) {
+    CHECK(tile->isVisible());
+    const auto kLabels = tile->findChildren<QLabel*>();
+    CHECK(kLabels.size() == 2);
+    QLabel* value = nullptr;
+    for (QLabel* label : kLabels) {
+      if (label->objectName() != QStringLiteral("sysTileKey")) {
+        value = label;
+      }
+    }
+    CHECK(value != nullptr);
+    if (value != nullptr) {
+      CHECK(!value->text().isEmpty());
+      CHECK(value->wordWrap() ||
+            value->width() >=
+                value->fontMetrics().horizontalAdvance(value->text()));
+    }
+  }
+  bool has_iface = false;
+  for (int r = 0; r < net_table->rowCount(); ++r) {
+    QTableWidgetItem* field_cell = net_table->item(r, 0);
+    QTableWidgetItem* value_cell = net_table->item(r, 1);
+    if (field_cell != nullptr && value_cell != nullptr &&
+        field_cell->text() == QStringLiteral("INTERFACE") &&
+        !value_cell->text().isEmpty()) {
+      has_iface = true;
+    }
+  }
+  CHECK(has_iface);
+  if (argc > 3) {
+    net_dialog->grab().save(
+        QStringLiteral("/tmp/opencode/page-net-detail.png"));
+  }
+  auto* net_close =
+      net_dialog->findChild<QPushButton*>(QStringLiteral("netDetailClose"));
+  CHECK(net_close != nullptr);
+  net_close->click();
+  CHECK(!net_dialog->isVisible());
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+  // Language pipeline: translations must come from the compiled-in
+  // table with no resource files, and an unknown code must fail loudly
+  // instead of pretending.
+  CHECK(tauriel::i18n::KnownCode(QStringLiteral("fr")));
+  CHECK(tauriel::i18n::KnownCode(QStringLiteral("id")));
+  CHECK(!tauriel::i18n::KnownCode(QStringLiteral("en")));
+  CHECK(!tauriel::i18n::KnownCode(QStringLiteral("zz")));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::AppsPage",
+                              "ARCHITECTURE") == QStringLiteral("ARSITEKTUR"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::AppsPage",
+                              "ARCHITECTURE") ==
+        QStringLiteral("ARCHITECTURE"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::Dashboard",
+                              "STORAGE") == QStringLiteral("PENYIMPANAN"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("zz"), "tauriel::AppsPage",
+                              "ARCHITECTURE")
+            .isNull());
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::AppsPage",
+                              "NO SUCH STRING")
+            .isNull());
+  CHECK(tauriel::ApplyLanguage(QStringLiteral("fr")));
+  CHECK(QGuiApplication::layoutDirection() == Qt::LeftToRight);
+  CHECK(tauriel::ApplyLanguage(QStringLiteral("ar")));
+  CHECK(QGuiApplication::layoutDirection() == Qt::RightToLeft);
+  CHECK(!tauriel::ApplyLanguage(QStringLiteral("zz")));
+  CHECK(tauriel::ApplyLanguage(QStringLiteral("en")));
+  CHECK(QGuiApplication::layoutDirection() == Qt::LeftToRight);
+
+  // Uninstall flow behind PATH stubs: no real package manager, no polkit.
+  const char* env_path = std::getenv("PATH");
+  const std::string kOldPath = env_path != nullptr ? env_path : "";
+  const std::filesystem::path kStubBin = kRoot / "stub-bin";
+  std::filesystem::create_directories(kStubBin, ec);
+  CHECK(!ec);
+  const std::string kOkStub = "#!/bin/sh\nexit 0\n";
+  const std::vector<std::pair<std::string, std::string>> kStubs = {
+      {"pacman", kOkStub},     {"apt-get", kOkStub},
+      {"rpm", kOkStub},        {"dpkg", kOkStub},
+      {"dpkg-query", kOkStub}, {"pkexec", "#!/bin/sh\nexec \"$@\"\n"},
+  };
+  for (const auto& [kName, kBody] : kStubs) {
+    QFile out(QString::fromStdString((kStubBin / kName).string()));
+    CHECK(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    CHECK(out.write(kBody.c_str(), static_cast<qint64>(kBody.size())) > 0);
+    out.close();
+    std::filesystem::permissions(
+        kStubBin / kName,
+        std::filesystem::perms::owner_exec | std::filesystem::perms::owner_read,
+        std::filesystem::perm_options::add);
+  }
+  CHECK(setenv("PATH", (kStubBin.string() + ":" + kOldPath).c_str(), 1) == 0);
+
+  nav_apps->click();
+  QCoreApplication::processEvents();
+  // Wrong-package hazard: with a filter active the clicked row is not
+  // packages_[0], the dialog must still show the clicked package.
+  CHECK(pkg->rowCount() >= 2);
+  const QString kFirst = pkg->item(0, 0)->text();
+  filter->setText(pkg->item(1, 0)->text());
+  const QString kClicked = pkg->item(0, 0)->text();
+  // If the filter leaves row 0 untouched, the NAME-row check below would
+  // pass even with the old broken indexing; fail loudly instead.
+  CHECK(kClicked != kFirst);
+  pkg->cellDoubleClicked(0, 0);
+  auto* pkg_dialog = dash->findChild<QDialog*>(QStringLiteral("pkgDetail"));
+  CHECK(pkg_dialog != nullptr);
+  CHECK(pkg_dialog->isVisible());
+  auto* uninstall =
+      pkg_dialog->findChild<QPushButton*>(QStringLiteral("pkgUninstall"));
+  CHECK(uninstall != nullptr);
+  CHECK(uninstall->isVisible());
+  detail_table =
+      pkg_dialog->findChild<QTableWidget*>(QStringLiteral("pkgDetailTable"));
+  CHECK(detail_table != nullptr);
+  CHECK(detail_table->item(0, 1)->text() == kClicked);  // NAME row = clicked
+
+  filter->setText(QString());
+  uninstall->click();
+  confirm =
+      dash->findChild<QMessageBox*>(QStringLiteral("pkgUninstallConfirm"));
+  CHECK(confirm != nullptr);
+  CHECK(confirm->isVisible());
+  CHECK(confirm->text().contains(kClicked.toUpper()));
+  const std::string kCmd =
+      tauriel::PackageManager::UninstallCommandLine(kClicked.toStdString());
+  if (geteuid() != 0) {
+    CHECK(kCmd.starts_with("pkexec "));  // non-root must go through polkit
+  }
+  CHECK(confirm->text().contains(QString::fromStdString(kCmd)));
+  CHECK(confirm->icon() == QMessageBox::NoIcon);
+  confirm->button(QMessageBox::No)->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(dash->findChild<QMessageBox*>(QStringLiteral("pkgUninstallConfirm")) ==
+        nullptr);
+  CHECK(pkg_dialog->isVisible());
+  CHECK(dash->findChild<QMessageBox*>(QStringLiteral("pkgError")) == nullptr);
+
+  uninstall->click();
+  confirm =
+      dash->findChild<QMessageBox*>(QStringLiteral("pkgUninstallConfirm"));
+  CHECK(confirm != nullptr);
+  confirm->button(QMessageBox::Yes)->click();
+  // Checks before any DeferredDelete flush: close() hides synchronously,
+  // flushing first would free pkg_dialog under us (WA_DeleteOnClose).
+  CHECK(!pkg_dialog->isVisible());  // success closes it
+  CHECK(dash->findChild<QMessageBox*>(QStringLiteral("pkgError")) == nullptr);
+  CHECK(pkg->rowCount() == 0);  // cache invalidated, stub query is empty
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(setenv("PATH", kOldPath.c_str(), 1) == 0);
+
+  // Storage section: nav entry between Apps and Settings, first section
+  // = all mounted filesystems (kernel mount table, distro-agnostic).
+  QPushButton* storage_btn = nullptr;
+  for (QPushButton* b : dash->findChildren<QPushButton*>()) {
+    if (b->text() == QStringLiteral("STORAGE")) {
+      storage_btn = b;
+    }
+  }
+  CHECK(storage_btn != nullptr);
+  storage_btn->click();
+  CHECK(stack->currentIndex() == 2);
+  CHECK(storage_btn->objectName() == QStringLiteral("navOn"));
+  CHECK(nav_dash->objectName() == QStringLiteral("navOff"));
+  {
+    auto* storage_page_w =
+        dash->findChild<QWidget*>(QStringLiteral("storagePage"));
+    CHECK(storage_page_w != nullptr);
+    auto* stor_title =
+        storage_page_w->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(stor_title != nullptr);
+    CHECK(stor_title->text() == QStringLiteral("ALL MOUNTED FILESYSTEMS"));
+    auto* stor_sub =
+        storage_page_w->findChild<QLabel*>(QStringLiteral("cardSub"));
+    CHECK(stor_sub != nullptr);
+    CHECK(stor_sub->text() == QStringLiteral("KERNEL MOUNT TABLE"));
+    auto* mount_table =
+        storage_page_w->findChild<QTableWidget*>(QStringLiteral("mountTable"));
+    CHECK(mount_table != nullptr);
+    CHECK(mount_table->columnCount() == 8);
+    const std::array kHeaders = {
+        QStringLiteral("DEVICE"), QStringLiteral("MOUNT POINT"),
+        QStringLiteral("TYPE"),   QStringLiteral("SIZE"),
+        QStringLiteral("USED"),   QStringLiteral("USE%"),
+        QStringLiteral("READ"),   QStringLiteral("WRITE"),
+    };
+    for (int c = 0; c < 8; ++c) {
+      CHECK(mount_table->horizontalHeaderItem(c)->text() ==
+            kHeaders[static_cast<std::size_t>(c)]);
+    }
+    CHECK(mount_table->rowCount() >= 1);
+    const auto kDiskCounters = tauriel::StorageMonitor::ListDiskCounters();
+    bool root_seen = false;
+    for (int r = 0; r < mount_table->rowCount(); ++r) {
+      const QString kMount = mount_table->item(r, 1)->text();
+      CHECK(!kMount.startsWith(QStringLiteral("/proc")));
+      CHECK(!kMount.startsWith(QStringLiteral("/sys")));
+      const QString kDevice = mount_table->item(r, 0)->text();
+      const std::string kDevicePath = kDevice.toStdString();
+      std::error_code kCanonicalError;
+      const std::filesystem::path kReal =
+          std::filesystem::canonical(kDevicePath, kCanonicalError);
+      const std::string kName =
+          std::filesystem::path(kCanonicalError ? kDevicePath : kReal.string())
+              .filename()
+              .string();
+      const bool kHasCounters = kDiskCounters.contains(kName);
+      for (int c = 6; c < 8; ++c) {
+        const QString kRate = mount_table->item(r, c)->text();
+        CHECK(kRate == QStringLiteral("n/a") ||
+              kRate.endsWith(QStringLiteral("/s")));
+        CHECK(kRate.endsWith(QStringLiteral("/s")) == kHasCounters);
+      }
+      if (kMount == QStringLiteral("/")) {
+        root_seen = true;
+        CHECK(!mount_table->item(r, 2)->text().isEmpty());  // type
+        CHECK(!mount_table->item(r, 3)->text().isEmpty());  // size
+        CHECK(mount_table->item(r, 5)->text().endsWith(QStringLiteral("%")));
+      }
+    }
+    CHECK(root_seen);
+
+    // Large-directory card: idle until asked, then scans off the GUI
+    // thread and fills top subdirectories with recursive bytes/files.
+    auto* dir_path =
+        storage_page_w->findChild<QLineEdit*>(QStringLiteral("dirScanPath"));
+    CHECK(dir_path != nullptr);
+    CHECK(!dir_path->text().isEmpty());
+    auto* dir_scan = storage_page_w->findChild<QPushButton*>(
+        QStringLiteral("dirScanButton"));
+    CHECK(dir_scan != nullptr);
+    CHECK(dir_scan->text() == QStringLiteral("SCAN"));
+    auto* dir_cancel = storage_page_w->findChild<QPushButton*>(
+        QStringLiteral("dirCancelButton"));
+    CHECK(dir_cancel != nullptr);
+    CHECK(dir_cancel->text() == QStringLiteral("CANCEL"));
+    CHECK(!dir_cancel->isEnabled());
+    auto* dir_status =
+        storage_page_w->findChild<QLabel*>(QStringLiteral("dirScanStatus"));
+    CHECK(dir_status != nullptr);
+    auto* dir_table =
+        storage_page_w->findChild<QTableWidget*>(QStringLiteral("dirTable"));
+    CHECK(dir_table != nullptr);
+    CHECK(dir_table->columnCount() == 3);
+    CHECK(dir_table->horizontalHeaderItem(0)->text() ==
+          QStringLiteral("DIRECTORY"));
+    CHECK(dir_table->horizontalHeaderItem(1)->text() == QStringLiteral("SIZE"));
+    CHECK(dir_table->horizontalHeaderItem(2)->text() ==
+          QStringLiteral("FILES"));
+    CHECK(dir_table->rowCount() == 0);  // no automatic scan on paint/refresh
+    CHECK(dir_table->isVisible());
+    CHECK(dir_table->geometry().bottom() <=
+          dir_table->parentWidget()->height());
+
+    // Path autocompletion suggests matching subdirectories (only dirs),
+    // case-insensitively, with a trailing slash to keep drilling down.
+    auto* dir_completer = dir_path->completer();
+    CHECK(dir_completer != nullptr);
+    const auto kWaitCompletions = [&]() {
+      for (int i = 0; i < 30; ++i) {
+        QCoreApplication::processEvents();
+        QThread::msleep(10);
+      }
+    };
+    const QString kAlphaPrefix =
+        QString::fromStdString((kScanRoot / "al").string());
+    dir_path->setText(kAlphaPrefix);
+    dir_path->textEdited(kAlphaPrefix);
+    kWaitCompletions();
+    CHECK(dir_completer->completionCount() == 1);
+    CHECK(dir_completer->currentCompletion() ==
+          QString::fromStdString((kScanRoot / "alpha").string()) +
+              QStringLiteral("/"));
+
+    const QString kUpperAlphaPrefix =
+        QString::fromStdString(kScanRoot.string()) + "/AL";
+    dir_path->setText(kUpperAlphaPrefix);
+    dir_path->textEdited(kUpperAlphaPrefix);
+    kWaitCompletions();
+    CHECK(dir_completer->completionCount() == 1);
+    CHECK(
+        dir_completer->currentCompletion().endsWith(QStringLiteral("/alpha/")));
+
+    const QString kRootPrefix =
+        QString::fromStdString(kScanRoot.string()) + "/";
+    dir_path->setText(kRootPrefix);
+    dir_path->textEdited(kRootPrefix);
+    kWaitCompletions();
+    CHECK(dir_completer->completionCount() == 2);
+
+    const QString kFilePrefix =
+        QString::fromStdString((kScanRoot / "root").string());
+    dir_path->setText(kFilePrefix);
+    dir_path->textEdited(kFilePrefix);
+    kWaitCompletions();
+    CHECK(dir_completer->completionCount() == 0);
+
+    dir_path->setText(QString::fromStdString(kScanRoot.string()));
+    dir_scan->click();
+    CHECK(!dir_scan->isEnabled());
+    CHECK(dir_cancel->isEnabled());
+    for (int i = 0; i < 300 && !dir_scan->isEnabled(); ++i) {
+      QCoreApplication::processEvents();
+      QThread::msleep(10);
+    }
+    CHECK(dir_scan->isEnabled());
+    CHECK(!dir_cancel->isEnabled());
+    CHECK(dir_table->rowCount() == 2);
+    CHECK(dir_table->item(0, 0)->text() ==
+          QString::fromStdString((kScanRoot / "alpha").string()));
+    CHECK(dir_table->item(1, 0)->text() ==
+          QString::fromStdString((kScanRoot / "beta").string()));
+    CHECK(dir_table->item(0, 2)->text() == QStringLiteral("2"));
+    CHECK(dir_table->item(1, 2)->text() == QStringLiteral("1"));
+    CHECK(!dir_table->item(0, 1)->text().isEmpty());
+    CHECK(dir_status->text().contains(QStringLiteral("2 directories")));
+    CHECK(dir_status->text().contains(QStringLiteral("4 files")));
+    CHECK(dir_status->text().contains(QStringLiteral("0 skipped")));
+
+    // Disk info card: bento tile card beside the directories card under
+    // the full-width mount card, with drive metadata plus hwmon temps.
+    auto* temp_grid =
+        storage_page_w->findChild<QWidget*>(QStringLiteral("diskTempGrid"));
+    CHECK(temp_grid != nullptr);
+    CHECK(temp_grid->isVisible());
+    auto* temp_card_widget = temp_grid->parentWidget();
+    CHECK(temp_card_widget != nullptr);
+    auto* temp_title =
+        temp_card_widget->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(temp_title != nullptr);
+    CHECK(temp_title->text() == QStringLiteral("DISK INFO"));
+    auto* temp_sub =
+        temp_card_widget->findChild<QLabel*>(QStringLiteral("cardSub"));
+    CHECK(temp_sub != nullptr);
+    CHECK(temp_sub->text() == QStringLiteral("SYSFS DRIVE DETAILS"));
+    auto* mount_card_widget = mount_table->parentWidget();
+    CHECK(mount_card_widget != nullptr);
+    CHECK(mount_card_widget->geometry().bottom() <
+          temp_card_widget->geometry().top());
+    auto* dir_card_widget = dir_table->parentWidget();
+    CHECK(dir_card_widget != nullptr);
+    CHECK(dir_card_widget->geometry().top() ==
+          temp_card_widget->geometry().top());
+    CHECK(dir_card_widget->geometry().right() <
+          temp_card_widget->geometry().left());
+    CHECK(temp_card_widget->geometry().right() <= storage_page_w->width());
+    CHECK(temp_card_widget->geometry().bottom() <= storage_page_w->height());
+    auto* info_block =
+        storage_page_w->findChild<QWidget*>(QStringLiteral("diskInfoBlock"));
+    CHECK(info_block != nullptr);
+    CHECK(info_block->isVisible());
+    CHECK(info_block->geometry().bottom() <= temp_card_widget->height());
+    auto* disk_combo =
+        storage_page_w->findChild<QComboBox*>(QStringLiteral("diskCombo"));
+    CHECK(disk_combo != nullptr);
+    const std::vector<std::string> kWholeDisks =
+        tauriel::DiskInfoReader::ListWholeDisks();
+    CHECK(disk_combo->count() == static_cast<int>(kWholeDisks.size()));
+    CHECK(disk_combo->isVisible() == (kWholeDisks.size() > 1));
+    if (!kWholeDisks.empty()) {
+      CHECK(disk_combo->currentText() ==
+            QString::fromStdString(kWholeDisks.front()));
+    }
+    {
+      std::vector<std::string> kChoices = {"tauriel-a", "tauriel-b"};
+      if (!kWholeDisks.empty()) {
+        kChoices = {kWholeDisks.front(), "tauriel-missing"};
+      }
+      tauriel::StoragePage combo_page(nullptr, kChoices);
+      combo_page.resize(420, 600);
+      combo_page.show();
+      QApplication::processEvents();
+      auto* combo =
+          combo_page.findChild<QComboBox*>(QStringLiteral("diskCombo"));
+      CHECK(combo != nullptr);
+      CHECK(combo->isVisible());
+      CHECK(combo->count() == 2);
+      CHECK(combo->currentText() == QString::fromStdString(kChoices.front()));
+      auto* combo_info =
+          combo_page.findChild<QWidget*>(QStringLiteral("diskInfoBlock"));
+      CHECK(combo_info != nullptr);
+      const auto kDriverText = [combo_info]() -> QString {
+        auto* label =
+            combo_info->findChild<QLabel*>(QStringLiteral("diskInfoDriver"));
+        return label == nullptr ? QString() : label->text();
+      };
+      const tauriel::DiskInfo kFirstInfo =
+          kWholeDisks.empty()
+              ? tauriel::DiskInfo()
+              : tauriel::DiskInfoReader::GetDiskInfo(kWholeDisks.front());
+      const QString kFirstDriver =
+          kFirstInfo.driver.empty()
+              ? QStringLiteral("n/a")
+              : QString::fromStdString(kFirstInfo.driver).toUpper();
+      CHECK(kDriverText() == kFirstDriver);
+      combo->setCurrentIndex(1);
+      QApplication::processEvents();
+      CHECK(combo->currentText() == QStringLiteral("tauriel-missing") ||
+            combo->currentText() == QStringLiteral("tauriel-b"));
+      CHECK(kDriverText() == QStringLiteral("n/a"));
+      auto* health_value =
+          combo_page.findChild<QLabel*>(QStringLiteral("diskHealthValue"));
+      CHECK(health_value != nullptr);
+      CHECK(health_value->text() == QStringLiteral("n/a"));
+      auto* health_label =
+          combo_page.findChild<QLabel*>(QStringLiteral("diskHealthLabel"));
+      CHECK(health_label != nullptr);
+      CHECK(health_label->text() == QStringLiteral("NOT AVAILABLE"));
+      combo->setCurrentIndex(0);
+      QApplication::processEvents();
+      CHECK(kDriverText() == kFirstDriver);
+
+      tauriel::StoragePage single_page(nullptr, {"tauriel-single"});
+      single_page.resize(420, 600);
+      single_page.show();
+      QApplication::processEvents();
+      auto* single_combo =
+          single_page.findChild<QComboBox*>(QStringLiteral("diskCombo"));
+      CHECK(single_combo != nullptr);
+      CHECK(single_combo->count() == 1);
+      CHECK(!single_combo->isVisible());
+    }
+    const tauriel::DiskInfo kDisk = tauriel::DiskInfoReader::GetDiskInfo();
+    struct InfoField {
+      const char* object;
+      const std::string* value;
+    };
+    const std::array kInfoFields = {
+        InfoField{"diskInfoDriver", &kDisk.driver},
+        InfoField{"diskInfoSerial", &kDisk.serial},
+        InfoField{"diskInfoFirmware", &kDisk.firmware},
+        InfoField{"diskInfoStandard", &kDisk.standard},
+        InfoField{"diskInfoFeatures", &kDisk.features},
+        InfoField{"diskInfoNand", &kDisk.nand_type},
+    };
+    for (const InfoField& field : kInfoFields) {
+      auto* label =
+          info_block->findChild<QLabel*>(QString::fromLatin1(field.object));
+      CHECK(label != nullptr);
+      const QString kExpected =
+          field.value->empty() ? QStringLiteral("n/a")
+                               : QString::fromStdString(*field.value).toUpper();
+      CHECK(label->text() == kExpected);
+    }
+    auto* wear_label =
+        info_block->findChild<QLabel*>(QStringLiteral("diskInfoWear"));
+    CHECK(wear_label != nullptr);
+    const tauriel::DiskHealth kInfoHealth =
+        tauriel::DiskHealthReader::GetDiskHealth();
+    if (kInfoHealth.available && kInfoHealth.wear_available) {
+      CHECK(wear_label->text() ==
+            QStringLiteral("%1% USED").arg(kInfoHealth.percent_used));
+    } else {
+      CHECK(wear_label->text() == QStringLiteral("n/a"));
+    }
+    auto* crc_label =
+        info_block->findChild<QLabel*>(QStringLiteral("diskInfoCrc"));
+    CHECK(crc_label != nullptr);
+    if (kInfoHealth.available && kInfoHealth.crc_available) {
+      CHECK(crc_label->text() == QString::number(kInfoHealth.crc_errors));
+    } else {
+      CHECK(crc_label->text() == QStringLiteral("n/a"));
+    }
+    const auto kTemps = tauriel::SensorReader::GetDiskTemperatures();
+    const auto kTiles =
+        temp_grid->findChildren<QWidget*>(QStringLiteral("diskTempTile"));
+    if (kTemps.empty()) {
+      CHECK(kTiles.size() == 1);
+      auto* value =
+          kTiles[0]->findChild<QLabel*>(QStringLiteral("diskTempValue"));
+      CHECK(value != nullptr);
+      CHECK(value->text() == QStringLiteral("n/a"));
+      auto* label =
+          kTiles[0]->findChild<QLabel*>(QStringLiteral("diskTempLabel"));
+      CHECK(label != nullptr);
+      CHECK(label->text() == QStringLiteral("NOT SUPPORTED"));
+    } else {
+      CHECK(kTiles.size() == static_cast<qsizetype>(kTemps.size()));
+      for (QWidget* tile : kTiles) {
+        auto* device =
+            tile->findChild<QLabel*>(QStringLiteral("diskTempDevice"));
+        CHECK(device != nullptr);
+        CHECK(!device->text().isEmpty());
+        auto* value = tile->findChild<QLabel*>(QStringLiteral("diskTempValue"));
+        CHECK(value != nullptr);
+        CHECK(value->text().endsWith(QStringLiteral("°C")));
+        auto* label = tile->findChild<QLabel*>(QStringLiteral("diskTempLabel"));
+        CHECK(label != nullptr);
+        CHECK(!label->text().isEmpty());
+      }
+    }
+    auto* health_tile =
+        temp_grid->findChild<QWidget*>(QStringLiteral("diskHealthTile"));
+    CHECK(health_tile != nullptr);
+    CHECK(health_tile->isVisible());
+    auto* health_title =
+        health_tile->findChild<QLabel*>(QStringLiteral("diskHealthTitle"));
+    CHECK(health_title != nullptr);
+    CHECK(health_title->text() == QStringLiteral("HEALTH"));
+    auto* health_value =
+        health_tile->findChild<QLabel*>(QStringLiteral("diskHealthValue"));
+    CHECK(health_value != nullptr);
+    auto* health_label =
+        health_tile->findChild<QLabel*>(QStringLiteral("diskHealthLabel"));
+    CHECK(health_label != nullptr);
+    CHECK(!health_label->text().isEmpty());
+    const tauriel::DiskHealth kHealth =
+        tauriel::DiskHealthReader::GetDiskHealth();
+    if (!kHealth.available) {
+      CHECK(health_value->text() == QStringLiteral("n/a"));
+      CHECK(health_label->text() == QStringLiteral("NOT AVAILABLE"));
+    } else {
+      CHECK(health_value->text() == QString::fromStdString(kHealth.status));
+      CHECK(health_label->text() ==
+            tauriel::StoragePage::HealthDetail(kHealth));
+    }
+    tauriel::DiskHealth ata_health;
+    ata_health.available = true;
+    ata_health.kind = "ata";
+    ata_health.status = "GOOD";
+    CHECK(tauriel::StoragePage::HealthDetail(ata_health) ==
+          QStringLiteral("SMART"));
+    tauriel::DiskHealth ata_wear_health = ata_health;
+    ata_wear_health.wear_available = true;
+    ata_wear_health.percent_used = 8;
+    CHECK(tauriel::StoragePage::HealthDetail(ata_wear_health) ==
+          QStringLiteral("92% LEFT"));
+    tauriel::DiskHealth nvme_health;
+    nvme_health.available = true;
+    nvme_health.kind = "nvme";
+    nvme_health.status = "GOOD";
+    nvme_health.percent_used = 8;
+    CHECK(tauriel::StoragePage::HealthDetail(nvme_health) ==
+          QStringLiteral("92% LEFT"));
+    tauriel::DiskHealth absent_health;
+    CHECK(tauriel::StoragePage::HealthDetail(absent_health) ==
+          QStringLiteral("NOT AVAILABLE"));
+    if (argc > 3) {
+      dash->grab().save(QStringLiteral("/tmp/opencode/page-storage.png"));
+    }
+  }
+
+  // Settings section: fourth nav entry, complete at the compact floor.
+  QPushButton* settings_btn = nullptr;
+  for (QPushButton* b : dash->findChildren<QPushButton*>()) {
+    if (b->text() == QStringLiteral("SETTINGS")) {
+      settings_btn = b;
+    }
+  }
+  CHECK(settings_btn != nullptr);
+  settings_btn->click();
+  CHECK(stack->currentIndex() == 3);
+  CHECK(settings_btn->objectName() == QStringLiteral("navOn"));
+  CHECK(nav_dash->objectName() == QStringLiteral("navOff"));
+  CHECK(settings_btn->width() >= settings_btn->sizeHint().width());
+  auto* meta_label = dash->findChild<QLabel*>(QStringLiteral("meta"));
+  CHECK(meta_label != nullptr);
+  CHECK(settings_btn->geometry().right() <= meta_label->geometry().left());
+
+  auto* lang_combo = dash->findChild<QComboBox*>(QStringLiteral("langCombo"));
+  CHECK(lang_combo != nullptr);
+  CHECK(lang_combo->count() == 6);
+  CHECK(lang_combo->currentIndex() == 0);  // fresh config, default en
+  auto* settings_page_w =
+      dash->findChild<QWidget*>(QStringLiteral("settingsPage"));
+  CHECK(settings_page_w != nullptr);
+  CHECK(settings_page_w->findChild<QComboBox*>(QStringLiteral("diskCombo")) ==
+        nullptr);
+  CHECK(
+      settings_page_w->findChildren<QWidget*>(QStringLiteral("card")).size() ==
+      2);  // appearance + about, no storage card
+  auto* appearance_title =
+      settings_page_w->findChild<QLabel*>(QStringLiteral("cardTitle"));
+  CHECK(appearance_title != nullptr);
+  CHECK(appearance_title->text() == QStringLiteral("APPEARANCE"));
+
+  // Every language: nav + first dashboard card title must follow. Page
+  // children are replaced by the language-switch rebuild, so find fresh.
+  struct LangSample {
+    int index;
+    const char* nav;
+    const char* dash_card;
+    const char* apps_card;
+    const char* filter;
+    const char* apps_sub;
+    const char* nav_storage;
+    const char* storage_card;
+    const char* dirs_card;
+    const char* temp_card;
+  };
+  const std::array kLangSamples = {
+      LangSample{1, "PENGATURAN", "AKTIVITAS SISTEM", "PAKET TERPASANG",
+                 "FILTER PAKET…", "TIDAK ADA DATA PAKET", "PENYIMPANAN",
+                 "SEMUA SISTEM BERKAS TERPASANG", "DIREKTORI TERBESAR",
+                 "INFO DISK"},
+      LangSample{
+          4, "INSTELLINGEN", "SYSTEEMACTIVITEIT", "GEÏNSTALLEERDE PAKKETTEN",
+          "PAKKETTEN FILTEREN…", "GEEN PAKKETDATA", "OPSLAG",
+          "ALLE AANGEKOPPELDE BESTANDSSYSTEMEN", "GROOTSTE MAPS", "SCHIJFINFO"},
+      LangSample{5, "CONFIGURACIÓN", "ACTIVIDAD DEL SISTEMA",
+                 "PAQUETES INSTALADOS", "FILTRAR PAQUETES…",
+                 "SIN DATOS DE PAQUETES", "ALMACENAMIENTO",
+                 "TODOS LOS SISTEMAS DE ARCHIVOS MONTADOS",
+                 "DIRECTORIOS MÁS GRANDES", "INFO DEL DISCO"},
+      LangSample{3, "PARAMÈTRES", "ACTIVITÉ SYSTÈME", "PAQUETS INSTALLÉS",
+                 "FILTRER LES PAQUETS…", "AUCUNE DONNÉE DE PAQUET", "STOCKAGE",
+                 "TOUS LES SYSTÈMES DE FICHIERS MONTÉS", "PLUS GRANDS DOSSIERS",
+                 "INFOS DISQUE"},
+      LangSample{2, "الإعدادات", "نشاط النظام", "الحزم المثبتة", "تصفية الحزم…",
+                 "لا توجد بيانات حزم", "التخزين", "جميع أنظمة الملفات المثبتة",
+                 "أكبر المجلدات", "معلومات القرص"},
+  };
+  for (const LangSample& sample : kLangSamples) {
+    lang_combo->setCurrentIndex(sample.index);
+    CHECK(settings_btn->text() == QString::fromUtf8(sample.nav));
+    CHECK(storage_btn->text() == QString::fromUtf8(sample.nav_storage));
+    // Storage page: nav label and card title follow the language; the
+    // page itself is found fresh (Darkly reparents during nav animation).
+    auto* storage_page_l =
+        dash->findChild<QWidget*>(QStringLiteral("storagePage"));
+    CHECK(storage_page_l != nullptr);
+    auto* storage_title =
+        storage_page_l->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(storage_title != nullptr);
+    CHECK(storage_title->text() == QString::fromUtf8(sample.storage_card));
+    auto* dir_table_l =
+        storage_page_l->findChild<QTableWidget*>(QStringLiteral("dirTable"));
+    CHECK(dir_table_l != nullptr);
+    auto* dir_title = dir_table_l->parentWidget()->findChild<QLabel*>(
+        QStringLiteral("cardTitle"));
+    CHECK(dir_title != nullptr);
+    CHECK(dir_title->text() == QString::fromUtf8(sample.dirs_card));
+    auto* temp_grid_l =
+        storage_page_l->findChild<QWidget*>(QStringLiteral("diskTempGrid"));
+    CHECK(temp_grid_l != nullptr);
+    auto* temp_title_l = temp_grid_l->parentWidget()->findChild<QLabel*>(
+        QStringLiteral("cardTitle"));
+    CHECK(temp_title_l != nullptr);
+    CHECK(temp_title_l->text() == QString::fromUtf8(sample.temp_card));
+    // Scope to the page by objectName: the loaded Darkly style inserts a
+    // TransitionWidget into the stack and reparents pages during nav
+    // animations, so QObject child order is not stable (layout order is).
+    auto* dash_page_w =
+        dash->findChild<QWidget*>(QStringLiteral("dashboardPage"));
+    CHECK(dash_page_w != nullptr);
+    auto* dash_title =
+        dash_page_w->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(dash_title != nullptr);
+    CHECK(dash_title->text() == QString::fromUtf8(sample.dash_card));
+    // Apps page: installed card title (uppercased by MakeCard), filter
+    // placeholder (raw), and the empty-state subtitle (uppercased; the
+    // sandbox has no packages, so the "no package data" branch renders).
+    auto* apps_page_w = dash->findChild<QWidget*>(QStringLiteral("appsPage"));
+    CHECK(apps_page_w != nullptr);
+    auto* apps_title =
+        apps_page_w->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(apps_title != nullptr);
+    CHECK(apps_title->text() == QString::fromUtf8(sample.apps_card));
+    auto* pkg_filter =
+        apps_page_w->findChild<QLineEdit*>(QStringLiteral("pkgFilter"));
+    CHECK(pkg_filter != nullptr);
+    CHECK(pkg_filter->placeholderText() == QString::fromUtf8(sample.filter));
+    auto* apps_sub = apps_page_w->findChild<QLabel*>(QStringLiteral("cardSub"));
+    CHECK(apps_sub != nullptr);
+    CHECK(apps_sub->text() == QString::fromUtf8(sample.apps_sub));
+    if (sample.index == 5) {  // longest strings: header must still fit
+      dash->layout()->activate();
+      CHECK(settings_btn->geometry().right() <= meta_label->geometry().left());
+    }
+    if (sample.index == 3) {  // visual proof: dashboard fully in French
+      nav_dash->click();
+      CHECK(stack->currentIndex() == 0);
+      // meta_ is dynamic: force one Refresh tick so the screenshot shows
+      // it re-rendered in French, not the previous language's text.
+      auto* timer = dash->findChild<QTimer*>();
+      CHECK(timer != nullptr);
+      QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection);
+      CHECK(meta_label->text().contains(QStringLiteral("NOYAU")));
+      dash->grab().save(QStringLiteral("/tmp/opencode/page-dashboard-fr.png"));
+      storage_btn->click();
+      CHECK(stack->currentIndex() == 2);
+      dash->grab().save(QStringLiteral("/tmp/opencode/page-storage-fr.png"));
+      settings_btn->click();
+      CHECK(stack->currentIndex() == 3);
+    }
+  }
+  lang_combo->setCurrentIndex(0);
+  CHECK(settings_btn->text() == QStringLiteral("SETTINGS"));
+  {
+    auto* dash_page_w =
+        dash->findChild<QWidget*>(QStringLiteral("dashboardPage"));
+    CHECK(dash_page_w != nullptr);
+    auto* dash_title =
+        dash_page_w->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(dash_title != nullptr);
+    CHECK(dash_title->text() == QStringLiteral("SYSTEM ACTIVITY"));
+    auto* apps_page_w = dash->findChild<QWidget*>(QStringLiteral("appsPage"));
+    CHECK(apps_page_w != nullptr);
+    auto* apps_title =
+        apps_page_w->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    CHECK(apps_title != nullptr);
+    CHECK(apps_title->text() == QStringLiteral("INSTALLED PACKAGES"));
+    auto* pkg_filter =
+        apps_page_w->findChild<QLineEdit*>(QStringLiteral("pkgFilter"));
+    CHECK(pkg_filter != nullptr);
+    CHECK(pkg_filter->placeholderText() == QStringLiteral("FILTER PACKAGES…"));
+    auto* apps_sub = apps_page_w->findChild<QLabel*>(QStringLiteral("cardSub"));
+    CHECK(apps_sub != nullptr);
+    CHECK(apps_sub->text() == QStringLiteral("NO PACKAGE DATA"));
+  }
+
+  // Persistence: picking fr lands in QSettings, picking ar flips the
+  // whole app to RTL and retranslates, en restores both. The appearance
+  // card title is the settings retranslate sentinel.
+  lang_combo->setCurrentIndex(3);  // Français
+  CHECK(tauriel::AppSettings().value("language").toString() ==
+        QStringLiteral("fr"));
+  CHECK(appearance_title->text() == QStringLiteral("APPARENCE"));
+  lang_combo->setCurrentIndex(2);  // العربية
+  CHECK(QGuiApplication::layoutDirection() == Qt::RightToLeft);
+  CHECK(appearance_title->text() == QStringLiteral("المظهر"));
+  lang_combo->setCurrentIndex(0);  // English
+  CHECK(QGuiApplication::layoutDirection() == Qt::LeftToRight);
+  CHECK(appearance_title->text() == QStringLiteral("APPEARANCE"));
+  CHECK(tauriel::AppSettings().value("language").toString() ==
+        QStringLiteral("en"));
+
+  if (argc > 3) {
+    dash->grab().save(QStringLiteral("/tmp/opencode/page-settings.png"));
+  }
+
+  // Monitoring rule 1: with Settings visible the timer must route to the
+  // default branch (no sampling of either other page). No deterministic
+  // observable exists for "the other page refreshed", so this exercises
+  // the branch for crashes and state loss; the invariant itself is the
+  // explicit switch in Dashboard::Refresh (see Review Focus 5).
+  auto* timer = dash->findChild<QTimer*>();
+  CHECK(timer != nullptr);
+  QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection);
+  CHECK(stack->currentIndex() == 3);
+  CHECK(lang_combo->count() == 6);
+  nav_dash->click();  // back to the dashboard for any later grabs
+  CHECK(stack->currentIndex() == 0);
+  return 0;
+}

@@ -1,0 +1,64 @@
+#ifndef TAURIEL_APPLICATIONS_PACKAGE_MANAGER_HPP
+#define TAURIEL_APPLICATIONS_PACKAGE_MANAGER_HPP
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace tauriel {
+
+struct DistroInfo {
+  std::string id;
+  std::string id_like;
+  std::string pretty_name;
+  std::string package_tool;  // "pacman" | "dpkg" | "rpm" | ""
+};
+
+struct PackageInfo {
+  std::string name;
+  std::string version;
+};
+
+struct PackageDetail {
+  std::string name;
+  std::string version;
+  std::string description;
+  std::string architecture;
+  std::string installed_size;
+  std::string install_date;
+  std::string license;
+};
+
+class PackageManager {
+ public:
+  // Distro/package-manager detection: pure, no I/O.
+  static DistroInfo ParseOsRelease(const std::string& content);
+  static std::string_view SelectPackageManager(std::string_view id,
+                                               std::string_view id_like);
+  // Distro info from /etc/os-release with package_tool filled in.
+  static DistroInfo GetDistro();
+  // All installed packages via the distro's package tool; cached until an
+  // uninstall invalidates it, empty when the tool is unknown or the query
+  // fails.
+  static std::vector<PackageInfo> GetInstalledPackages();
+  // Detail for a single installed package: description, size, date, etc.
+  // Returns all-empty fields when the tool is unknown or the package is not
+  // found; never fabricates values.
+  static PackageDetail GetPackageDetail(const std::string& name);
+  // Pure tool -> command mapping ("pacman -Rns --noconfirm", ...), "" for
+  // an unknown tool.
+  static std::string_view UninstallCommandPrefix(std::string_view tool);
+  // The exact line UninstallPackage would run, pkexec included when not
+  // root; "" when the name is invalid or the tool unknown. The confirm box
+  // shows this so display and execution cannot drift apart.
+  static std::string UninstallCommandLine(const std::string& name);
+  // Uninstall via the distro's native CLI. "" = success, otherwise the
+  // command's output; the package cache is invalidated after any executed
+  // attempt since even a failed one may have changed disk. Never runs an
+  // unvalidated name through the shell.
+  static std::string UninstallPackage(const std::string& name);
+};
+
+}  // namespace tauriel
+
+#endif  // TAURIEL_APPLICATIONS_PACKAGE_MANAGER_HPP

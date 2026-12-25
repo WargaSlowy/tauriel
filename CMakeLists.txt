@@ -60,21 +60,50 @@ pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 find_package(GTest REQUIRED)
 
+set(TAURIEL_BACKEND_SOURCES
+  src/core/host_info.cpp
+  src/core/text_utils.cpp
+  src/hardware/disk_health.cpp
+  src/hardware/disk_info.cpp
+  src/hardware/sensors.cpp
+  src/monitoring/cpu/cpu_monitor.cpp
+  src/monitoring/gpu/gpu_monitor.cpp
+  src/monitoring/memory/memory_monitor.cpp
+  src/monitoring/network/network_monitor.cpp
+  src/monitoring/process/process_monitor.cpp
+  src/monitoring/storage/storage_monitor.cpp
+  src/applications/package_manager.cpp
+  src/applications/startup_manager.cpp
+)
+
+set(TAURIEL_UI_HEADERS
+  include/tauriel/ui/apps/apps_page.hpp
+  include/tauriel/ui/dashboard/chart.hpp
+  include/tauriel/ui/dashboard/dashboard.hpp
+  include/tauriel/ui/dashboard/dashboard_page.hpp
+  include/tauriel/ui/i18n/i18n_table.hpp
+  include/tauriel/ui/settings/config.hpp
+  include/tauriel/ui/settings/settings_page.hpp
+  include/tauriel/ui/storage/storage_page.hpp
+  include/tauriel/ui/widgets/card.hpp
+)
+
+set(TAURIEL_UI_SOURCES
+  src/ui/apps/apps_page.cpp
+  src/ui/dashboard/chart.cpp
+  src/ui/dashboard/dashboard.cpp
+  src/ui/dashboard/dashboard_page.cpp
+  src/ui/i18n/i18n_table.cpp
+  src/ui/settings/config.cpp
+  src/ui/settings/settings_page.cpp
+  src/ui/storage/storage_page.cpp
+)
+
 add_executable(tauriel
   src/main.cpp
-  src/dashboard/apps_page.cpp
-  src/dashboard/config.cpp
-  src/dashboard/i18n_table.cpp
-  src/dashboard/dashboard.cpp
-  src/dashboard/dashboard_page.cpp
-  src/dashboard/settings_page.cpp
-  src/dashboard/storage_page.cpp
-  src/dashboard/system_info.cpp
-  src/dashboard/chart.cpp
-  include/apps_page.hpp
-  include/dashboard_page.hpp
-  include/settings_page.hpp
-  include/storage_page.hpp
+  ${TAURIEL_BACKEND_SOURCES}
+  ${TAURIEL_UI_SOURCES}
+  ${TAURIEL_UI_HEADERS}
   resources/theme.qrc
 )
 
@@ -84,28 +113,36 @@ target_compile_definitions(tauriel PRIVATE
   TAURIEL_VERSION="${PROJECT_VERSION}")
 
 enable_testing()
-add_executable(system_info_test tests/system_info_test.cpp
-  src/dashboard/system_info.cpp
+set(TAURIEL_UNIT_TEST_SOURCES
+  tests/unit/applications/package_manager_test.cpp
+  tests/unit/applications/startup_manager_test.cpp
+  tests/unit/core/host_info_test.cpp
+  tests/unit/core/text_utils_test.cpp
+  tests/unit/hardware/disk_health_test.cpp
+  tests/unit/hardware/disk_info_test.cpp
+  tests/unit/hardware/sensors_test.cpp
+  tests/unit/monitoring/cpu/cpu_monitor_test.cpp
+  tests/unit/monitoring/gpu/gpu_monitor_test.cpp
+  tests/unit/monitoring/memory/memory_monitor_test.cpp
+  tests/unit/monitoring/network/network_monitor_test.cpp
+  tests/unit/monitoring/process/process_monitor_test.cpp
+  tests/unit/monitoring/storage/storage_monitor_test.cpp
+  tests/unit/test_helpers.hpp
 )
-target_include_directories(system_info_test PRIVATE include)
+
+add_executable(system_info_test
+  ${TAURIEL_UNIT_TEST_SOURCES}
+  ${TAURIEL_BACKEND_SOURCES}
+)
+target_include_directories(system_info_test PRIVATE include tests/unit)
 target_link_libraries(system_info_test PRIVATE GTest::gtest_main PkgConfig::SYSTEMD)
 add_test(NAME system_info_test COMMAND system_info_test)
 
 add_executable(dashboard_probe
-  tests/dashboard_probe.cpp
-  src/dashboard/apps_page.cpp
-  src/dashboard/config.cpp
-  src/dashboard/i18n_table.cpp
-  src/dashboard/dashboard.cpp
-  src/dashboard/dashboard_page.cpp
-  src/dashboard/settings_page.cpp
-  src/dashboard/storage_page.cpp
-  src/dashboard/chart.cpp
-  src/dashboard/system_info.cpp
-  include/apps_page.hpp
-  include/dashboard_page.hpp
-  include/settings_page.hpp
-  include/storage_page.hpp
+  tests/integration/dashboard_probe.cpp
+  ${TAURIEL_BACKEND_SOURCES}
+  ${TAURIEL_UI_SOURCES}
+  ${TAURIEL_UI_HEADERS}
   resources/theme.qrc
 )
 target_include_directories(dashboard_probe PRIVATE include)

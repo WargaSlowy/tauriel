@@ -92,7 +92,7 @@ convenience shortcuts.
   ```bash
   cmake -B build-clang -DCMAKE_CXX_COMPILER=clang++
   cmake --build build-clang -j$(nproc)
-  clang-tidy -p build-clang src/dashboard/dashboard.cpp src/dashboard/chart.cpp src/dashboard/system_info.cpp src/main.cpp
+  clang-tidy -p build-clang $(find src -name '*.cpp' | sort)
   ```
 
 - **Comments say why, not what.** Rule 2 applies, no TODO or hack comments.
