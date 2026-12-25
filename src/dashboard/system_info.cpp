@@ -2712,6 +2712,11 @@ std::int64_t StatusKb(const std::string& line) {
   return kb;
 }
 
+bool SystemInfo::IsResourceHeavy(const ProcessInfo& process) {
+  return process.cpu_percent >= kHeavyProcessCpuPercent ||
+         process.mem_percent >= kHeavyProcessMemPercent;
+}
+
 ProcessDetail SystemInfo::GetProcessDetail(int pid,
                                            const std::string& proc_root) {
   ProcessDetail detail;

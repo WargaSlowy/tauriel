@@ -1,7 +1,9 @@
 #include "apps_page.hpp"
 
 #include <QAbstractButton>
+#include <QBrush>
 #include <QCheckBox>
+#include <QColor>
 #include <QCoreApplication>
 #include <QDialog>
 #include <QGridLayout>
@@ -38,6 +40,16 @@ void ShowError(QWidget* parent, const std::string& message,
   // No icon: the amber Warning glyph would break the EB palette.
   box->setIcon(QMessageBox::NoIcon);
   box->show();
+}
+
+const QColor kHeavyProcessColor(QStringLiteral("#e57474"));
+
+QTableWidgetItem* ProcessItem(const QString& text, bool heavy) {
+  auto* item = new QTableWidgetItem(text);
+  if (heavy) {
+    item->setForeground(QBrush(kHeavyProcessColor));
+  }
+  return item;
 }
 
 // Snapshot index stored on a row's first item so sorting cannot associate
@@ -355,22 +367,26 @@ void AppsPage::Refresh() {
   proc_table_->setRowCount(static_cast<int>(kProcesses.size()));
   int row = 0;
   for (const auto& process : kProcesses) {
+    const bool kHeavy = SystemInfo::IsResourceHeavy(process);
     auto* pid_item = new QTableWidgetItem(QString::number(process.pid));
     pid_item->setData(Qt::DisplayRole, process.pid);  // numeric sort key
     // Sorting moves rows; keep the snapshot index on the row's own item so
     // double-click resolves the same process the row displays.
     pid_item->setData(Qt::UserRole, row);
+    if (kHeavy) {
+      pid_item->setForeground(QBrush(kHeavyProcessColor));
+    }
     proc_table_->setItem(row, 0, pid_item);
     proc_table_->setItem(
-        row, 1, new QTableWidgetItem(QString::fromStdString(process.user)));
+        row, 1, ProcessItem(QString::fromStdString(process.user), kHeavy));
     proc_table_->setItem(
         row, 2,
-        new QTableWidgetItem(QString::number(process.cpu_percent, 'f', 1)));
+        ProcessItem(QString::number(process.cpu_percent, 'f', 1), kHeavy));
     proc_table_->setItem(
         row, 3,
-        new QTableWidgetItem(QString::number(process.mem_percent, 'f', 1)));
+        ProcessItem(QString::number(process.mem_percent, 'f', 1), kHeavy));
     proc_table_->setItem(
-        row, 4, new QTableWidgetItem(QString::fromStdString(process.name)));
+        row, 4, ProcessItem(QString::fromStdString(process.name), kHeavy));
     ++row;
   }
   last_processes_ = kProcesses;
