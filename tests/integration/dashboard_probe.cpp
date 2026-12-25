@@ -17,14 +17,17 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QStringList>
 #include <QTableWidget>
 #include <QThread>
 #include <QTimer>
 #include <array>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -89,6 +92,96 @@ void InstallThemeAndFont(QApplication& app) {
   }
 }
 
+bool WriteBytes(const std::filesystem::path& path, int size, char value) {
+  QFile file(QString::fromStdString(path.string()));
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    return false;
+  }
+  return file.write(QByteArray(size, value)) == size;
+}
+
+bool SetFileAgeDays(const std::filesystem::path& path, int days) {
+  std::error_code ec;
+  std::filesystem::last_write_time(
+      path,
+      std::filesystem::file_time_type::clock::now() -
+          std::chrono::hours(24 * days),
+      ec);
+  return !ec;
+}
+
+bool CleanerLayoutFits(QWidget* page) {
+  if (page == nullptr) {
+    return false;
+  }
+  const QRect kPageRect(QPoint(0, 0), page->size());
+  for (const char* name :
+       {"cleanerTitle", "cleanerStatus", "cleanerScan", "cleanerCancel",
+        "cleanerReview", "cleanerSelectAll", "cleanerFilter", "cleanerTable",
+        "cleanerCustomPath", "cleanerMode", "cleanerAgeDays"}) {
+    auto* widget = page->findChild<QWidget*>(QString::fromLatin1(name));
+    if (widget == nullptr || !widget->isVisible()) {
+      return false;
+    }
+    const QRect kRect(widget->mapTo(page, QPoint(0, 0)), widget->size());
+    if (!kPageRect.contains(kRect)) {
+      return false;
+    }
+  }
+  for (const char* name : {"cleanerScan", "cleanerCancel", "cleanerReview"}) {
+    auto* button = page->findChild<QPushButton*>(QString::fromLatin1(name));
+    if (button == nullptr || !button->isVisible() ||
+        button->width() < button->sizeHint().width()) {
+      return false;
+    }
+  }
+  for (QLabel* label : page->findChildren<QLabel*>()) {
+    if (!label->isVisible() || label->wordWrap()) {
+      continue;
+    }
+    if (label->width() <
+        label->fontMetrics().horizontalAdvance(label->text())) {
+      return false;
+    }
+  }
+  const auto kCards = page->findChildren<QWidget*>(QStringLiteral("card"));
+  for (int i = 0; i < kCards.size(); ++i) {
+    QWidget* first = kCards.at(i);
+    if (!first->isVisible()) {
+      continue;
+    }
+    const QRect kFirst(first->mapTo(page, QPoint(0, 0)), first->size());
+    if (!kPageRect.contains(kFirst)) {
+      return false;
+    }
+    for (int j = i + 1; j < kCards.size(); ++j) {
+      QWidget* second = kCards.at(j);
+      if (!second->isVisible()) {
+        continue;
+      }
+      const QRect kSecond(second->mapTo(page, QPoint(0, 0)), second->size());
+      if (kFirst.intersects(kSecond)) {
+        return false;
+      }
+    }
+    const auto kChildren = first->findChildren<QWidget*>();
+    for (QWidget* a : kChildren) {
+      for (QWidget* b : kChildren) {
+        if (a == b || a->isAncestorOf(b) || b->isAncestorOf(a) ||
+            !a->isVisible() || !b->isVisible()) {
+          continue;
+        }
+        const QRect kRa(a->mapToGlobal(QPoint(0, 0)), a->size());
+        const QRect kRb(b->mapToGlobal(QPoint(0, 0)), b->size());
+        if (kRa.intersects(kRb)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -106,9 +199,18 @@ int main(int argc, char** argv) {
   const std::filesystem::path kRoot{tmp_template};
   const std::filesystem::path kConfigHome = kRoot / "config";
   const std::filesystem::path kConfigDirs = kRoot / "system";
+  const std::filesystem::path kCacheRoot = kRoot / "cache";
+  const std::filesystem::path kDataRoot = kRoot / "data";
+  const std::filesystem::path kStateRoot = kRoot / "state";
   std::filesystem::create_directories(kConfigHome, ec);
   CHECK(!ec);
   std::filesystem::create_directories(kConfigDirs, ec);
+  CHECK(!ec);
+  std::filesystem::create_directories(kCacheRoot, ec);
+  CHECK(!ec);
+  std::filesystem::create_directories(kDataRoot, ec);
+  CHECK(!ec);
+  std::filesystem::create_directories(kStateRoot, ec);
   CHECK(!ec);
   std::filesystem::copy(kFixtureDir / "autostart", kConfigHome / "autostart",
                         std::filesystem::copy_options::recursive, ec);
@@ -119,6 +221,9 @@ int main(int argc, char** argv) {
   CHECK(!ec);
   CHECK(setenv("XDG_CONFIG_HOME", kConfigHome.c_str(), 1) == 0);
   CHECK(setenv("XDG_CONFIG_DIRS", kConfigDirs.c_str(), 1) == 0);
+  CHECK(setenv("XDG_CACHE_HOME", kCacheRoot.c_str(), 1) == 0);
+  CHECK(setenv("XDG_DATA_HOME", kDataRoot.c_str(), 1) == 0);
+  CHECK(setenv("XDG_STATE_HOME", kStateRoot.c_str(), 1) == 0);
 
   // Directory scanner fixture: alpha is bigger than beta, root file only
   // counts toward totals, nested files aggregate into alpha.
@@ -152,6 +257,49 @@ int main(int argc, char** argv) {
   QApplication app(argc, argv);
   InstallThemeAndFont(app);
   CHECK(!app.styleSheet().isEmpty());  // theme must be loaded
+
+  // Cleaner fixtures are created after font/theme setup so any toolkit
+  // cache writes do not pollute the isolated cache root.
+  std::filesystem::remove_all(kCacheRoot, ec);
+  CHECK(!ec);
+  std::filesystem::create_directories(kCacheRoot, ec);
+  CHECK(!ec);
+  const std::filesystem::path kCacheItem = kCacheRoot / "app-cache";
+  std::filesystem::create_directories(kCacheItem / "nested", ec);
+  CHECK(!ec);
+  CHECK(WriteBytes(kCacheItem / "one.bin", 2048, 'a'));
+  CHECK(WriteBytes(kCacheItem / "nested" / "two.bin", 1024, 'b'));
+  const std::filesystem::path kTrashFiles = kDataRoot / "Trash" / "files";
+  const std::filesystem::path kTrashInfo = kDataRoot / "Trash" / "info";
+  std::filesystem::create_directories(kTrashFiles, ec);
+  CHECK(!ec);
+  std::filesystem::create_directories(kTrashInfo, ec);
+  CHECK(!ec);
+  const std::filesystem::path kTrashData = kTrashFiles / "old.bin";
+  CHECK(WriteBytes(kTrashData, 512, 't'));
+  {
+    QFile info(
+        QString::fromStdString((kTrashInfo / "old.bin.trashinfo").string()));
+    CHECK(info.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    CHECK(info.write("Path=/old.bin\n") > 0);
+    info.close();
+  }
+  const std::filesystem::path kDupesRoot = kRoot / "dupes";
+  std::filesystem::create_directories(kDupesRoot, ec);
+  CHECK(!ec);
+  for (const char* name : {"a.txt", "b.txt", "c.txt"}) {
+    CHECK(WriteBytes(kDupesRoot / name, 1024, 'D'));
+  }
+  CHECK(WriteBytes(kDupesRoot / "unique.txt", 700, 'U'));
+  const std::filesystem::path kOldRoot = kRoot / "old";
+  std::filesystem::create_directories(kOldRoot, ec);
+  CHECK(!ec);
+  const std::filesystem::path kOldStable = kOldRoot / "stable.bin";
+  const std::filesystem::path kOldChanged = kOldRoot / "changed.bin";
+  CHECK(WriteBytes(kOldStable, 2048, 'S'));
+  CHECK(WriteBytes(kOldChanged, 1024, 'C'));
+  CHECK(SetFileAgeDays(kOldStable, 100));
+  CHECK(SetFileAgeDays(kOldChanged, 100));
 
   QWidget* dash = tauriel::CreateDashboard();
   dash->show();
@@ -219,6 +367,12 @@ int main(int argc, char** argv) {
 
   auto* stack = dash->findChild<QStackedWidget*>();
   CHECK(stack != nullptr);
+  CHECK(stack->count() == 5);
+  CHECK(stack->widget(0)->objectName() == QStringLiteral("dashboardPage"));
+  CHECK(stack->widget(1)->objectName() == QStringLiteral("appsPage"));
+  CHECK(stack->widget(2)->objectName() == QStringLiteral("storagePage"));
+  CHECK(stack->widget(3)->objectName() == QStringLiteral("cleanerPage"));
+  CHECK(stack->widget(4)->objectName() == QStringLiteral("settingsPage"));
   const auto kDashSubs =
       stack->widget(0)->findChildren<QLabel*>(QStringLiteral("cardSub"));
   CHECK(!kDashSubs.isEmpty());
@@ -385,10 +539,38 @@ int main(int argc, char** argv) {
     dash->grab().save(QString::fromLocal8Bit(argv[1]));
   }
 
-  auto* nav_dash = dash->findChild<QPushButton*>(QStringLiteral("navOn"));
-  auto* nav_apps = dash->findChild<QPushButton*>(QStringLiteral("navOff"));
+  // Five nav buttons in visual order: Dashboard, Apps, Storage, Cleaner,
+  // Settings; labels come from the Dashboard translation context.
+  const std::array<const char*, 5> kNavLabels = {"DASHBOARD", "APPS", "STORAGE",
+                                                 "CLEANER", "SETTINGS"};
+  std::array<QPushButton*, 5> nav_buttons{};
+  int nav_count = 0;
+  for (QPushButton* button : dash->findChildren<QPushButton*>()) {
+    if (button->objectName() != QStringLiteral("navOn") &&
+        button->objectName() != QStringLiteral("navOff")) {
+      continue;
+    }
+    ++nav_count;
+    for (std::size_t i = 0; i < kNavLabels.size(); ++i) {
+      if (button->text() == QString::fromLatin1(kNavLabels[i])) {
+        nav_buttons[i] = button;
+      }
+    }
+  }
+  CHECK(nav_count == 5);
+  for (QPushButton* button : nav_buttons) {
+    CHECK(button != nullptr);
+  }
+  for (std::size_t i = 0; i + 1 < nav_buttons.size(); ++i) {
+    CHECK(nav_buttons[i]->mapTo(dash, QPoint(0, 0)).x() <
+          nav_buttons[i + 1]->mapTo(dash, QPoint(0, 0)).x());
+  }
+  auto* nav_dash = nav_buttons[0];
+  auto* nav_apps = nav_buttons[1];
+  auto* nav_cleaner = nav_buttons[3];
   CHECK(nav_dash != nullptr);
   CHECK(nav_apps != nullptr);
+  CHECK(nav_cleaner != nullptr);
   CHECK(dash->height() == 864);  // ctor default
   // Settled value is 1030 (fresh or after a round trip; the old 870/693
   // readings were mid-transition cache). Guards bloat vs the pre-split
@@ -836,6 +1018,14 @@ int main(int argc, char** argv) {
         QStringLiteral("ARCHITECTURE"));
   CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::Dashboard",
                               "STORAGE") == QStringLiteral("PENYIMPANAN"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::Dashboard",
+                              "CLEANER") == QStringLiteral("PEMBERSIH"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::CleanerPage",
+                              "SYSTEM CLEANER") ==
+        QStringLiteral("NETTOYEUR SYSTÈME"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::CleanerPage",
+                              "REVIEW & CLEAN") ==
+        QStringLiteral("TINJAU & BERSIHKAN"));
   CHECK(tauriel::i18n::Lookup(QStringLiteral("zz"), "tauriel::AppsPage",
                               "ARCHITECTURE")
             .isNull());
@@ -1323,7 +1513,457 @@ int main(int argc, char** argv) {
     }
   }
 
-  // Settings section: fourth nav entry, complete at the compact floor.
+  // Cleaner section: fifth page between Storage and Settings, user-only
+  // scan/review/cleanup flows, and layout at both compact and default sizes.
+  CHECK(nav_cleaner->text() == QStringLiteral("CLEANER"));
+  nav_cleaner->click();
+  CHECK(stack->currentIndex() == 3);
+  CHECK(nav_cleaner->objectName() == QStringLiteral("navOn"));
+  CHECK(nav_dash->objectName() == QStringLiteral("navOff"));
+  auto* cleaner_page_w =
+      dash->findChild<QWidget*>(QStringLiteral("cleanerPage"));
+  CHECK(cleaner_page_w != nullptr);
+  auto* cleaner_title =
+      cleaner_page_w->findChild<QLabel*>(QStringLiteral("cleanerTitle"));
+  CHECK(cleaner_title != nullptr);
+  CHECK(cleaner_title->text() == QStringLiteral("SYSTEM CLEANER"));
+  auto* cleaner_status =
+      cleaner_page_w->findChild<QLabel*>(QStringLiteral("cleanerStatus"));
+  CHECK(cleaner_status != nullptr);
+  CHECK(cleaner_status->text() == QStringLiteral("choose locations and scan"));
+  auto* cleaner_scan =
+      cleaner_page_w->findChild<QPushButton*>(QStringLiteral("cleanerScan"));
+  auto* cleaner_cancel =
+      cleaner_page_w->findChild<QPushButton*>(QStringLiteral("cleanerCancel"));
+  auto* cleaner_review_btn =
+      cleaner_page_w->findChild<QPushButton*>(QStringLiteral("cleanerReview"));
+  CHECK(cleaner_scan != nullptr);
+  CHECK(cleaner_cancel != nullptr);
+  CHECK(cleaner_review_btn != nullptr);
+  CHECK(cleaner_scan->text() == QStringLiteral("SCAN"));
+  CHECK(cleaner_cancel->text() == QStringLiteral("CANCEL"));
+  CHECK(cleaner_review_btn->text() == QStringLiteral("REVIEW & CLEAN"));
+  CHECK(cleaner_scan->isEnabled());
+  CHECK(!cleaner_cancel->isEnabled());
+  CHECK(!cleaner_review_btn->isEnabled());
+  auto* cleaner_table =
+      cleaner_page_w->findChild<QTableWidget*>(QStringLiteral("cleanerTable"));
+  CHECK(cleaner_table != nullptr);
+  CHECK(cleaner_table->columnCount() == 4);
+  CHECK(cleaner_table->horizontalHeaderItem(0)->text() ==
+        QStringLiteral("CATEGORY"));
+  CHECK(cleaner_table->horizontalHeaderItem(1)->text() ==
+        QStringLiteral("ITEM"));
+  CHECK(cleaner_table->horizontalHeaderItem(2)->text() ==
+        QStringLiteral("SIZE"));
+  CHECK(cleaner_table->horizontalHeaderItem(3)->text() ==
+        QStringLiteral("DETAIL"));
+  CHECK(cleaner_table->rowCount() == 0);  // no scan on construction
+  auto* cleaner_cache = cleaner_page_w->findChild<QCheckBox*>(
+      QStringLiteral("cleanerCacheCheck"));
+  auto* cleaner_trash = cleaner_page_w->findChild<QCheckBox*>(
+      QStringLiteral("cleanerTrashCheck"));
+  auto* cleaner_custom = cleaner_page_w->findChild<QCheckBox*>(
+      QStringLiteral("cleanerCustomCheck"));
+  CHECK(cleaner_cache != nullptr);
+  CHECK(cleaner_trash != nullptr);
+  CHECK(cleaner_custom != nullptr);
+  CHECK(cleaner_cache->text() == QStringLiteral("Application caches"));
+  CHECK(cleaner_trash->text() == QStringLiteral("Trash"));
+  CHECK(cleaner_custom->text() == QStringLiteral("Scan custom folder"));
+  CHECK(cleaner_cache->isChecked());
+  CHECK(cleaner_trash->isChecked());
+  CHECK(!cleaner_custom->isChecked());
+  auto* cleaner_path = cleaner_page_w->findChild<QLineEdit*>(
+      QStringLiteral("cleanerCustomPath"));
+  auto* cleaner_mode =
+      cleaner_page_w->findChild<QComboBox*>(QStringLiteral("cleanerMode"));
+  auto* cleaner_age =
+      cleaner_page_w->findChild<QSpinBox*>(QStringLiteral("cleanerAgeDays"));
+  CHECK(cleaner_path != nullptr);
+  CHECK(cleaner_mode != nullptr);
+  CHECK(cleaner_age != nullptr);
+  CHECK(cleaner_path->text().isEmpty());
+  CHECK(!cleaner_path->isEnabled());
+  CHECK(cleaner_mode->currentText() == QStringLiteral("DUPLICATES"));
+  CHECK(cleaner_mode->count() == 3);
+  CHECK(!cleaner_mode->isEnabled());
+  CHECK(cleaner_age->value() == 90);
+  CHECK(!cleaner_age->isEnabled());
+  auto* cleaner_select_all =
+      cleaner_page_w->findChild<QCheckBox*>(QStringLiteral("cleanerSelectAll"));
+  auto* cleaner_filter =
+      cleaner_page_w->findChild<QComboBox*>(QStringLiteral("cleanerFilter"));
+  CHECK(cleaner_select_all != nullptr);
+  CHECK(cleaner_filter != nullptr);
+  CHECK(cleaner_filter->count() == 6);
+  CHECK(cleaner_filter->currentText() == QStringLiteral("ALL"));
+  CHECK(!cleaner_filter->isEnabled());
+
+  const auto kWaitCleanerIdle = [cleaner_scan, cleaner_cancel]() {
+    for (int i = 0; i < 800; ++i) {
+      QCoreApplication::processEvents();
+      if (cleaner_scan->isEnabled() && !cleaner_cancel->isEnabled()) {
+        QCoreApplication::processEvents();
+        return true;
+      }
+      QThread::msleep(10);
+    }
+    return false;
+  };
+  const auto kFindCleanerRow = [cleaner_table](const std::string& path) {
+    const QString kPath = QString::fromStdString(path);
+    for (int row = 0; row < cleaner_table->rowCount(); ++row) {
+      if (cleaner_table->item(row, 1) != nullptr &&
+          cleaner_table->item(row, 1)->text() == kPath) {
+        return row;
+      }
+    }
+    return -1;
+  };
+
+  // Page must fit at the 900x720 compact floor and at the 1180x864 default.
+  QApplication::processEvents();
+  QApplication::processEvents();
+  CHECK(CleanerLayoutFits(cleaner_page_w));
+  dash->resize(1180, 864);
+  QApplication::processEvents();
+  QApplication::processEvents();
+  CHECK(CleanerLayoutFits(cleaner_page_w));
+  dash->resize(900, 720);
+  QApplication::processEvents();
+  QApplication::processEvents();
+
+  // Cache + trash fixture scan.
+  cleaner_scan->click();
+  CHECK(!cleaner_scan->isEnabled());
+  CHECK(cleaner_cancel->isEnabled());
+  CHECK(kWaitCleanerIdle());
+  CHECK(cleaner_scan->isEnabled());
+  CHECK(!cleaner_cancel->isEnabled());
+  CHECK(cleaner_table->rowCount() == 2);
+  const int kCacheRow = kFindCleanerRow(kCacheItem.string());
+  const int kTrashRow = kFindCleanerRow(kTrashData.string());
+  CHECK(kCacheRow >= 0);
+  CHECK(kTrashRow >= 0);
+  CHECK(cleaner_table->item(kCacheRow, 0)->text() == QStringLiteral("CACHE"));
+  CHECK(cleaner_table->item(kCacheRow, 2)->text() == QStringLiteral("3.0 K"));
+  CHECK(cleaner_table->item(kCacheRow, 3)->text() ==
+        QStringLiteral("dir · 2 files"));
+  CHECK(cleaner_table->item(kTrashRow, 0)->text() == QStringLiteral("TRASH"));
+  CHECK(cleaner_table->item(kTrashRow, 2)->text() == QStringLiteral("512 B"));
+  CHECK(cleaner_table->item(kTrashRow, 3)->text() == QStringLiteral("entry"));
+  for (int row = 0; row < cleaner_table->rowCount(); ++row) {
+    QTableWidgetItem* category = cleaner_table->item(row, 0);
+    CHECK(category != nullptr);
+    CHECK(category->flags().testFlag(Qt::ItemIsUserCheckable));
+    CHECK(category->checkState() == Qt::Checked);
+  }
+  CHECK(cleaner_select_all->checkState() == Qt::Checked);
+  CHECK(cleaner_review_btn->isEnabled());
+  CHECK(cleaner_status->text().contains(QStringLiteral("2 items")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("3.5 K found")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("2 selected")));
+  QApplication::processEvents();
+  CHECK(CleanerLayoutFits(cleaner_page_w));
+
+  // Review dialog: exact target count (one per cache child + trash entry),
+  // directory/target detail, and cancel leaves every target on disk.
+  cleaner_review_btn->click();
+  QApplication::processEvents();
+  auto* cleaner_review_dialog =
+      cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReview"));
+  CHECK(cleaner_review_dialog != nullptr);
+  CHECK(cleaner_review_dialog->isVisible());
+  auto* cleaner_review_confirm = cleaner_review_dialog->findChild<QPushButton*>(
+      QStringLiteral("cleanerReviewConfirm"));
+  auto* cleaner_review_cancel = cleaner_review_dialog->findChild<QPushButton*>(
+      QStringLiteral("cleanerReviewCancel"));
+  CHECK(cleaner_review_confirm != nullptr);
+  CHECK(cleaner_review_cancel != nullptr);
+  CHECK(cleaner_review_dialog->findChild<QScrollArea*>(
+            QStringLiteral("cleanerReviewScroll")) != nullptr);
+  CHECK(cleaner_review_confirm->text() ==
+        QStringLiteral("DELETE 2 TARGETS (3.5 K)"));
+  CHECK(cleaner_review_cancel->isDefault());
+  bool review_has_cache = false;
+  bool review_has_trash = false;
+  const auto kReviewTargets = cleaner_review_dialog->findChildren<QLabel*>(
+      QStringLiteral("cleanerReviewTarget"));
+  CHECK(kReviewTargets.size() == 2);
+  for (QLabel* target : kReviewTargets) {
+    if (target->text().contains(QString::fromStdString(kCacheItem.string()))) {
+      review_has_cache = target->text().contains(QStringLiteral("3.0 K")) &&
+                         target->text().contains(QStringLiteral("2 files"));
+    }
+    if (target->text().contains(QString::fromStdString(kTrashData.string()))) {
+      review_has_trash = target->text().contains(QStringLiteral("info:")) &&
+                         target->text().contains(QString::fromStdString(
+                             (kTrashInfo / "old.bin.trashinfo").string()));
+    }
+  }
+  CHECK(review_has_cache);
+  CHECK(review_has_trash);
+  cleaner_review_cancel->click();
+  CHECK(!cleaner_review_dialog->isVisible());
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReview")) ==
+        nullptr);
+  CHECK(std::filesystem::exists(kCacheItem));
+  CHECK(std::filesystem::exists(kTrashData));
+  CHECK(std::filesystem::exists(kTrashInfo / "old.bin.trashinfo"));
+  CHECK(cleaner_table->rowCount() == 2);
+
+  // Selection cleanup: unchecking trash leaves it untouched and narrows the
+  // review/confirm target count to the single cache directory.
+  CHECK(kTrashRow != kCacheRow);
+  cleaner_table->item(kTrashRow, 0)->setCheckState(Qt::Unchecked);
+  QApplication::processEvents();
+  CHECK(cleaner_select_all->checkState() == Qt::PartiallyChecked);
+  CHECK(cleaner_status->text().contains(QStringLiteral("1 selected (3.0 K)")));
+  cleaner_review_btn->click();
+  QApplication::processEvents();
+  cleaner_review_dialog =
+      cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReview"));
+  CHECK(cleaner_review_dialog != nullptr);
+  cleaner_review_confirm = cleaner_review_dialog->findChild<QPushButton*>(
+      QStringLiteral("cleanerReviewConfirm"));
+  CHECK(cleaner_review_confirm != nullptr);
+  CHECK(cleaner_review_confirm->text() ==
+        QStringLiteral("DELETE 1 TARGET (3.0 K)"));
+  const auto kOneTargets = cleaner_review_dialog->findChildren<QLabel*>(
+      QStringLiteral("cleanerReviewTarget"));
+  CHECK(kOneTargets.size() == 1);
+  CHECK(kOneTargets[0]->text().contains(
+      QString::fromStdString(kCacheItem.string())));
+  cleaner_review_confirm->click();
+  CHECK(!cleaner_scan->isEnabled());
+  CHECK(cleaner_cancel->isEnabled());
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(kWaitCleanerIdle());
+  CHECK(std::filesystem::exists(kCacheRoot));
+  CHECK(!std::filesystem::exists(kCacheItem));
+  CHECK(std::filesystem::exists(kTrashData));
+  CHECK(std::filesystem::exists(kTrashInfo / "old.bin.trashinfo"));
+  CHECK(cleaner_table->rowCount() == 0);  // processed rows cleared
+  CHECK(!cleaner_review_btn->isEnabled());
+  CHECK(cleaner_status->text().contains(QStringLiteral("freed 3.0 K")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("1 deleted")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("0 partial")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("0 skipped")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("0 failed")));
+  CHECK(cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReport")) ==
+        nullptr);
+  QApplication::processEvents();
+  CHECK(CleanerLayoutFits(cleaner_page_w));
+
+  const auto kReadCleanerLog = [&kStateRoot]() {
+    QFile file(QString::fromStdString(
+        (kStateRoot / "tauriel" / "cleaner.log").string()));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+      return QString();
+    }
+    return QString::fromUtf8(file.readAll());
+  };
+  {
+    const QString kLog = kReadCleanerLog();
+    CHECK(kLog.contains(QStringLiteral("application_cache")));
+    CHECK(kLog.contains(QString::fromStdString(kCacheItem.string())));
+    CHECK(kLog.contains(QStringLiteral("\tdeleted\t")));
+  }
+
+  // Duplicate keep-one flow in an explicit custom folder.
+  cleaner_cache->setChecked(false);
+  cleaner_trash->setChecked(false);
+  cleaner_custom->setChecked(true);
+  QApplication::processEvents();
+  CHECK(cleaner_path->isEnabled());
+  CHECK(cleaner_mode->isEnabled());
+  CHECK(!cleaner_age->isEnabled());
+  const QString kDupPrefix =
+      QString::fromStdString(kRoot.string()) + QStringLiteral("/du");
+  cleaner_path->setText(kDupPrefix);
+  cleaner_path->textEdited(kDupPrefix);
+  for (int i = 0; i < 40; ++i) {
+    QCoreApplication::processEvents();
+    QThread::msleep(10);
+  }
+  auto* cleaner_completer = cleaner_path->completer();
+  CHECK(cleaner_completer != nullptr);
+  CHECK(cleaner_completer->completionCount() >= 1);
+  CHECK(cleaner_completer->currentCompletion().endsWith(
+      QStringLiteral("/dupes/")));
+  cleaner_path->setText(QString::fromStdString(kDupesRoot.string()));
+  cleaner_scan->click();
+  CHECK(!cleaner_scan->isEnabled());
+  CHECK(cleaner_cancel->isEnabled());
+  CHECK(kWaitCleanerIdle());
+  CHECK(cleaner_table->rowCount() == 1);
+  CHECK(cleaner_table->item(0, 0)->text() == QStringLiteral("DUPES"));
+  CHECK(cleaner_table->item(0, 2)->text() == QStringLiteral("2.0 K"));
+  CHECK(cleaner_table->item(0, 3)->text() == QStringLiteral("3 copies"));
+  CHECK(cleaner_status->text().contains(QStringLiteral("1 items")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("2.0 K found")));
+  cleaner_review_btn->click();
+  QApplication::processEvents();
+  cleaner_review_dialog =
+      cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReview"));
+  CHECK(cleaner_review_dialog != nullptr);
+  cleaner_review_confirm = cleaner_review_dialog->findChild<QPushButton*>(
+      QStringLiteral("cleanerReviewConfirm"));
+  CHECK(cleaner_review_confirm != nullptr);
+  CHECK(cleaner_review_confirm->text() ==
+        QStringLiteral("DELETE 2 TARGETS (2.0 K)"));
+  auto* cleaner_review_group = cleaner_review_dialog->findChild<QLabel*>(
+      QStringLiteral("cleanerReviewGroup"));
+  CHECK(cleaner_review_group != nullptr);
+  CHECK(cleaner_review_group->text().contains(QStringLiteral("3 copies")));
+  CHECK(cleaner_review_group->text().contains(QStringLiteral("keep one")));
+  const auto kKeepRadios = cleaner_review_dialog->findChildren<QRadioButton*>(
+      QStringLiteral("cleanerKeepRadio"));
+  CHECK(kKeepRadios.size() == 3);
+  QRadioButton* keep_a = nullptr;
+  QRadioButton* keep_b = nullptr;
+  for (QRadioButton* radio : kKeepRadios) {
+    const QString kPath = radio->property("path").toString();
+    if (kPath.endsWith(QStringLiteral("/a.txt"))) {
+      keep_a = radio;
+    }
+    if (kPath.endsWith(QStringLiteral("/b.txt"))) {
+      keep_b = radio;
+    }
+  }
+  CHECK(keep_a != nullptr);
+  CHECK(keep_b != nullptr);
+  CHECK(keep_a->isChecked());  // lexical first is the default keep copy
+  CHECK(!keep_b->isChecked());
+  keep_b->click();
+  CHECK(keep_b->isChecked());
+  CHECK(!keep_a->isChecked());
+  cleaner_review_confirm->click();
+  CHECK(!cleaner_scan->isEnabled());
+  CHECK(cleaner_cancel->isEnabled());
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(kWaitCleanerIdle());
+  CHECK(!std::filesystem::exists(kDupesRoot / "a.txt"));
+  CHECK(std::filesystem::exists(kDupesRoot / "b.txt"));
+  CHECK(!std::filesystem::exists(kDupesRoot / "c.txt"));
+  CHECK(std::filesystem::exists(kDupesRoot / "unique.txt"));
+  CHECK(std::filesystem::exists(kDupesRoot));
+  CHECK(cleaner_table->rowCount() == 0);
+  CHECK(cleaner_status->text().contains(QStringLiteral("freed 2.0 K")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("2 deleted")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("0 skipped")));
+  CHECK(cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReport")) ==
+        nullptr);
+  {
+    const QString kLog = kReadCleanerLog();
+    CHECK(kLog.contains(QStringLiteral("duplicate_files")));
+    CHECK(
+        kLog.contains(QString::fromStdString((kDupesRoot / "a.txt").string())));
+    CHECK(
+        kLog.contains(QString::fromStdString((kDupesRoot / "c.txt").string())));
+    CHECK(!kLog.contains(
+        QString::fromStdString((kDupesRoot / "b.txt").string())));
+  }
+
+  // Changed old file after scan: cleanup skips that target, deletes the
+  // unchanged one, clears the stale rows, and opens the partial report.
+  cleaner_mode->setCurrentIndex(
+      cleaner_mode->findText(QStringLiteral("OLD FILES")));
+  cleaner_age->setValue(10);
+  cleaner_path->setText(QString::fromStdString(kOldRoot.string()));
+  QApplication::processEvents();
+  CHECK(cleaner_age->isEnabled());
+  cleaner_scan->click();
+  CHECK(!cleaner_scan->isEnabled());
+  CHECK(cleaner_cancel->isEnabled());
+  CHECK(kWaitCleanerIdle());
+  CHECK(cleaner_table->rowCount() == 2);
+  const int kStableRow = kFindCleanerRow(kOldStable.string());
+  const int kChangedRow = kFindCleanerRow(kOldChanged.string());
+  CHECK(kStableRow >= 0);
+  CHECK(kChangedRow >= 0);
+  CHECK(cleaner_table->item(kStableRow, 0)->text() ==
+        QStringLiteral("OLD FILES"));
+  CHECK(cleaner_table->item(kStableRow, 2)->text() == QStringLiteral("2.0 K"));
+  CHECK(cleaner_table->item(kStableRow, 3)
+            ->text()
+            .endsWith(QStringLiteral(" days")));
+  CHECK(cleaner_table->item(kChangedRow, 2)->text() == QStringLiteral("1.0 K"));
+  CHECK(WriteBytes(kOldChanged, 300, 'X'));
+  cleaner_review_btn->click();
+  QApplication::processEvents();
+  cleaner_review_dialog =
+      cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReview"));
+  CHECK(cleaner_review_dialog != nullptr);
+  cleaner_review_confirm = cleaner_review_dialog->findChild<QPushButton*>(
+      QStringLiteral("cleanerReviewConfirm"));
+  CHECK(cleaner_review_confirm != nullptr);
+  CHECK(cleaner_review_confirm->text() ==
+        QStringLiteral("DELETE 2 TARGETS (3.0 K)"));
+  cleaner_review_confirm->click();
+  CHECK(!cleaner_scan->isEnabled());
+  CHECK(cleaner_cancel->isEnabled());
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(kWaitCleanerIdle());
+  QApplication::processEvents();
+  auto* cleaner_report =
+      cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReport"));
+  CHECK(cleaner_report != nullptr);
+  CHECK(cleaner_report->isVisible());
+  auto* cleaner_report_summary = cleaner_report->findChild<QLabel*>(
+      QStringLiteral("cleanerReportSummary"));
+  CHECK(cleaner_report_summary != nullptr);
+  CHECK(cleaner_report_summary->text() ==
+        QStringLiteral("Some targets were not fully deleted."));
+  auto* cleaner_report_table = cleaner_report->findChild<QTableWidget*>(
+      QStringLiteral("cleanerReportTable"));
+  CHECK(cleaner_report_table != nullptr);
+  CHECK(cleaner_report_table->columnCount() == 4);
+  CHECK(cleaner_report_table->horizontalHeaderItem(0)->text() ==
+        QStringLiteral("TARGET"));
+  CHECK(cleaner_report_table->horizontalHeaderItem(1)->text() ==
+        QStringLiteral("OUTCOME"));
+  CHECK(cleaner_report_table->horizontalHeaderItem(2)->text() ==
+        QStringLiteral("FREED"));
+  CHECK(cleaner_report_table->horizontalHeaderItem(3)->text() ==
+        QStringLiteral("REASON"));
+  CHECK(cleaner_report_table->rowCount() == 1);
+  CHECK(cleaner_report_table->item(0, 0)->text() ==
+        QString::fromStdString(kOldChanged.string()));
+  CHECK(cleaner_report_table->item(0, 1)->text() == QStringLiteral("SKIPPED"));
+  CHECK(cleaner_report_table->item(0, 2)->text() == QStringLiteral("0 B"));
+  CHECK(cleaner_report_table->item(0, 3)->text().contains(
+      QStringLiteral("changed")));
+  CHECK(!std::filesystem::exists(kOldStable));
+  CHECK(std::filesystem::exists(kOldChanged));
+  CHECK(cleaner_table->rowCount() == 0);
+  CHECK(!cleaner_review_btn->isEnabled());
+  CHECK(cleaner_status->text().contains(QStringLiteral("freed 2.0 K")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("1 deleted")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("0 partial")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("1 skipped")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("0 failed")));
+  {
+    const QString kLog = kReadCleanerLog();
+    CHECK(kLog.contains(QStringLiteral("old_files")));
+    CHECK(kLog.contains(QString::fromStdString(kOldStable.string())));
+    CHECK(kLog.contains(QString::fromStdString(kOldChanged.string())));
+    CHECK(kLog.contains(QStringLiteral("\tskipped\t")));
+  }
+  auto* cleaner_report_close = cleaner_report->findChild<QPushButton*>(
+      QStringLiteral("cleanerReportClose"));
+  CHECK(cleaner_report_close != nullptr);
+  cleaner_report_close->click();
+  CHECK(!cleaner_report->isVisible());
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReport")) ==
+        nullptr);
+  dash->resize(900, 720);
+  QApplication::processEvents();
+
+  // Settings section: fifth nav entry, complete at the compact floor.
   QPushButton* settings_btn = nullptr;
   for (QPushButton* b : dash->findChildren<QPushButton*>()) {
     if (b->text() == QStringLiteral("SETTINGS")) {
@@ -1332,7 +1972,7 @@ int main(int argc, char** argv) {
   }
   CHECK(settings_btn != nullptr);
   settings_btn->click();
-  CHECK(stack->currentIndex() == 3);
+  CHECK(stack->currentIndex() == 4);
   CHECK(settings_btn->objectName() == QStringLiteral("navOn"));
   CHECK(nav_dash->objectName() == QStringLiteral("navOff"));
   CHECK(settings_btn->width() >= settings_btn->sizeHint().width());
@@ -1370,33 +2010,78 @@ int main(int argc, char** argv) {
     const char* storage_card;
     const char* dirs_card;
     const char* temp_card;
+    const char* nav_cleaner;
+    const char* cleaner_scan;
+    const char* cleaner_title;
+    const char* cleaner_found_card;
+    const char* cleaner_locations_card;
+    const char* cleaner_custom_card;
   };
   const std::array kLangSamples = {
       LangSample{1, "PENGATURAN", "AKTIVITAS SISTEM", "PAKET TERPASANG",
                  "FILTER PAKET…", "TIDAK ADA DATA PAKET", "PENYIMPANAN",
                  "SEMUA SISTEM BERKAS TERPASANG", "DIREKTORI TERBESAR",
-                 "INFO DISK"},
-      LangSample{
-          4, "INSTELLINGEN", "SYSTEEMACTIVITEIT", "GEÏNSTALLEERDE PAKKETTEN",
-          "PAKKETTEN FILTEREN…", "GEEN PAKKETDATA", "OPSLAG",
-          "ALLE AANGEKOPPELDE BESTANDSSYSTEMEN", "GROOTSTE MAPS", "SCHIJFINFO"},
+                 "INFO DISK", "PEMBERSIH", "PINDAI", "PEMBERSIH SISTEM",
+                 "ITEM DITEMUKAN", "LOKASI PENGGUNA", "FOLDER KHUSUS"},
+      LangSample{4, "INSTELLINGEN", "SYSTEEMACTIVITEIT",
+                 "GEÏNSTALLEERDE PAKKETTEN", "PAKKETTEN FILTEREN…",
+                 "GEEN PAKKETDATA", "OPSLAG",
+                 "ALLE AANGEKOPPELDE BESTANDSSYSTEMEN", "GROOTSTE MAPS",
+                 "SCHIJFINFO", "OPSCHONER", "SCANNEN", "SYSTEEMOPSCHONER",
+                 "GEVONDEN ITEMS", "GEBRUIKERSLOCATIES", "AANGEPASTE MAP"},
       LangSample{5, "CONFIGURACIÓN", "ACTIVIDAD DEL SISTEMA",
                  "PAQUETES INSTALADOS", "FILTRAR PAQUETES…",
                  "SIN DATOS DE PAQUETES", "ALMACENAMIENTO",
                  "TODOS LOS SISTEMAS DE ARCHIVOS MONTADOS",
-                 "DIRECTORIOS MÁS GRANDES", "INFO DEL DISCO"},
+                 "DIRECTORIOS MÁS GRANDES", "INFO DEL DISCO", "LIMPIADOR",
+                 "ANALIZAR", "LIMPIADOR DEL SISTEMA", "ELEMENTOS ENCONTRADOS",
+                 "UBICACIONES DEL USUARIO", "CARPETA PERSONALIZADA"},
       LangSample{3, "PARAMÈTRES", "ACTIVITÉ SYSTÈME", "PAQUETS INSTALLÉS",
                  "FILTRER LES PAQUETS…", "AUCUNE DONNÉE DE PAQUET", "STOCKAGE",
                  "TOUS LES SYSTÈMES DE FICHIERS MONTÉS", "PLUS GRANDS DOSSIERS",
-                 "INFOS DISQUE"},
+                 "INFOS DISQUE", "NETTOYEUR", "ANALYSER", "NETTOYEUR SYSTÈME",
+                 "ÉLÉMENTS TROUVÉS", "EMPLACEMENTS UTILISATEUR",
+                 "DOSSIER PERSONNALISÉ"},
       LangSample{2, "الإعدادات", "نشاط النظام", "الحزم المثبتة", "تصفية الحزم…",
                  "لا توجد بيانات حزم", "التخزين", "جميع أنظمة الملفات المثبتة",
-                 "أكبر المجلدات", "معلومات القرص"},
+                 "أكبر المجلدات", "معلومات القرص", "المنظف", "فحص",
+                 "منظف النظام", "العناصر التي تم العثور عليها",
+                 "مواقع المستخدم", "مجلد مخصص"},
   };
   for (const LangSample& sample : kLangSamples) {
     lang_combo->setCurrentIndex(sample.index);
     CHECK(settings_btn->text() == QString::fromUtf8(sample.nav));
     CHECK(storage_btn->text() == QString::fromUtf8(sample.nav_storage));
+    CHECK(nav_cleaner->text() == QString::fromUtf8(sample.nav_cleaner));
+    auto* cleaner_page_l =
+        dash->findChild<QWidget*>(QStringLiteral("cleanerPage"));
+    CHECK(cleaner_page_l != nullptr);
+    auto* cleaner_title_l =
+        cleaner_page_l->findChild<QLabel*>(QStringLiteral("cleanerTitle"));
+    CHECK(cleaner_title_l != nullptr);
+    CHECK(cleaner_title_l->text() == QString::fromUtf8(sample.cleaner_title));
+    auto* cleaner_scan_l =
+        cleaner_page_l->findChild<QPushButton*>(QStringLiteral("cleanerScan"));
+    CHECK(cleaner_scan_l != nullptr);
+    CHECK(cleaner_scan_l->text() == QString::fromUtf8(sample.cleaner_scan));
+    bool found_cleaner_found = false;
+    bool found_cleaner_locations = false;
+    bool found_cleaner_custom = false;
+    for (QLabel* title :
+         cleaner_page_l->findChildren<QLabel*>(QStringLiteral("cardTitle"))) {
+      if (title->text() == QString::fromUtf8(sample.cleaner_found_card)) {
+        found_cleaner_found = true;
+      }
+      if (title->text() == QString::fromUtf8(sample.cleaner_locations_card)) {
+        found_cleaner_locations = true;
+      }
+      if (title->text() == QString::fromUtf8(sample.cleaner_custom_card)) {
+        found_cleaner_custom = true;
+      }
+    }
+    CHECK(found_cleaner_found);
+    CHECK(found_cleaner_locations);
+    CHECK(found_cleaner_custom);
     // Storage page: nav label and card title follow the language; the
     // page itself is found fresh (Darkly reparents during nav animation).
     auto* storage_page_l =
@@ -1463,9 +2148,19 @@ int main(int argc, char** argv) {
       storage_btn->click();
       CHECK(stack->currentIndex() == 2);
       dash->grab().save(QStringLiteral("/tmp/opencode/page-storage-fr.png"));
-      settings_btn->click();
+      nav_cleaner->click();
       CHECK(stack->currentIndex() == 3);
+      settings_btn->click();
+      CHECK(stack->currentIndex() == 4);
     }
+    nav_cleaner->click();
+    CHECK(stack->currentIndex() == 3);
+    QApplication::processEvents();
+    dash->layout()->activate();
+    CHECK(CleanerLayoutFits(cleaner_page_l));
+    settings_btn->click();
+    CHECK(stack->currentIndex() == 4);
+    QApplication::processEvents();
   }
   lang_combo->setCurrentIndex(0);
   CHECK(settings_btn->text() == QStringLiteral("SETTINGS"));
@@ -1520,7 +2215,7 @@ int main(int argc, char** argv) {
   auto* timer = dash->findChild<QTimer*>();
   CHECK(timer != nullptr);
   QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection);
-  CHECK(stack->currentIndex() == 3);
+  CHECK(stack->currentIndex() == 4);
   CHECK(lang_combo->count() == 6);
   nav_dash->click();  // back to the dashboard for any later grabs
   CHECK(stack->currentIndex() == 0);

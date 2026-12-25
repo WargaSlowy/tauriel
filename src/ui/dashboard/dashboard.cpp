@@ -19,6 +19,7 @@
 
 #include "tauriel/core/host_info.hpp"
 #include "tauriel/ui/apps/apps_page.hpp"
+#include "tauriel/ui/cleaner/cleaner_page.hpp"
 #include "tauriel/ui/dashboard/dashboard_page.hpp"
 #include "tauriel/ui/settings/config.hpp"
 #include "tauriel/ui/settings/settings_page.hpp"
@@ -37,6 +38,8 @@ QString NavText(int index) {
       return QCoreApplication::translate("tauriel::Dashboard", "APPS");
     case 2:
       return QCoreApplication::translate("tauriel::Dashboard", "STORAGE");
+    case 3:
+      return QCoreApplication::translate("tauriel::Dashboard", "CLEANER");
     default:
       return QCoreApplication::translate("tauriel::Dashboard", "SETTINGS");
   }
@@ -89,6 +92,9 @@ class Dashboard : public QWidget {
 
     storage_page_ = new StoragePage;
     stack_->addWidget(storage_page_);
+
+    cleaner_page_ = new CleanerPage;
+    stack_->addWidget(cleaner_page_);
 
     settings_page_ = new SettingsPage;
     stack_->addWidget(settings_page_);
@@ -175,7 +181,7 @@ class Dashboard : public QWidget {
 
     auto* nav = new QHBoxLayout;
     nav->setSpacing(22);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
       auto* nav_button = new QPushButton(NavText(i));
       nav_button->setObjectName(i == 0 ? "navOn" : "navOff");
       nav_button->setCursor(Qt::PointingHandCursor);
@@ -217,13 +223,14 @@ class Dashboard : public QWidget {
     dash_page_->Retranslate();
     apps_page_->Retranslate();
     storage_page_->Retranslate();
+    cleaner_page_->Retranslate();
     too_small_->setText(tr("WINDOW TOO SMALL"));
   }
 
   void Refresh() {
     // Only the visible page samples. A hidden page would burn /proc scans
-    // and table rebuilds for pixels nobody sees. Settings samples nothing,
-    // hence the empty default branch.
+    // and table rebuilds for pixels nobody sees. Cleaner and Settings sample
+    // nothing, hence the empty default branch.
     switch (stack_->currentIndex()) {
       case 0:
         dash_page_->Refresh();
@@ -234,6 +241,7 @@ class Dashboard : public QWidget {
       case 2:
         storage_page_->Refresh();
         break;
+      case 3:
       default:
         break;
     }
@@ -253,6 +261,7 @@ class Dashboard : public QWidget {
   DashboardPage* dash_page_ = nullptr;
   AppsPage* apps_page_ = nullptr;
   StoragePage* storage_page_ = nullptr;
+  CleanerPage* cleaner_page_ = nullptr;
   SettingsPage* settings_page_ = nullptr;
   QList<QPushButton*> nav_buttons_;
 };

@@ -1577,6 +1577,18 @@ constexpr std::array
 constexpr std::array kTableExtra = {
     Entry{
         .context = "tauriel::Dashboard",
+        .source = "CLEANER",
+        .tr =
+            {
+                "PEMBERSIH",
+                "المنظف",
+                "NETTOYEUR",
+                "OPSCHONER",
+                "LIMPIADOR",
+            },
+    },
+    Entry{
+        .context = "tauriel::Dashboard",
         .source = "STORAGE",
         .tr =
             {
@@ -2113,6 +2125,894 @@ constexpr std::array kTableExtra = {
                 "TOTAL ENVOYÉ",
                 "TOTAAL VERZONDEN",
                 "TOTAL ENVIADO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "%1 copies",
+        .tr =
+            {
+                "%1 salinan",
+                "%1 نسخ",
+                "%1 copies",
+                "%1 kopieën",
+                "%1 copias",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "%1 copies · keep one · %2 reclaimable",
+        .tr =
+            {
+                "%1 salinan · simpan satu · %2 dapat diklaim",
+                "%1 نسخ · احتفظ بواحدة · %2 قابلة للاستعادة",
+                "%1 copies · en garder une · %2 récupérables",
+                "%1 kopieën · er één bewaren · %2 vrij te maken",
+                "%1 copias · conservar una · %2 recuperables",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "%1 days",
+        .tr =
+            {
+                "%1 hari",
+                "%1 أيام",
+                "%1 jours",
+                "%1 dagen",
+                "%1 días",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "%1 deleted",
+        .tr =
+            {
+                "%1 dihapus",
+                "تم حذف %1",
+                "%1 supprimés",
+                "%1 verwijderd",
+                "%1 eliminados",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "%1 failed",
+        .tr =
+            {
+                "%1 gagal",
+                "فشل %1",
+                "%1 échecs",
+                "%1 mislukt",
+                "%1 fallidos",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "%1 files",
+        .tr =
+            {
+                "%1 berkas",
+                "%1 ملفات",
+                "%1 fichiers",
+                "%1 bestanden",
+                "%1 archivos",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "%1 found",
+        .tr =
+            {
+                "%1 ditemukan",
+                "تم العثور على %1",
+                "%1 trouvés",
+                "%1 gevonden",
+                "%1 encontrados",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "%1 items",
+        .tr =
+            {
+                "%1 item",
+                "%1 عنصر",
+                "%1 éléments",
+                "%1 items",
+                "%1 elementos",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "%1 partial",
+        .tr =
+            {
+                "%1 sebagian",
+                "%1 جزئي",
+                "%1 partiels",
+                "%1 gedeeltelijk",
+                "%1 parciales",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "%1 selected (%2)",
+        .tr =
+            {
+                "%1 dipilih (%2)",
+                "تم تحديد %1 (%2)",
+                "%1 sélectionnés (%2)",
+                "%1 geselecteerd (%2)",
+                "%1 seleccionados (%2)",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "%1 skipped",
+        .tr =
+            {
+                "%1 dilewati",
+                "تم تخطي %1",
+                "%1 ignorés",
+                "%1 overgeslagen",
+                "%1 omitidos",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "ALL",
+        .tr =
+            {
+                "SEMUA",
+                "الكل",
+                "TOUS",
+                "ALLE",
+                "TODO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "Application caches",
+        .tr =
+            {
+                "Cache aplikasi",
+                "ذاكرة تخزين التطبيقات المؤقتة",
+                "Caches d’applications",
+                "Applicatiecaches",
+                "Cachés de aplicaciones",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "CACHE",
+        .tr =
+            {
+                "CACHE",
+                "التخزين المؤقت",
+                "CACHE",
+                "CACHE",
+                "CACHÉ",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "CANCEL",
+        .tr =
+            {
+                "BATAL",
+                "إلغاء",
+                "ANNULER",
+                "ANNULEREN",
+                "CANCELAR",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "CATEGORY",
+        .tr =
+            {
+                "KATEGORI",
+                "الفئة",
+                "CATÉGORIE",
+                "CATEGORIE",
+                "CATEGORÍA",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "CLEANUP REPORT",
+        .tr =
+            {
+                "LAPORAN PEMBERSIHAN",
+                "تقرير التنظيف",
+                "RAPPORT DE NETTOYAGE",
+                "OPSCHONINGSRAPPORT",
+                "INFORME DE LIMPIEZA",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "CLOSE",
+        .tr =
+            {
+                "TUTUP",
+                "إغلاق",
+                "FERMER",
+                "SLUITEN",
+                "CERRAR",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "CUSTOM FOLDER",
+        .tr =
+            {
+                "FOLDER KHUSUS",
+                "مجلد مخصص",
+                "DOSSIER PERSONNALISÉ",
+                "AANGEPASTE MAP",
+                "CARPETA PERSONALIZADA",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "DELETE %1 TARGETS (%2)",
+        .tr =
+            {
+                "HAPUS %1 TARGET (%2)",
+                "حذف %1 هدف (%2)",
+                "SUPPRIMER %1 CIBLES (%2)",
+                "%1 DOELWITTEN VERWIJDEREN (%2)",
+                "ELIMINAR %1 OBJETIVOS (%2)",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "DELETE 1 TARGET (%1)",
+        .tr =
+            {
+                "HAPUS 1 TARGET (%1)",
+                "حذف هدف واحد (%1)",
+                "SUPPRIMER 1 CIBLE (%1)",
+                "1 DOELWIT VERWIJDEREN (%1)",
+                "ELIMINAR 1 OBJETIVO (%1)",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "DELETED",
+        .tr =
+            {
+                "DIHAPUS",
+                "تم الحذف",
+                "SUPPRIMÉ",
+                "VERWIJDERD",
+                "ELIMINADO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "DETAIL",
+        .tr =
+            {
+                "DETAIL",
+                "التفاصيل",
+                "DÉTAIL",
+                "DETAIL",
+                "DETALLE",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "DUPES",
+        .tr =
+            {
+                "DUPLIKAT",
+                "مكرر",
+                "DOUBLONS",
+                "DUPLICATEN",
+                "DUPLICADOS",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "DUPLICATES",
+        .tr =
+            {
+                "DUPLIKAT",
+                "ملفات مكررة",
+                "DOUBLONS",
+                "DUPLICATEN",
+                "DUPLICADOS",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "FAILED",
+        .tr =
+            {
+                "GAGAL",
+                "فشل",
+                "ÉCHEC",
+                "MISLUKT",
+                "FALLIDO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "FOUND ITEMS",
+        .tr =
+            {
+                "ITEM DITEMUKAN",
+                "العناصر التي تم العثور عليها",
+                "ÉLÉMENTS TROUVÉS",
+                "GEVONDEN ITEMS",
+                "ELEMENTOS ENCONTRADOS",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "FREED",
+        .tr =
+            {
+                "DIBEBASKAN",
+                "المحرر",
+                "LIBÉRÉ",
+                "VRIJGEGEVEN",
+                "LIBERADO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "ITEM",
+        .tr =
+            {
+                "ITEM",
+                "العنصر",
+                "ÉLÉMENT",
+                "ITEM",
+                "ELEMENTO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "OLD FILES",
+        .tr =
+            {
+                "BERKAS LAMA",
+                "ملفات قديمة",
+                "FICHIERS ANCIENS",
+                "OUDERE BESTANDEN",
+                "ARCHIVOS ANTIGUOS",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "OLD FOLDERS",
+        .tr =
+            {
+                "FOLDER LAMA",
+                "مجلدات قديمة",
+                "DOSSIERS ANCIENS",
+                "OUDERE MAPPEN",
+                "CARPETAS ANTIGUAS",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "OUTCOME",
+        .tr =
+            {
+                "HASIL",
+                "النتيجة",
+                "RÉSULTAT",
+                "RESULTAAT",
+                "RESULTADO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "PARTIAL",
+        .tr =
+            {
+                "SEBAGIAN",
+                "جزئي",
+                "PARTIEL",
+                "GEDEELTELIJK",
+                "PARCIAL",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "REASON",
+        .tr =
+            {
+                "ALASAN",
+                "السبب",
+                "RAISON",
+                "REDEN",
+                "MOTIVO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "REVIEW & CLEAN",
+        .tr =
+            {
+                "TINJAU & BERSIHKAN",
+                "مراجعة وتنظيف",
+                "VÉRIFIER ET NETTOYER",
+                "BEKIJKEN EN OPSCHONEN",
+                "REVISAR Y LIMPIAR",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "SCAN",
+        .tr =
+            {
+                "PINDAI",
+                "فحص",
+                "ANALYSER",
+                "SCANNEN",
+                "ANALIZAR",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "SIZE",
+        .tr =
+            {
+                "UKURAN",
+                "الحجم",
+                "TAILLE",
+                "GROOTTE",
+                "TAMAÑO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "SKIPPED",
+        .tr =
+            {
+                "DILEWATI",
+                "تم التخطي",
+                "IGNORÉ",
+                "OVERGESLAGEN",
+                "OMITIDO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "SYSTEM CLEANER",
+        .tr =
+            {
+                "PEMBERSIH SISTEM",
+                "منظف النظام",
+                "NETTOYEUR SYSTÈME",
+                "SYSTEEMOPSCHONER",
+                "LIMPIADOR DEL SISTEMA",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "Scan custom folder",
+        .tr =
+            {
+                "Pindai folder khusus",
+                "فحص مجلد مخصص",
+                "Analyser un dossier personnalisé",
+                "Aangepaste map scannen",
+                "Analizar carpeta personalizada",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "Some targets were not fully deleted.",
+        .tr =
+            {
+                "Beberapa target tidak sepenuhnya dihapus.",
+                "لم يتم حذف بعض الأهداف بالكامل.",
+                "Certaines cibles n’ont pas été entièrement supprimées.",
+                "Sommige doelwitten zijn niet volledig verwijderd.",
+                "Algunos objetivos no se eliminaron por completo.",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "TARGET",
+        .tr =
+            {
+                "TARGET",
+                "الهدف",
+                "CIBLE",
+                "DOELWIT",
+                "OBJETIVO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "TRASH",
+        .tr =
+            {
+                "SAMPAH",
+                "المهملات",
+                "CORBEILLE",
+                "PRULLENBAK",
+                "PAPELERA",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "Trash",
+        .tr =
+            {
+                "Sampah",
+                "المهملات",
+                "Corbeille",
+                "Prullenbak",
+                "Papelera",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "USER LOCATIONS",
+        .tr =
+            {
+                "LOKASI PENGGUNA",
+                "مواقع المستخدم",
+                "EMPLACEMENTS UTILISATEUR",
+                "GEBRUIKERSLOCATIES",
+                "UBICACIONES DEL USUARIO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "choose at least one location",
+        .tr =
+            {
+                "pilih setidaknya satu lokasi",
+                "اختر موقعاً واحداً على الأقل",
+                "choisissez au moins un emplacement",
+                "kies minstens één locatie",
+                "elige al menos una ubicación",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "choose locations and scan",
+        .tr =
+            {
+                "pilih lokasi lalu pindai",
+                "اختر المواقع ثم افحص",
+                "choisissez les emplacements puis analysez",
+                "kies locaties en scan",
+                "elige ubicaciones y analiza",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "cleaning…",
+        .tr =
+            {
+                "membersihkan…",
+                "جارٍ التنظيف…",
+                "nettoyage…",
+                "opschonen…",
+                "limpiando…",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "cleanup cancelled",
+        .tr =
+            {
+                "pembersihan dibatalkan",
+                "تم إلغاء التنظيف",
+                "nettoyage annulé",
+                "opschonen geannuleerd",
+                "limpieza cancelada",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "days",
+        .tr =
+            {
+                "hari",
+                "أيام",
+                "jours",
+                "dagen",
+                "días",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "dir · %1 files",
+        .tr =
+            {
+                "dir · %1 berkas",
+                "مجلد · %1 ملفات",
+                "dossier · %1 fichiers",
+                "map · %1 bestanden",
+                "carpeta · %1 archivos",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "directory · %1 · %2 files",
+        .tr =
+            {
+                "direktori · %1 · %2 berkas",
+                "مجلد · %1 · %2 ملفات",
+                "dossier · %1 · %2 fichiers",
+                "map · %1 · %2 bestanden",
+                "carpeta · %1 · %2 archivos",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "enter a folder path",
+        .tr =
+            {
+                "masukkan jalur folder",
+                "أدخل مسار المجلد",
+                "saisissez un chemin de dossier",
+                "voer een mappad in",
+                "introduce una ruta de carpeta",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "entry",
+        .tr =
+            {
+                "entri",
+                "عنصر",
+                "entrée",
+                "item",
+                "entrada",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "explicit folder scan",
+        .tr =
+            {
+                "pemindaian folder eksplisit",
+                "فحص مجلد صريح",
+                "analyse de dossier explicite",
+                "expliciete mapscan",
+                "análisis de carpeta explícito",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "file",
+        .tr =
+            {
+                "berkas",
+                "ملف",
+                "fichier",
+                "bestand",
+                "archivo",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "file · %1",
+        .tr =
+            {
+                "berkas · %1",
+                "ملف · %1",
+                "fichier · %1",
+                "bestand · %1",
+                "archivo · %1",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "filter",
+        .tr =
+            {
+                "filter",
+                "تصفية",
+                "filtre",
+                "filter",
+                "filtro",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "folder to scan",
+        .tr =
+            {
+                "FOLDER UNTUK DIPINDAI",
+                "المجلد المراد فحصه",
+                "DOSSIER À ANALYSER",
+                "MAP OM TE SCANNEN",
+                "CARPETA A ANALIZAR",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "freed %1",
+        .tr =
+            {
+                "membebaskan %1",
+                "تم تحرير %1",
+                "libéré %1",
+                "%1 vrijgegeven",
+                "liberados %1",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "info: %1",
+        .tr =
+            {
+                "info: %1",
+                "معلومات: %1",
+                "infos : %1",
+                "info: %1",
+                "info: %1",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "log warning: %1",
+        .tr =
+            {
+                "peringatan log: %1",
+                "تحذير السجل: %1",
+                "avertissement du journal : %1",
+                "logwaarschuwing: %1",
+                "advertencia del registro: %1",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "missing trash info",
+        .tr =
+            {
+                "info sampah tidak ada",
+                "معلومات المهملات مفقودة",
+                "infos de corbeille manquantes",
+                "prullenbakinfo ontbreekt",
+                "falta información de la papelera",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "mode",
+        .tr =
+            {
+                "mode",
+                "الوضع",
+                "mode",
+                "modus",
+                "modo",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "none selected",
+        .tr =
+            {
+                "tidak ada yang dipilih",
+                "لم يتم تحديد شيء",
+                "aucune sélection",
+                "niets geselecteerd",
+                "nada seleccionado",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "older than",
+        .tr =
+            {
+                "lebih lama dari",
+                "أقدم من",
+                "plus anciens que",
+                "ouder dan",
+                "más antiguos que",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "path",
+        .tr =
+            {
+                "jalur",
+                "المسار",
+                "chemin",
+                "pad",
+                "ruta",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "scan cancelled",
+        .tr =
+            {
+                "pemindaian dibatalkan",
+                "تم إلغاء الفحص",
+                "analyse annulée",
+                "scan geannuleerd",
+                "análisis cancelado",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "scan review",
+        .tr =
+            {
+                "tinjauan pemindaian",
+                "مراجعة الفحص",
+                "revue de l’analyse",
+                "scanoverzicht",
+                "revisión del análisis",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "scanning…",
+        .tr =
+            {
+                "memindai…",
+                "جارٍ الفحص…",
+                "analyse…",
+                "scannen…",
+                "analizando…",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "select all",
+        .tr =
+            {
+                "pilih semua",
+                "تحديد الكل",
+                "tout sélectionner",
+                "alles selecteren",
+                "seleccionar todo",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "trash entry · %1",
+        .tr =
+            {
+                "entri sampah · %1",
+                "عنصر المهملات · %1",
+                "entrée de corbeille · %1",
+                "prullenbakitem · %1",
+                "entrada de papelera · %1",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "user-only locations",
+        .tr =
+            {
+                "lokasi khusus pengguna",
+                "مواقع المستخدم فقط",
+                "emplacements utilisateur uniquement",
+                "alleen gebruikerslocaties",
+                "ubicaciones solo del usuario",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "warnings: %1",
+        .tr =
+            {
+                "peringatan: %1",
+                "تحذيرات: %1",
+                "avertissements : %1",
+                "waarschuwingen: %1",
+                "advertencias: %1",
             },
     },
 };

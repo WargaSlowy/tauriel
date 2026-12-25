@@ -74,10 +74,12 @@ set(TAURIEL_BACKEND_SOURCES
   src/monitoring/storage/storage_monitor.cpp
   src/applications/package_manager.cpp
   src/applications/startup_manager.cpp
+  src/services/cleaner.cpp
 )
 
 set(TAURIEL_UI_HEADERS
   include/tauriel/ui/apps/apps_page.hpp
+  include/tauriel/ui/cleaner/cleaner_page.hpp
   include/tauriel/ui/dashboard/chart.hpp
   include/tauriel/ui/dashboard/dashboard.hpp
   include/tauriel/ui/dashboard/dashboard_page.hpp
@@ -90,6 +92,7 @@ set(TAURIEL_UI_HEADERS
 
 set(TAURIEL_UI_SOURCES
   src/ui/apps/apps_page.cpp
+  src/ui/cleaner/cleaner_page.cpp
   src/ui/dashboard/chart.cpp
   src/ui/dashboard/dashboard.cpp
   src/ui/dashboard/dashboard_page.cpp
@@ -127,6 +130,7 @@ set(TAURIEL_UNIT_TEST_SOURCES
   tests/unit/monitoring/network/network_monitor_test.cpp
   tests/unit/monitoring/process/process_monitor_test.cpp
   tests/unit/monitoring/storage/storage_monitor_test.cpp
+  tests/unit/services/cleaner_service_test.cpp
   tests/unit/test_helpers.hpp
 )
 
