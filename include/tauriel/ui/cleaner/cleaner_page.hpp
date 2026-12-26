@@ -1,6 +1,7 @@
 #ifndef TAURIEL_CLEANER_PAGE_HPP
 #define TAURIEL_CLEANER_PAGE_HPP
 
+#include <QElapsedTimer>
 #include <QString>
 #include <QWidget>
 #include <atomic>
@@ -19,6 +20,7 @@ class QCompleter;
 class QDialog;
 class QLabel;
 class QLineEdit;
+class QProgressBar;
 class QPushButton;
 class QSpinBox;
 class QStringListModel;
@@ -49,6 +51,11 @@ class CleanerPage : public QWidget {
   void UpdateControlState();
   void RenderTable();
   void RenderStatus();
+  void OnProgress(const CleanerProgress& progress);
+  void RefreshProgressStatus();
+  void StartWorkIndicators();
+  void StopWorkIndicators();
+  [[nodiscard]] QString ProgressStatusText() const;
   void ApplyFilter();
   void SyncSelectAllCheckBox();
   void SetAllSelected(bool checked);
@@ -91,6 +98,7 @@ class CleanerPage : public QWidget {
 
   QLabel* title_ = nullptr;
   QLabel* status_ = nullptr;
+  QProgressBar* progress_ = nullptr;
   QPushButton* scan_ = nullptr;
   QPushButton* cancel_ = nullptr;
   QPushButton* review_ = nullptr;
@@ -120,6 +128,9 @@ class CleanerPage : public QWidget {
 
   QThread* worker_thread_ = nullptr;
   std::atomic_bool worker_cancel_{false};
+  QTimer* elapsed_timer_ = nullptr;
+  QElapsedTimer elapsed_;
+  CleanerProgress last_progress_;
   bool working_ = false;
   bool cleaning_ = false;
   bool has_scan_ = false;

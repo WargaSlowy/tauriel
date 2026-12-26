@@ -2177,6 +2177,18 @@ constexpr std::array kTableExtra = {
     },
     Entry{
         .context = "tauriel::CleanerPage",
+        .source = "%1 entries",
+        .tr =
+            {
+                "%1 entri",
+                "%1 مدخلات",
+                "%1 entrées",
+                "%1 items",
+                "%1 entradas",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
         .source = "%1 failed",
         .tr =
             {
@@ -2257,6 +2269,18 @@ constexpr std::array kTableExtra = {
                 "%1 ignorés",
                 "%1 overgeslagen",
                 "%1 omitidos",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "%1/%2 targets",
+        .tr =
+            {
+                "%1/%2 target",
+                "%1/%2 أهداف",
+                "%1/%2 cibles",
+                "%1/%2 doelen",
+                "%1/%2 objetivos",
             },
     },
     Entry{
@@ -2561,6 +2585,18 @@ constexpr std::array kTableExtra = {
     },
     Entry{
         .context = "tauriel::CleanerPage",
+        .source = "SCAN AGAIN",
+        .tr =
+            {
+                "PINDAI LAGI",
+                "فحص مرة أخرى",
+                "ANALYSER À NOUVEAU",
+                "OPNIEUW SCANNEN",
+                "ANALIZAR DE NUEVO",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
         .source = "SIZE",
         .tr =
             {
@@ -2749,6 +2785,18 @@ constexpr std::array kTableExtra = {
                 "dossier · %1 · %2 fichiers",
                 "map · %1 · %2 bestanden",
                 "carpeta · %1 · %2 archivos",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
+        .source = "elapsed %1s",
+        .tr =
+            {
+                "berlalu %1 dtk",
+                "مضى %1 ث",
+                "écoulé %1 s",
+                "verstreken %1 s",
+                "transcurrido %1 s",
             },
     },
     Entry{

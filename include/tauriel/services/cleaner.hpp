@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -29,6 +30,21 @@ enum class CleanerOutcome : std::uint8_t {
   kSkipped,
   kFailed,
 };
+
+enum class CleanerPhase : std::uint8_t {
+  kScanning,
+  kCleaning,
+};
+
+struct CleanerProgress {
+  CleanerPhase phase = CleanerPhase::kScanning;
+  std::uint64_t completed = 0;
+  std::uint64_t total = 0;
+  std::string current_path;
+};
+
+using CleanerProgressCallback =
+    std::function<void(const CleanerProgress& progress)>;
 
 struct CleanerFileIdentity {
   std::uint64_t device = 0;
@@ -111,14 +127,16 @@ class CleanerService {
   // Scans only user-owned locations and the explicitly selected custom root.
   // It never follows symlinks and never crosses filesystem boundaries.
   static CleanerScanResult Scan(const CleanerScanOptions& options,
-                                const std::atomic_bool* cancel = nullptr);
+                                const std::atomic_bool* cancel = nullptr,
+                                const CleanerProgressCallback& progress = {});
 
   // Revalidates every target against the scan result and current user roots
   // before deleting. The UI passes result indices, never raw paths.
   static CleanerCleanupResult Cleanup(
       const CleanerScanResult& scan,
       const std::vector<CleanerSelection>& selections,
-      const std::atomic_bool* cancel = nullptr);
+      const std::atomic_bool* cancel = nullptr,
+      const CleanerProgressCallback& progress = {});
 };
 
 }  // namespace tauriel

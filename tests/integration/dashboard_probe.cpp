@@ -16,6 +16,7 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
@@ -110,7 +111,7 @@ bool SetFileAgeDays(const std::filesystem::path& path, int days) {
   return !ec;
 }
 
-bool CleanerLayoutFits(QWidget* page) {
+bool CleanerLayoutFits(QWidget* page, bool expect_progress = false) {
   if (page == nullptr) {
     return false;
   }
@@ -126,6 +127,37 @@ bool CleanerLayoutFits(QWidget* page) {
     const QRect kRect(widget->mapTo(page, QPoint(0, 0)), widget->size());
     if (!kPageRect.contains(kRect)) {
       return false;
+    }
+  }
+  auto* progress =
+      page->findChild<QProgressBar*>(QStringLiteral("cleanerProgress"));
+  if (progress == nullptr || progress->isVisible() != expect_progress) {
+    return false;
+  }
+  if (expect_progress) {
+    const QRect kProgressRect(progress->mapTo(page, QPoint(0, 0)),
+                              progress->size());
+    if (!kPageRect.contains(kProgressRect) || kProgressRect.height() < 4) {
+      return false;
+    }
+    auto* status = page->findChild<QWidget*>(QStringLiteral("cleanerStatus"));
+    if (status == nullptr) {
+      return false;
+    }
+    const QRect kStatusRect(status->mapTo(page, QPoint(0, 0)), status->size());
+    if (kStatusRect.intersects(kProgressRect)) {
+      return false;
+    }
+    for (const char* name : {"cleanerScan", "cleanerCancel", "cleanerReview"}) {
+      auto* button = page->findChild<QWidget*>(QString::fromLatin1(name));
+      if (button == nullptr || !button->isVisible()) {
+        return false;
+      }
+      const QRect kButtonRect(button->mapTo(page, QPoint(0, 0)),
+                              button->size());
+      if (kButtonRect.intersects(kProgressRect)) {
+        return false;
+      }
     }
   }
   for (const char* name : {"cleanerScan", "cleanerCancel", "cleanerReview"}) {
@@ -1026,6 +1058,18 @@ int main(int argc, char** argv) {
   CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::CleanerPage",
                               "REVIEW & CLEAN") ==
         QStringLiteral("TINJAU & BERSIHKAN"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::CleanerPage",
+                              "SCAN AGAIN") == QStringLiteral("PINDAI LAGI"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::CleanerPage",
+                              "SCAN AGAIN") ==
+        QStringLiteral("ANALYSER À NOUVEAU"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::CleanerPage",
+                              "%1 entries") == QStringLiteral("%1 entri"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::CleanerPage",
+                              "%1/%2 targets") ==
+        QStringLiteral("%1/%2 target"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::CleanerPage",
+                              "elapsed %1s") == QStringLiteral("écoulé %1 s"));
   CHECK(tauriel::i18n::Lookup(QStringLiteral("zz"), "tauriel::AppsPage",
                               "ARCHITECTURE")
             .isNull());
@@ -1531,6 +1575,11 @@ int main(int argc, char** argv) {
       cleaner_page_w->findChild<QLabel*>(QStringLiteral("cleanerStatus"));
   CHECK(cleaner_status != nullptr);
   CHECK(cleaner_status->text() == QStringLiteral("choose locations and scan"));
+  auto* cleaner_progress = cleaner_page_w->findChild<QProgressBar*>(
+      QStringLiteral("cleanerProgress"));
+  CHECK(cleaner_progress != nullptr);
+  CHECK(!cleaner_progress->isVisible());
+  CHECK(!cleaner_progress->isTextVisible());
   auto* cleaner_scan =
       cleaner_page_w->findChild<QPushButton*>(QStringLiteral("cleanerScan"));
   auto* cleaner_cancel =
@@ -1638,9 +1687,16 @@ int main(int argc, char** argv) {
   cleaner_scan->click();
   CHECK(!cleaner_scan->isEnabled());
   CHECK(cleaner_cancel->isEnabled());
+  CHECK(cleaner_progress->isVisible());
+  CHECK(cleaner_status->text().startsWith(QStringLiteral("scanning…")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("0 entries")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("elapsed 0s")));
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+  CHECK(CleanerLayoutFits(cleaner_page_w, true));
   CHECK(kWaitCleanerIdle());
   CHECK(cleaner_scan->isEnabled());
   CHECK(!cleaner_cancel->isEnabled());
+  CHECK(!cleaner_progress->isVisible());
   CHECK(cleaner_table->rowCount() == 2);
   const int kCacheRow = kFindCleanerRow(kCacheItem.string());
   const int kTrashRow = kFindCleanerRow(kTrashData.string());
@@ -1739,8 +1795,16 @@ int main(int argc, char** argv) {
   cleaner_review_confirm->click();
   CHECK(!cleaner_scan->isEnabled());
   CHECK(cleaner_cancel->isEnabled());
+  CHECK(cleaner_progress->isVisible());
+  CHECK(cleaner_status->text().startsWith(QStringLiteral("cleaning…")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("elapsed 0s")));
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+  CHECK(CleanerLayoutFits(cleaner_page_w, true));
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   CHECK(kWaitCleanerIdle());
+  CHECK(!cleaner_progress->isVisible());
+  CHECK(cleaner_progress->maximum() == 1);
+  CHECK(cleaner_scan->text() == QStringLiteral("SCAN AGAIN"));
   CHECK(std::filesystem::exists(kCacheRoot));
   CHECK(!std::filesystem::exists(kCacheItem));
   CHECK(std::filesystem::exists(kTrashData));
@@ -1795,9 +1859,19 @@ int main(int argc, char** argv) {
       QStringLiteral("/dupes/")));
   cleaner_path->setText(QString::fromStdString(kDupesRoot.string()));
   cleaner_scan->click();
+  CHECK(cleaner_scan->text() == QStringLiteral("SCAN"));
   CHECK(!cleaner_scan->isEnabled());
   CHECK(cleaner_cancel->isEnabled());
+  CHECK(cleaner_progress->isVisible());
+  CHECK(cleaner_status->text().startsWith(QStringLiteral("scanning…")));
+  dash->resize(1180, 864);
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+  CHECK(CleanerLayoutFits(cleaner_page_w, true));
+  dash->resize(900, 720);
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+  CHECK(CleanerLayoutFits(cleaner_page_w, true));
   CHECK(kWaitCleanerIdle());
+  CHECK(!cleaner_progress->isVisible());
   CHECK(cleaner_table->rowCount() == 1);
   CHECK(cleaner_table->item(0, 0)->text() == QStringLiteral("DUPES"));
   CHECK(cleaner_table->item(0, 2)->text() == QStringLiteral("2.0 K"));
@@ -1843,8 +1917,13 @@ int main(int argc, char** argv) {
   cleaner_review_confirm->click();
   CHECK(!cleaner_scan->isEnabled());
   CHECK(cleaner_cancel->isEnabled());
+  CHECK(cleaner_progress->isVisible());
+  CHECK(cleaner_status->text().startsWith(QStringLiteral("cleaning…")));
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   CHECK(kWaitCleanerIdle());
+  CHECK(!cleaner_progress->isVisible());
+  CHECK(cleaner_progress->maximum() == 2);
+  CHECK(cleaner_scan->text() == QStringLiteral("SCAN AGAIN"));
   CHECK(!std::filesystem::exists(kDupesRoot / "a.txt"));
   CHECK(std::filesystem::exists(kDupesRoot / "b.txt"));
   CHECK(!std::filesystem::exists(kDupesRoot / "c.txt"));
@@ -1876,9 +1955,13 @@ int main(int argc, char** argv) {
   QApplication::processEvents();
   CHECK(cleaner_age->isEnabled());
   cleaner_scan->click();
+  CHECK(cleaner_scan->text() == QStringLiteral("SCAN"));
   CHECK(!cleaner_scan->isEnabled());
   CHECK(cleaner_cancel->isEnabled());
+  CHECK(cleaner_progress->isVisible());
+  CHECK(cleaner_status->text().startsWith(QStringLiteral("scanning…")));
   CHECK(kWaitCleanerIdle());
+  CHECK(!cleaner_progress->isVisible());
   CHECK(cleaner_table->rowCount() == 2);
   const int kStableRow = kFindCleanerRow(kOldStable.string());
   const int kChangedRow = kFindCleanerRow(kOldChanged.string());
@@ -1905,8 +1988,13 @@ int main(int argc, char** argv) {
   cleaner_review_confirm->click();
   CHECK(!cleaner_scan->isEnabled());
   CHECK(cleaner_cancel->isEnabled());
+  CHECK(cleaner_progress->isVisible());
+  CHECK(cleaner_status->text().startsWith(QStringLiteral("cleaning…")));
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   CHECK(kWaitCleanerIdle());
+  CHECK(!cleaner_progress->isVisible());
+  CHECK(cleaner_progress->maximum() == 2);
+  CHECK(cleaner_scan->text() == QStringLiteral("SCAN AGAIN"));
   QApplication::processEvents();
   auto* cleaner_report =
       cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReport"));
@@ -1962,6 +2050,7 @@ int main(int argc, char** argv) {
         nullptr);
   dash->resize(900, 720);
   QApplication::processEvents();
+  CHECK(CleanerLayoutFits(cleaner_page_w));
 
   // Settings section: fifth nav entry, complete at the compact floor.
   QPushButton* settings_btn = nullptr;
@@ -2021,30 +2110,30 @@ int main(int argc, char** argv) {
       LangSample{1, "PENGATURAN", "AKTIVITAS SISTEM", "PAKET TERPASANG",
                  "FILTER PAKET…", "TIDAK ADA DATA PAKET", "PENYIMPANAN",
                  "SEMUA SISTEM BERKAS TERPASANG", "DIREKTORI TERBESAR",
-                 "INFO DISK", "PEMBERSIH", "PINDAI", "PEMBERSIH SISTEM",
+                 "INFO DISK", "PEMBERSIH", "PINDAI LAGI", "PEMBERSIH SISTEM",
                  "ITEM DITEMUKAN", "LOKASI PENGGUNA", "FOLDER KHUSUS"},
-      LangSample{4, "INSTELLINGEN", "SYSTEEMACTIVITEIT",
-                 "GEÏNSTALLEERDE PAKKETTEN", "PAKKETTEN FILTEREN…",
-                 "GEEN PAKKETDATA", "OPSLAG",
-                 "ALLE AANGEKOPPELDE BESTANDSSYSTEMEN", "GROOTSTE MAPS",
-                 "SCHIJFINFO", "OPSCHONER", "SCANNEN", "SYSTEEMOPSCHONER",
-                 "GEVONDEN ITEMS", "GEBRUIKERSLOCATIES", "AANGEPASTE MAP"},
-      LangSample{5, "CONFIGURACIÓN", "ACTIVIDAD DEL SISTEMA",
-                 "PAQUETES INSTALADOS", "FILTRAR PAQUETES…",
-                 "SIN DATOS DE PAQUETES", "ALMACENAMIENTO",
-                 "TODOS LOS SISTEMAS DE ARCHIVOS MONTADOS",
-                 "DIRECTORIOS MÁS GRANDES", "INFO DEL DISCO", "LIMPIADOR",
-                 "ANALIZAR", "LIMPIADOR DEL SISTEMA", "ELEMENTOS ENCONTRADOS",
-                 "UBICACIONES DEL USUARIO", "CARPETA PERSONALIZADA"},
+      LangSample{
+          4, "INSTELLINGEN", "SYSTEEMACTIVITEIT", "GEÏNSTALLEERDE PAKKETTEN",
+          "PAKKETTEN FILTEREN…", "GEEN PAKKETDATA", "OPSLAG",
+          "ALLE AANGEKOPPELDE BESTANDSSYSTEMEN", "GROOTSTE MAPS", "SCHIJFINFO",
+          "OPSCHONER", "OPNIEUW SCANNEN", "SYSTEEMOPSCHONER", "GEVONDEN ITEMS",
+          "GEBRUIKERSLOCATIES", "AANGEPASTE MAP"},
+      LangSample{
+          5, "CONFIGURACIÓN", "ACTIVIDAD DEL SISTEMA", "PAQUETES INSTALADOS",
+          "FILTRAR PAQUETES…", "SIN DATOS DE PAQUETES", "ALMACENAMIENTO",
+          "TODOS LOS SISTEMAS DE ARCHIVOS MONTADOS", "DIRECTORIOS MÁS GRANDES",
+          "INFO DEL DISCO", "LIMPIADOR", "ANALIZAR DE NUEVO",
+          "LIMPIADOR DEL SISTEMA", "ELEMENTOS ENCONTRADOS",
+          "UBICACIONES DEL USUARIO", "CARPETA PERSONALIZADA"},
       LangSample{3, "PARAMÈTRES", "ACTIVITÉ SYSTÈME", "PAQUETS INSTALLÉS",
                  "FILTRER LES PAQUETS…", "AUCUNE DONNÉE DE PAQUET", "STOCKAGE",
                  "TOUS LES SYSTÈMES DE FICHIERS MONTÉS", "PLUS GRANDS DOSSIERS",
-                 "INFOS DISQUE", "NETTOYEUR", "ANALYSER", "NETTOYEUR SYSTÈME",
-                 "ÉLÉMENTS TROUVÉS", "EMPLACEMENTS UTILISATEUR",
-                 "DOSSIER PERSONNALISÉ"},
+                 "INFOS DISQUE", "NETTOYEUR", "ANALYSER À NOUVEAU",
+                 "NETTOYEUR SYSTÈME", "ÉLÉMENTS TROUVÉS",
+                 "EMPLACEMENTS UTILISATEUR", "DOSSIER PERSONNALISÉ"},
       LangSample{2, "الإعدادات", "نشاط النظام", "الحزم المثبتة", "تصفية الحزم…",
                  "لا توجد بيانات حزم", "التخزين", "جميع أنظمة الملفات المثبتة",
-                 "أكبر المجلدات", "معلومات القرص", "المنظف", "فحص",
+                 "أكبر المجلدات", "معلومات القرص", "المنظف", "فحص مرة أخرى",
                  "منظف النظام", "العناصر التي تم العثور عليها",
                  "مواقع المستخدم", "مجلد مخصص"},
   };

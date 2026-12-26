@@ -14,6 +14,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMetaObject>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
@@ -26,6 +27,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -59,6 +61,7 @@ QString CountText(std::uint64_t count) {
 CleanerPage::CleanerPage(QWidget* parent) : QWidget(parent) { Build(); }
 
 CleanerPage::~CleanerPage() {
+  StopWorkIndicators();
   worker_cancel_.store(true);
   if (worker_thread_ != nullptr) {
     worker_thread_->wait();
@@ -84,6 +87,12 @@ void CleanerPage::Build() {
   status_->setWordWrap(true);
   status_->setTextFormat(Qt::PlainText);
   top_text->addWidget(status_);
+  progress_ = new QProgressBar;
+  progress_->setObjectName(QStringLiteral("cleanerProgress"));
+  progress_->setTextVisible(false);
+  progress_->setRange(0, 0);
+  progress_->setVisible(false);
+  top_text->addWidget(progress_);
   top->addLayout(top_text, 1);
 
   scan_ = new QPushButton(tr("SCAN"));
@@ -284,6 +293,10 @@ void CleanerPage::Build() {
           [this](const QString&) { path_completion_timer_->start(); });
   connect(path_completion_timer_, &QTimer::timeout, this,
           &CleanerPage::UpdatePathCompletions);
+  elapsed_timer_ = new QTimer(this);
+  elapsed_timer_->setInterval(1000);
+  connect(elapsed_timer_, &QTimer::timeout, this,
+          &CleanerPage::RefreshProgressStatus);
 
   SyncSelectAllCheckBox();
   UpdateControlState();
@@ -320,20 +333,27 @@ void CleanerPage::StartScan() {
   worker_cancel_.store(false);
   working_ = true;
   cleaning_ = false;
+  last_progress_ = {};
+  last_progress_.phase = CleanerPhase::kScanning;
   has_scan_ = false;
   last_scan_ = {};
   selected_.clear();
   results_table_->setRowCount(0);
   has_cleanup_summary_ = false;
   last_cleanup_ = {};
+  StartWorkIndicators();
   SyncSelectAllCheckBox();
   UpdateControlState();
   RenderStatus();
 
   const CleanerScanOptions kOptions = CurrentOptions();
   QThread* thread = QThread::create([this, kOptions] {
-    const CleanerScanResult kResult =
-        CleanerService::Scan(kOptions, &worker_cancel_);
+    const CleanerScanResult kResult = CleanerService::Scan(
+        kOptions, &worker_cancel_, [this](const CleanerProgress& progress) {
+          QMetaObject::invokeMethod(
+              this, [this, progress] { OnProgress(progress); },
+              Qt::QueuedConnection);
+        });
     QMetaObject::invokeMethod(
         this, [this, kResult] { FinishScan(kResult); }, Qt::QueuedConnection);
   });
@@ -351,6 +371,7 @@ void CleanerPage::StartScan() {
 void CleanerPage::FinishScan(const CleanerScanResult& result) {
   working_ = false;
   cleaning_ = false;
+  StopWorkIndicators();
   last_scan_ = result;
   has_scan_ = true;
   selected_.assign(last_scan_.items.size(), true);
@@ -368,13 +389,21 @@ void CleanerPage::StartCleanup(
   worker_cancel_.store(false);
   working_ = true;
   cleaning_ = true;
+  last_progress_ = {};
+  last_progress_.phase = CleanerPhase::kCleaning;
+  StartWorkIndicators();
   UpdateControlState();
   RenderStatus();
 
   const CleanerScanResult kScan = last_scan_;
   QThread* thread = QThread::create([this, kScan, selections] {
-    const CleanerCleanupResult kResult =
-        CleanerService::Cleanup(kScan, selections, &worker_cancel_);
+    const CleanerCleanupResult kResult = CleanerService::Cleanup(
+        kScan, selections, &worker_cancel_,
+        [this](const CleanerProgress& progress) {
+          QMetaObject::invokeMethod(
+              this, [this, progress] { OnProgress(progress); },
+              Qt::QueuedConnection);
+        });
     QMetaObject::invokeMethod(
         this, [this, kResult] { FinishCleanup(kResult); },
         Qt::QueuedConnection);
@@ -393,6 +422,7 @@ void CleanerPage::StartCleanup(
 void CleanerPage::FinishCleanup(const CleanerCleanupResult& result) {
   working_ = false;
   cleaning_ = false;
+  StopWorkIndicators();
   results_table_->setRowCount(0);
   selected_.clear();
   last_scan_ = {};
@@ -521,7 +551,7 @@ void CleanerPage::RenderStatus() {
     return;
   }
   if (working_) {
-    status_->setText(cleaning_ ? tr("cleaning…") : tr("scanning…"));
+    status_->setText(ProgressStatusText());
     return;
   }
   if (has_scan_) {
@@ -533,6 +563,82 @@ void CleanerPage::RenderStatus() {
     return;
   }
   status_->setText(tr("choose locations and scan"));
+}
+
+void CleanerPage::OnProgress(const CleanerProgress& progress) {
+  if (!working_) {
+    return;
+  }
+  const CleanerPhase kExpected =
+      cleaning_ ? CleanerPhase::kCleaning : CleanerPhase::kScanning;
+  if (progress.phase != kExpected) {
+    return;
+  }
+  last_progress_ = progress;
+  if (cleaning_) {
+    const auto kIntMax =
+        static_cast<std::uint64_t>(std::numeric_limits<int>::max());
+    const int kMax = progress.total > kIntMax
+                         ? std::numeric_limits<int>::max()
+                         : static_cast<int>(progress.total);
+    const std::uint64_t kDone = std::min(progress.completed, progress.total);
+    const int kValue = static_cast<int>(std::min(kDone, kIntMax));
+    progress_->setRange(0, kMax);
+    progress_->setValue(kValue);
+  } else {
+    progress_->setRange(0, 0);
+  }
+  RefreshProgressStatus();
+}
+
+void CleanerPage::RefreshProgressStatus() {
+  if (status_ == nullptr || !working_) {
+    return;
+  }
+  status_->setText(ProgressStatusText());
+}
+
+void CleanerPage::StartWorkIndicators() {
+  elapsed_.start();
+  if (elapsed_timer_ != nullptr) {
+    elapsed_timer_->start();
+  }
+  if (progress_ != nullptr) {
+    progress_->setRange(0, 0);
+    progress_->setValue(0);
+    progress_->setVisible(true);
+  }
+}
+
+void CleanerPage::StopWorkIndicators() {
+  if (elapsed_timer_ != nullptr) {
+    elapsed_timer_->stop();
+  }
+  if (progress_ != nullptr) {
+    progress_->setVisible(false);
+  }
+}
+
+QString CleanerPage::ProgressStatusText() const {
+  QStringList parts;
+  if (cleaning_) {
+    parts << tr("cleaning…");
+    if (last_progress_.total > 0) {
+      parts << tr("%1/%2 targets")
+                   .arg(CountText(last_progress_.completed),
+                        CountText(last_progress_.total));
+    }
+  } else {
+    parts << tr("scanning…");
+    parts << tr("%1 entries").arg(CountText(last_progress_.completed));
+  }
+  const qint64 kElapsedSeconds =
+      elapsed_.isValid() ? elapsed_.elapsed() / 1000 : 0;
+  parts << tr("elapsed %1s").arg(QString::number(kElapsedSeconds));
+  if (!last_progress_.current_path.empty()) {
+    parts << QString::fromStdString(last_progress_.current_path);
+  }
+  return parts.join(QStringLiteral(" · "));
 }
 
 QString CleanerPage::ScanStatusText() const {
@@ -655,6 +761,8 @@ void CleanerPage::UpdateControlState() {
   }
   const bool kCanConfigure = !working_;
   const bool kHasResults = has_scan_ && !working_;
+  scan_->setText(has_cleanup_summary_ && !working_ ? tr("SCAN AGAIN")
+                                                   : tr("SCAN"));
   scan_->setEnabled(kCanConfigure);
   cancel_->setEnabled(working_);
   review_->setEnabled(kHasResults && AnySelected());
@@ -1030,7 +1138,6 @@ void CleanerPage::ShowCleanupReport(const CleanerCleanupResult& result) {
 
 void CleanerPage::Retranslate() {
   title_->setText(tr("SYSTEM CLEANER"));
-  scan_->setText(tr("SCAN"));
   cancel_->setText(tr("CANCEL"));
   review_->setText(tr("REVIEW & CLEAN"));
   status_->setTextFormat(Qt::PlainText);
