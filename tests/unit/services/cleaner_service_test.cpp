@@ -788,4 +788,78 @@ TEST(CleanerService, LogFailureIsReportedWithoutBlockingCleanup) {
   EXPECT_FALSE(fs::exists(fixture.CachePath("cached.bin")));
 }
 
+TEST(CleanerService, ScanReportsInitialMonotonicAndFinalProgress) {
+  CleanerFixture fixture;
+  ASSERT_FALSE(fixture.root.empty());
+  WriteBinary(fixture.CachePath("cached.bin"), "progress");
+  ASSERT_TRUE(fs::create_directories(fixture.CachePath("dir")));
+  WriteBinary(fixture.CachePath("dir/inner.bin"), "inner");
+  CleanerScanOptions options;
+  options.include_app_cache = true;
+  std::vector<tauriel::CleanerProgress> events;
+  const CleanerScanResult kScan = CleanerService::Scan(
+      options, nullptr, [&events](const tauriel::CleanerProgress& progress) {
+        events.push_back(progress);
+      });
+  ASSERT_FALSE(kScan.items.empty());
+  ASSERT_GE(events.size(), 2U);
+  EXPECT_EQ(events.front().phase, tauriel::CleanerPhase::kScanning);
+  EXPECT_EQ(events.front().completed, 0U);
+  EXPECT_EQ(events.front().total, 0U);
+  std::uint64_t last = 0;
+  for (const tauriel::CleanerProgress& event : events) {
+    EXPECT_EQ(event.phase, tauriel::CleanerPhase::kScanning);
+    EXPECT_EQ(event.total, 0U);
+    EXPECT_GE(event.completed, last);
+    last = event.completed;
+  }
+  EXPECT_GT(events.back().completed, 0U);
+  EXPECT_FALSE(events.back().current_path.empty());
+}
+
+TEST(CleanerService, CleanupProgressCountsDeleteTargetsAndHandlesMissingKeep) {
+  CleanerFixture fixture;
+  ASSERT_FALSE(fixture.root.empty());
+  WriteBinary(fixture.CustomPath("a.txt"), "dup");
+  WriteBinary(fixture.CustomPath("b.txt"), "dup");
+  WriteBinary(fixture.CustomPath("c.txt"), "dup");
+  const CleanerScanResult kScan = CleanerService::Scan(
+      WithCustom(CleanerCustomMode::kDuplicates, fixture.custom));
+  ASSERT_EQ(kScan.items.size(), 1U);
+  std::vector<tauriel::CleanerProgress> events;
+  const CleanerCleanupResult kCleanup = CleanerService::Cleanup(
+      kScan,
+      {CleanerSelection{.item_index = 0,
+                        .keep_path = fixture.CustomPath("a.txt")}},
+      nullptr, [&events](const tauriel::CleanerProgress& progress) {
+        events.push_back(progress);
+      });
+  ASSERT_GE(events.size(), 2U);
+  EXPECT_EQ(events.front().phase, tauriel::CleanerPhase::kCleaning);
+  EXPECT_EQ(events.front().completed, 0U);
+  EXPECT_EQ(events.front().total, 2U);
+  std::uint64_t last = 0;
+  for (const tauriel::CleanerProgress& event : events) {
+    EXPECT_EQ(event.phase, tauriel::CleanerPhase::kCleaning);
+    EXPECT_EQ(event.total, 2U);
+    EXPECT_GE(event.completed, last);
+    last = event.completed;
+  }
+  EXPECT_EQ(kCleanup.deleted_targets, 2U);
+  EXPECT_EQ(events.back().completed, events.back().total);
+  EXPECT_FALSE(events.back().current_path.empty());
+  EXPECT_TRUE(fs::exists(fixture.CustomPath("a.txt")));
+
+  std::vector<tauriel::CleanerProgress> cancel_events;
+  std::atomic_bool cancel{true};
+  const CleanerCleanupResult kCancelled = CleanerService::Cleanup(
+      kScan, {CleanerSelection{.item_index = 0}}, &cancel,
+      [&cancel_events](const tauriel::CleanerProgress& progress) {
+        cancel_events.push_back(progress);
+      });
+  EXPECT_TRUE(kCancelled.cancelled);
+  ASSERT_FALSE(cancel_events.empty());
+  EXPECT_LE(cancel_events.back().completed, cancel_events.back().total);
+}
+
 }  // namespace

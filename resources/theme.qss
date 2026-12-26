@@ -425,6 +425,15 @@ QLabel#cleanerStatus {
   color: #b3b9b8;
   font-size: 11px;
 }
+QProgressBar#cleanerProgress {
+  background: #141b1e;
+  border: 1px solid #404749;
+  min-height: 8px;
+  max-height: 8px;
+}
+QProgressBar#cleanerProgress::chunk {
+  background-color: #8ccf7e;
+}
 QLabel#cleanerFilterLabel,
 QLabel#cleanerPathLabel,
 QLabel#cleanerModeLabel,
