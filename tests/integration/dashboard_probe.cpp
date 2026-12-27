@@ -1,6 +1,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <QAbstractItemModel>
 #include <QApplication>
 #include <QBrush>
 #include <QCheckBox>
@@ -24,6 +25,7 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStringList>
+#include <QTableView>
 #include <QTableWidget>
 #include <QThread>
 #include <QTimer>
@@ -1070,6 +1072,17 @@ int main(int argc, char** argv) {
         QStringLiteral("%1/%2 target"));
   CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::CleanerPage",
                               "elapsed %1s") == QStringLiteral("écoulé %1 s"));
+  for (const char* lang : {"id", "ar", "fr", "nl", "es"}) {
+    CHECK(!tauriel::i18n::Lookup(QString::fromLatin1(lang),
+                                 "tauriel::CleanerPage", "+%1 more warnings")
+               .isEmpty());
+  }
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::CleanerPage",
+                              "+%1 more warnings") ==
+        QStringLiteral("+%1 peringatan lainnya"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::CleanerPage",
+                              "+%1 more warnings") ==
+        QStringLiteral("+%1 avertissements supplémentaires"));
   CHECK(tauriel::i18n::Lookup(QStringLiteral("zz"), "tauriel::AppsPage",
                               "ARCHITECTURE")
             .isNull());
@@ -1596,18 +1609,20 @@ int main(int argc, char** argv) {
   CHECK(!cleaner_cancel->isEnabled());
   CHECK(!cleaner_review_btn->isEnabled());
   auto* cleaner_table =
-      cleaner_page_w->findChild<QTableWidget*>(QStringLiteral("cleanerTable"));
+      cleaner_page_w->findChild<QTableView*>(QStringLiteral("cleanerTable"));
   CHECK(cleaner_table != nullptr);
-  CHECK(cleaner_table->columnCount() == 4);
-  CHECK(cleaner_table->horizontalHeaderItem(0)->text() ==
-        QStringLiteral("CATEGORY"));
-  CHECK(cleaner_table->horizontalHeaderItem(1)->text() ==
-        QStringLiteral("ITEM"));
-  CHECK(cleaner_table->horizontalHeaderItem(2)->text() ==
-        QStringLiteral("SIZE"));
-  CHECK(cleaner_table->horizontalHeaderItem(3)->text() ==
-        QStringLiteral("DETAIL"));
-  CHECK(cleaner_table->rowCount() == 0);  // no scan on construction
+  QAbstractItemModel* cleaner_model = cleaner_table->model();
+  CHECK(cleaner_model != nullptr);
+  CHECK(cleaner_model->columnCount() == 4);
+  CHECK(cleaner_model->headerData(0, Qt::Horizontal, Qt::DisplayRole)
+            .toString() == QStringLiteral("CATEGORY"));
+  CHECK(cleaner_model->headerData(1, Qt::Horizontal, Qt::DisplayRole)
+            .toString() == QStringLiteral("ITEM"));
+  CHECK(cleaner_model->headerData(2, Qt::Horizontal, Qt::DisplayRole)
+            .toString() == QStringLiteral("SIZE"));
+  CHECK(cleaner_model->headerData(3, Qt::Horizontal, Qt::DisplayRole)
+            .toString() == QStringLiteral("DETAIL"));
+  CHECK(cleaner_model->rowCount() == 0);  // no scan on construction
   auto* cleaner_cache = cleaner_page_w->findChild<QCheckBox*>(
       QStringLiteral("cleanerCacheCheck"));
   auto* cleaner_trash = cleaner_page_w->findChild<QCheckBox*>(
@@ -1660,11 +1675,16 @@ int main(int argc, char** argv) {
     }
     return false;
   };
-  const auto kFindCleanerRow = [cleaner_table](const std::string& path) {
+  const auto kCleanerCell = [cleaner_model](int row, int column) {
+    return cleaner_model
+        ->data(cleaner_model->index(row, column), Qt::DisplayRole)
+        .toString();
+  };
+  const auto kFindCleanerRow = [cleaner_model](const std::string& path) {
     const QString kPath = QString::fromStdString(path);
-    for (int row = 0; row < cleaner_table->rowCount(); ++row) {
-      if (cleaner_table->item(row, 1) != nullptr &&
-          cleaner_table->item(row, 1)->text() == kPath) {
+    for (int row = 0; row < cleaner_model->rowCount(); ++row) {
+      if (cleaner_model->data(cleaner_model->index(row, 1), Qt::DisplayRole)
+              .toString() == kPath) {
         return row;
       }
     }
@@ -1697,23 +1717,26 @@ int main(int argc, char** argv) {
   CHECK(cleaner_scan->isEnabled());
   CHECK(!cleaner_cancel->isEnabled());
   CHECK(!cleaner_progress->isVisible());
-  CHECK(cleaner_table->rowCount() == 2);
+  CHECK(cleaner_model->rowCount() == 2);
   const int kCacheRow = kFindCleanerRow(kCacheItem.string());
   const int kTrashRow = kFindCleanerRow(kTrashData.string());
   CHECK(kCacheRow >= 0);
   CHECK(kTrashRow >= 0);
-  CHECK(cleaner_table->item(kCacheRow, 0)->text() == QStringLiteral("CACHE"));
-  CHECK(cleaner_table->item(kCacheRow, 2)->text() == QStringLiteral("3.0 K"));
-  CHECK(cleaner_table->item(kCacheRow, 3)->text() ==
-        QStringLiteral("dir · 2 files"));
-  CHECK(cleaner_table->item(kTrashRow, 0)->text() == QStringLiteral("TRASH"));
-  CHECK(cleaner_table->item(kTrashRow, 2)->text() == QStringLiteral("512 B"));
-  CHECK(cleaner_table->item(kTrashRow, 3)->text() == QStringLiteral("entry"));
-  for (int row = 0; row < cleaner_table->rowCount(); ++row) {
-    QTableWidgetItem* category = cleaner_table->item(row, 0);
-    CHECK(category != nullptr);
-    CHECK(category->flags().testFlag(Qt::ItemIsUserCheckable));
-    CHECK(category->checkState() == Qt::Checked);
+  CHECK(kCleanerCell(kCacheRow, 0) == QStringLiteral("CACHE"));
+  CHECK(kCleanerCell(kCacheRow, 2) == QStringLiteral("3.0 K"));
+  CHECK(kCleanerCell(kCacheRow, 3) == QStringLiteral("dir · 2 files"));
+  CHECK(kCleanerCell(kTrashRow, 0) == QStringLiteral("TRASH"));
+  CHECK(kCleanerCell(kTrashRow, 2) == QStringLiteral("512 B"));
+  CHECK(kCleanerCell(kTrashRow, 3) == QStringLiteral("entry"));
+  CHECK(cleaner_model->data(cleaner_model->index(kCacheRow, 1), Qt::ToolTipRole)
+            .toString() == QString::fromStdString(kCacheItem.string()));
+  CHECK(cleaner_model->data(cleaner_model->index(kTrashRow, 1), Qt::ToolTipRole)
+            .toString() == QString::fromStdString(kTrashData.string()));
+  for (int row = 0; row < cleaner_model->rowCount(); ++row) {
+    const QModelIndex kCategory = cleaner_model->index(row, 0);
+    CHECK(cleaner_model->flags(kCategory).testFlag(Qt::ItemIsUserCheckable));
+    CHECK(kCategory.data(Qt::CheckStateRole).toInt() ==
+          static_cast<int>(Qt::Checked));
   }
   CHECK(cleaner_select_all->checkState() == Qt::Checked);
   CHECK(cleaner_review_btn->isEnabled());
@@ -1768,12 +1791,16 @@ int main(int argc, char** argv) {
   CHECK(std::filesystem::exists(kCacheItem));
   CHECK(std::filesystem::exists(kTrashData));
   CHECK(std::filesystem::exists(kTrashInfo / "old.bin.trashinfo"));
-  CHECK(cleaner_table->rowCount() == 2);
+  CHECK(cleaner_model->rowCount() == 2);
 
   // Selection cleanup: unchecking trash leaves it untouched and narrows the
   // review/confirm target count to the single cache directory.
   CHECK(kTrashRow != kCacheRow);
-  cleaner_table->item(kTrashRow, 0)->setCheckState(Qt::Unchecked);
+  CHECK(cleaner_model->setData(cleaner_model->index(kTrashRow, 0),
+                               Qt::Unchecked, Qt::CheckStateRole));
+  CHECK(cleaner_model
+            ->data(cleaner_model->index(kTrashRow, 0), Qt::CheckStateRole)
+            .toInt() == static_cast<int>(Qt::Unchecked));
   QApplication::processEvents();
   CHECK(cleaner_select_all->checkState() == Qt::PartiallyChecked);
   CHECK(cleaner_status->text().contains(QStringLiteral("1 selected (3.0 K)")));
@@ -1809,7 +1836,7 @@ int main(int argc, char** argv) {
   CHECK(!std::filesystem::exists(kCacheItem));
   CHECK(std::filesystem::exists(kTrashData));
   CHECK(std::filesystem::exists(kTrashInfo / "old.bin.trashinfo"));
-  CHECK(cleaner_table->rowCount() == 0);  // processed rows cleared
+  CHECK(cleaner_model->rowCount() == 0);  // processed rows cleared
   CHECK(!cleaner_review_btn->isEnabled());
   CHECK(cleaner_status->text().contains(QStringLiteral("freed 3.0 K")));
   CHECK(cleaner_status->text().contains(QStringLiteral("1 deleted")));
@@ -1872,10 +1899,10 @@ int main(int argc, char** argv) {
   CHECK(CleanerLayoutFits(cleaner_page_w, true));
   CHECK(kWaitCleanerIdle());
   CHECK(!cleaner_progress->isVisible());
-  CHECK(cleaner_table->rowCount() == 1);
-  CHECK(cleaner_table->item(0, 0)->text() == QStringLiteral("DUPES"));
-  CHECK(cleaner_table->item(0, 2)->text() == QStringLiteral("2.0 K"));
-  CHECK(cleaner_table->item(0, 3)->text() == QStringLiteral("3 copies"));
+  CHECK(cleaner_model->rowCount() == 1);
+  CHECK(kCleanerCell(0, 0) == QStringLiteral("DUPES"));
+  CHECK(kCleanerCell(0, 2) == QStringLiteral("2.0 K"));
+  CHECK(kCleanerCell(0, 3) == QStringLiteral("3 copies"));
   CHECK(cleaner_status->text().contains(QStringLiteral("1 items")));
   CHECK(cleaner_status->text().contains(QStringLiteral("2.0 K found")));
   cleaner_review_btn->click();
@@ -1929,7 +1956,7 @@ int main(int argc, char** argv) {
   CHECK(!std::filesystem::exists(kDupesRoot / "c.txt"));
   CHECK(std::filesystem::exists(kDupesRoot / "unique.txt"));
   CHECK(std::filesystem::exists(kDupesRoot));
-  CHECK(cleaner_table->rowCount() == 0);
+  CHECK(cleaner_model->rowCount() == 0);
   CHECK(cleaner_status->text().contains(QStringLiteral("freed 2.0 K")));
   CHECK(cleaner_status->text().contains(QStringLiteral("2 deleted")));
   CHECK(cleaner_status->text().contains(QStringLiteral("0 skipped")));
@@ -1945,6 +1972,113 @@ int main(int argc, char** argv) {
     CHECK(!kLog.contains(
         QString::fromStdString((kDupesRoot / "b.txt").string())));
   }
+
+  // Cleanup report scan-again action: another old file is changed after
+  // scan so cleanup ends in a partial report. Cleanup alone must not start
+  // a scan; the report button closes the report and starts one fresh scan
+  // with the controls unchanged.
+  const std::filesystem::path kReportRoot = kRoot / "report-old";
+  std::filesystem::create_directories(kReportRoot, ec);
+  CHECK(!ec);
+  const std::filesystem::path kReportFile = kReportRoot / "target.bin";
+  CHECK(WriteBytes(kReportFile, 1024, 'R'));
+  CHECK(SetFileAgeDays(kReportFile, 100));
+  cleaner_mode->setCurrentIndex(
+      cleaner_mode->findText(QStringLiteral("OLD FILES")));
+  cleaner_age->setValue(10);
+  cleaner_path->setText(QString::fromStdString(kReportRoot.string()));
+  QApplication::processEvents();
+  cleaner_scan->click();
+  CHECK(cleaner_scan->text() == QStringLiteral("SCAN"));
+  CHECK(!cleaner_scan->isEnabled());
+  CHECK(kWaitCleanerIdle());
+  CHECK(cleaner_model->rowCount() == 1);
+  CHECK(kCleanerCell(0, 0) == QStringLiteral("OLD FILES"));
+  CHECK(WriteBytes(kReportFile, 1200, 'Q'));
+  CHECK(SetFileAgeDays(kReportFile, 101));
+  cleaner_review_btn->click();
+  QApplication::processEvents();
+  cleaner_review_dialog =
+      cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReview"));
+  CHECK(cleaner_review_dialog != nullptr);
+  cleaner_review_confirm = cleaner_review_dialog->findChild<QPushButton*>(
+      QStringLiteral("cleanerReviewConfirm"));
+  CHECK(cleaner_review_confirm != nullptr);
+  cleaner_review_confirm->click();
+  CHECK(!cleaner_scan->isEnabled());
+  CHECK(cleaner_cancel->isEnabled());
+  CHECK(kWaitCleanerIdle());
+  CHECK(cleaner_scan->isEnabled());
+  CHECK(!cleaner_cancel->isEnabled());
+  CHECK(!cleaner_progress->isVisible());
+  CHECK(cleaner_scan->text() == QStringLiteral("SCAN AGAIN"));
+  QApplication::processEvents();
+  auto* cleaner_report_rescan =
+      cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReport"));
+  CHECK(cleaner_report_rescan != nullptr);
+  CHECK(cleaner_report_rescan->isVisible());
+  CHECK(cleaner_model->rowCount() == 0);  // no auto rescan after cleanup
+  CHECK(cleaner_status->text().contains(QStringLiteral("1 skipped")));
+  auto* cleaner_report_scan_again =
+      cleaner_report_rescan->findChild<QPushButton*>(
+          QStringLiteral("cleanerReportScanAgain"));
+  CHECK(cleaner_report_scan_again != nullptr);
+  CHECK(cleaner_report_scan_again->isVisible());
+  CHECK(cleaner_report_scan_again->text() == QStringLiteral("SCAN AGAIN"));
+  cleaner_report_scan_again->click();
+  CHECK(!cleaner_report_rescan->isVisible());
+  CHECK(!cleaner_scan->isEnabled());
+  CHECK(cleaner_cancel->isEnabled());
+  CHECK(cleaner_progress->isVisible());
+  CHECK(cleaner_status->text().startsWith(QStringLiteral("scanning…")));
+  CHECK(cleaner_custom->isChecked());
+  CHECK(!cleaner_cache->isChecked());
+  CHECK(!cleaner_trash->isChecked());
+  CHECK(cleaner_path->text() == QString::fromStdString(kReportRoot.string()));
+  CHECK(cleaner_mode->currentText() == QStringLiteral("OLD FILES"));
+  CHECK(cleaner_age->value() == 10);
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  CHECK(cleaner_page_w->findChild<QDialog*>(QStringLiteral("cleanerReport")) ==
+        nullptr);
+  CHECK(kWaitCleanerIdle());
+  CHECK(!cleaner_progress->isVisible());
+  CHECK(cleaner_model->rowCount() == 1);
+  CHECK(kCleanerCell(0, 0) == QStringLiteral("OLD FILES"));
+  CHECK(kCleanerCell(0, 1) == QString::fromStdString(kReportFile.string()));
+
+  // Bounded warning summary: four depth-limit warnings render the first
+  // three plus a +1 summary, with each warning elided to its budget.
+  const std::filesystem::path kDeepRoot = kRoot / "deep-warnings";
+  std::string shared = kDeepRoot.string();
+  for (int i = 0; i < 200; ++i) {
+    shared += "/a";
+  }
+  std::filesystem::create_directories(shared, ec);
+  CHECK(!ec);
+  for (int branch = 0; branch < 4; ++branch) {
+    std::string path = shared + "/b" + std::to_string(100 + branch);
+    for (int i = 0; i < 57; ++i) {
+      path += "/c";
+    }
+    std::filesystem::create_directories(path, ec);
+    CHECK(!ec);
+  }
+  cleaner_mode->setCurrentIndex(
+      cleaner_mode->findText(QStringLiteral("DUPLICATES")));
+  cleaner_path->setText(QString::fromStdString(kDeepRoot.string()));
+  QApplication::processEvents();
+  cleaner_scan->click();
+  CHECK(!cleaner_scan->isEnabled());
+  CHECK(kWaitCleanerIdle());
+  CHECK(cleaner_model->rowCount() == 0);
+  CHECK(cleaner_status->text().contains(QStringLiteral("warnings: ")));
+  CHECK(cleaner_status->text().count(
+            QStringLiteral("folder depth limit reached")) == 3);
+  CHECK(cleaner_status->text().contains(QStringLiteral("+1 more warnings")));
+  CHECK(cleaner_status->text().contains(QStringLiteral("…")));
+  CHECK(!cleaner_status->text().contains(QString::fromStdString(shared)));
+  CHECK(cleaner_status->text().size() < 700);
+  CHECK(CleanerLayoutFits(cleaner_page_w));
 
   // Changed old file after scan: cleanup skips that target, deletes the
   // unchanged one, clears the stale rows, and opens the partial report.
@@ -1962,18 +2096,15 @@ int main(int argc, char** argv) {
   CHECK(cleaner_status->text().startsWith(QStringLiteral("scanning…")));
   CHECK(kWaitCleanerIdle());
   CHECK(!cleaner_progress->isVisible());
-  CHECK(cleaner_table->rowCount() == 2);
+  CHECK(cleaner_model->rowCount() == 2);
   const int kStableRow = kFindCleanerRow(kOldStable.string());
   const int kChangedRow = kFindCleanerRow(kOldChanged.string());
   CHECK(kStableRow >= 0);
   CHECK(kChangedRow >= 0);
-  CHECK(cleaner_table->item(kStableRow, 0)->text() ==
-        QStringLiteral("OLD FILES"));
-  CHECK(cleaner_table->item(kStableRow, 2)->text() == QStringLiteral("2.0 K"));
-  CHECK(cleaner_table->item(kStableRow, 3)
-            ->text()
-            .endsWith(QStringLiteral(" days")));
-  CHECK(cleaner_table->item(kChangedRow, 2)->text() == QStringLiteral("1.0 K"));
+  CHECK(kCleanerCell(kStableRow, 0) == QStringLiteral("OLD FILES"));
+  CHECK(kCleanerCell(kStableRow, 2) == QStringLiteral("2.0 K"));
+  CHECK(kCleanerCell(kStableRow, 3).endsWith(QStringLiteral(" days")));
+  CHECK(kCleanerCell(kChangedRow, 2) == QStringLiteral("1.0 K"));
   CHECK(WriteBytes(kOldChanged, 300, 'X'));
   cleaner_review_btn->click();
   QApplication::processEvents();
@@ -2024,9 +2155,11 @@ int main(int argc, char** argv) {
   CHECK(cleaner_report_table->item(0, 2)->text() == QStringLiteral("0 B"));
   CHECK(cleaner_report_table->item(0, 3)->text().contains(
       QStringLiteral("changed")));
+  CHECK(cleaner_report_table->item(0, 3)->toolTip().contains(
+      QStringLiteral("changed")));
   CHECK(!std::filesystem::exists(kOldStable));
   CHECK(std::filesystem::exists(kOldChanged));
-  CHECK(cleaner_table->rowCount() == 0);
+  CHECK(cleaner_model->rowCount() == 0);
   CHECK(!cleaner_review_btn->isEnabled());
   CHECK(cleaner_status->text().contains(QStringLiteral("freed 2.0 K")));
   CHECK(cleaner_status->text().contains(QStringLiteral("1 deleted")));

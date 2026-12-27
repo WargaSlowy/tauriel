@@ -88,7 +88,9 @@ struct CleanerScanOptions {
 struct CleanerScanResult {
   std::vector<CleanerItem> items;
   bool cancelled = false;
+  bool truncated = false;
   std::uint64_t skipped = 0;
+  std::uint64_t omitted_warnings = 0;
   std::vector<std::string> warnings;
   std::string canonical_custom_root;
 };

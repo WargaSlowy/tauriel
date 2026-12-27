@@ -133,14 +133,16 @@ QLabel#axis {
   font-size: 10px;
 }
 
-QTableWidget {
+QTableWidget,
+QTableView#cleanerTable {
   background: #232a2d;
   color: #dadada;
   border: 1px solid #404749;
   alternate-background-color: #2d3437;
   font-size: 11px;
 }
-QTableWidget::item { padding: 3px 6px; }
+QTableWidget::item,
+QTableView#cleanerTable::item { padding: 3px 6px; }
 QHeaderView::section {
   background: #141b1e;
   color: #b3b9b8;
@@ -263,6 +265,7 @@ QPushButton#cleanerScan,
 QPushButton#cleanerCancel,
 QPushButton#cleanerReview,
 QPushButton#cleanerReviewCancel,
+QPushButton#cleanerReportScanAgain,
 QPushButton#cleanerReportClose {
   background: #232a2d;
   color: #dadada;
@@ -285,6 +288,7 @@ QPushButton#cleanerScan:hover,
 QPushButton#cleanerCancel:hover,
 QPushButton#cleanerReview:hover,
 QPushButton#cleanerReviewCancel:hover,
+QPushButton#cleanerReportScanAgain:hover,
 QPushButton#cleanerReportClose:hover {
   background: #8ccf7e;
   color: #141b1e;
@@ -411,6 +415,7 @@ QPushButton#cleanerCancel:disabled,
 QPushButton#cleanerReview:disabled,
 QPushButton#cleanerReviewCancel:disabled,
 QPushButton#cleanerReviewConfirm:disabled,
+QPushButton#cleanerReportScanAgain:disabled,
 QPushButton#cleanerReportClose:disabled {
   background: #232a2d;
   color: #6c7275;

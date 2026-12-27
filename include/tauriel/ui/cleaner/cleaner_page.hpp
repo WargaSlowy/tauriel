@@ -1,8 +1,10 @@
 #ifndef TAURIEL_CLEANER_PAGE_HPP
 #define TAURIEL_CLEANER_PAGE_HPP
 
+#include <QAbstractTableModel>
 #include <QElapsedTimer>
 #include <QString>
+#include <QVariant>
 #include <QWidget>
 #include <atomic>
 #include <cstdint>
@@ -24,7 +26,7 @@ class QProgressBar;
 class QPushButton;
 class QSpinBox;
 class QStringListModel;
-class QTableWidget;
+class QTableView;
 class QThread;
 class QTimer;
 class QVBoxLayout;
@@ -40,6 +42,26 @@ class CleanerPage : public QWidget {
   void Retranslate();
 
  private:
+  class TableModel : public QAbstractTableModel {
+   public:
+    explicit TableModel(CleanerPage* page);
+    [[nodiscard]] int rowCount(const QModelIndex& parent) const override;
+    [[nodiscard]] int columnCount(const QModelIndex& parent) const override;
+    [[nodiscard]] QVariant data(const QModelIndex& index,
+                                int role) const override;
+    bool setData(const QModelIndex& index, const QVariant& value,
+                 int role) override;
+    [[nodiscard]] QVariant headerData(int section, Qt::Orientation orientation,
+                                      int role) const override;
+    [[nodiscard]] Qt::ItemFlags flags(const QModelIndex& index) const override;
+    void Reset();
+    void RefreshHeaders();
+    void RefreshSelection();
+
+   private:
+    CleanerPage* page_ = nullptr;
+  };
+
   void Build();
   void StartScan();
   void StartCleanup(const std::vector<CleanerSelection>& selections);
@@ -107,7 +129,8 @@ class CleanerPage : public QWidget {
   QCheckBox* select_all_ = nullptr;
   QLabel* filter_label_ = nullptr;
   QComboBox* filter_ = nullptr;
-  QTableWidget* results_table_ = nullptr;
+  QTableView* results_table_ = nullptr;
+  TableModel* table_model_ = nullptr;
 
   Card locations_card_;
   QCheckBox* cache_check_ = nullptr;

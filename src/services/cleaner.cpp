@@ -36,10 +36,63 @@ constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
 constexpr int kMaxDepth = 256;
 constexpr std::int64_t kSecondsPerDay = 86400;
 constexpr std::size_t kIoBufferSize = std::size_t{64} * 1024;
+constexpr std::size_t kMaxScanItems = 1000;
+constexpr std::uint64_t kMaxScanTargets = 2000;
+constexpr std::size_t kMaxScanWarnings = 20;
 
 bool CancelRequested(const std::atomic_bool* cancel) {
   return cancel != nullptr && cancel->load(std::memory_order_relaxed);
 }
+
+struct OwnedFd {
+  OwnedFd() = default;
+  explicit OwnedFd(int descriptor) : fd(descriptor) {}
+  ~OwnedFd() { Reset(); }
+  OwnedFd(const OwnedFd&) = delete;
+  OwnedFd& operator=(const OwnedFd&) = delete;
+  OwnedFd(OwnedFd&& other) noexcept : fd(other.fd) { other.fd = -1; }
+  OwnedFd& operator=(OwnedFd&& other) noexcept {
+    if (this != &other) {
+      Reset();
+      fd = other.fd;
+      other.fd = -1;
+    }
+    return *this;
+  }
+  void Reset(int new_fd = -1) {
+    if (fd >= 0) {
+      ::close(fd);
+    }
+    fd = new_fd;
+  }
+  [[nodiscard]] bool Valid() const { return fd >= 0; }
+  int fd = -1;
+};
+
+struct DirStream {
+  explicit DirStream(DIR* stream) : dir(stream) {}
+  ~DirStream() {
+    if (dir != nullptr) {
+      ::closedir(dir);
+    }
+  }
+  DirStream(const DirStream&) = delete;
+  DirStream& operator=(const DirStream&) = delete;
+  DirStream(DirStream&& other) noexcept : dir(other.dir) {
+    other.dir = nullptr;
+  }
+  DirStream& operator=(DirStream&& other) noexcept {
+    if (this != &other) {
+      if (dir != nullptr) {
+        ::closedir(dir);
+      }
+      dir = other.dir;
+      other.dir = nullptr;
+    }
+    return *this;
+  }
+  DIR* dir = nullptr;
+};
 
 constexpr std::chrono::milliseconds kProgressInterval{100};
 
@@ -81,6 +134,101 @@ struct ProgressReporter {
 std::string ErrnoMessage(int error) {
   return std::error_code(error, std::generic_category()).message();
 }
+
+bool ListNamesAt(int dir_fd, const std::atomic_bool* cancel,
+                 std::vector<std::string>& names, bool& cancelled,
+                 std::string& error) {
+  names.clear();
+  cancelled = false;
+  if (CancelRequested(cancel)) {
+    cancelled = true;
+    return false;
+  }
+  const int kDup = ::fcntl(dir_fd, F_DUPFD_CLOEXEC, 0);
+  if (kDup < 0) {
+    error = ErrnoMessage(errno);
+    return false;
+  }
+  DirStream stream(::fdopendir(kDup));
+  if (stream.dir == nullptr) {
+    const int kError = errno;
+    ::close(kDup);
+    error = ErrnoMessage(kError);
+    return false;
+  }
+  while (true) {
+    if (CancelRequested(cancel)) {
+      cancelled = true;
+      return false;
+    }
+    errno = 0;
+    const struct dirent* entry = ::readdir(stream.dir);
+    if (entry == nullptr) {
+      if (errno != 0) {
+        error = ErrnoMessage(errno);
+        return false;
+      }
+      break;
+    }
+    if (std::strcmp(entry->d_name, ".") == 0 ||
+        std::strcmp(entry->d_name, "..") == 0) {
+      continue;
+    }
+    names.emplace_back(entry->d_name);
+  }
+  std::ranges::sort(names);
+  return true;
+}
+
+struct ScanContext {
+  CleanerScanResult& result;
+  std::uint64_t stored_targets = 0;
+
+  void AddWarning(const std::string& warning) {
+    if (result.warnings.size() < kMaxScanWarnings) {
+      result.warnings.push_back(warning);
+    } else {
+      ++result.omitted_warnings;
+    }
+  }
+
+  void AddItem(CleanerItem item) {
+    if (result.items.size() >= kMaxScanItems) {
+      result.truncated = true;
+      return;
+    }
+    const std::uint64_t kItemTargets = item.targets.size();
+    if (stored_targets + kItemTargets > kMaxScanTargets) {
+      result.truncated = true;
+      if (item.category != CleanerCategory::kDuplicateFiles) {
+        return;
+      }
+      const std::uint64_t kRemaining = kMaxScanTargets - stored_targets;
+      if (kRemaining < 2) {
+        return;
+      }
+      item.targets.resize(static_cast<std::size_t>(kRemaining));
+      item.copy_count = kRemaining;
+      const std::uint64_t kPerTarget = item.targets[0].bytes;
+      item.reclaimable_bytes = kPerTarget * (kRemaining - 1);
+    }
+    stored_targets += item.targets.size();
+    result.items.push_back(std::move(item));
+  }
+
+  void FinalizeWarnings() {
+    if (!result.truncated) {
+      return;
+    }
+    const std::string kWarning = "scan results truncated";
+    if (result.warnings.size() < kMaxScanWarnings) {
+      result.warnings.push_back(kWarning);
+    } else {
+      result.warnings.back() = kWarning;
+      ++result.omitted_warnings;
+    }
+  }
+};
 
 bool HasTraversalArtifact(const std::string& raw) {
   if (raw.empty() || raw.find('\0') != std::string::npos || raw.back() == '/') {
@@ -263,7 +411,59 @@ struct TrashLocation {
   std::optional<fs::path> info;
   std::string error;
   std::string info_error;
+  OwnedFd files_fd;
+  OwnedFd info_fd;
+  dev_t files_dev = 0;
 };
+
+struct TrashDirCheck {
+  OwnedFd fd;
+  dev_t dev = 0;
+  std::string error;
+};
+
+TrashDirCheck InspectTrashDirectory(const fs::path& raw, std::string_view kind,
+                                    bool quiet_if_missing) {
+  TrashDirCheck result;
+  struct stat info{};
+  if (::lstat(raw.c_str(), &info) != 0) {
+    if (!quiet_if_missing) {
+      result.error =
+          "trash " + std::string(kind) + " folder not found: " + raw.string();
+    }
+    return result;
+  }
+  const std::string kPrefix = "trash " + std::string(kind) + " folder ";
+  if (!S_ISDIR(info.st_mode)) {
+    result.error = kPrefix + "is not a real directory: " + raw.string();
+    return result;
+  }
+  if (kind == "files" && ::access(raw.c_str(), R_OK | X_OK) != 0) {
+    result.error = kPrefix + "is not readable: " + raw.string();
+    return result;
+  }
+  std::error_code ec;
+  const fs::path kCanonical = fs::canonical(raw, ec);
+  if (ec || kCanonical != raw) {
+    result.error = kPrefix + "is not stable: " + raw.string();
+    return result;
+  }
+  const int kFd =
+      ::open(raw.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (kFd < 0) {
+    result.error = kPrefix + "is not readable: " + raw.string();
+    return result;
+  }
+  struct stat opened{};
+  if (::fstat(kFd, &opened) != 0 || !S_ISDIR(opened.st_mode)) {
+    ::close(kFd);
+    result.error = kPrefix + "is not stable: " + raw.string();
+    return result;
+  }
+  result.fd.Reset(kFd);
+  result.dev = opened.st_dev;
+  return result;
+}
 
 TrashLocation ResolveTrashLocation() {
   TrashLocation location;
@@ -282,44 +482,24 @@ TrashLocation ResolveTrashLocation() {
   location.root = *kRoot;
 
   const fs::path kFilesRaw = *kRoot / "files";
-  struct stat files_info{};
-  if (::lstat(kFilesRaw.c_str(), &files_info) != 0) {
-    location.error = "trash files folder not found: " + kFilesRaw.string();
-  } else if (!S_ISDIR(files_info.st_mode)) {
-    location.error =
-        "trash files folder is not a real directory: " + kFilesRaw.string();
-  } else if (::access(kFilesRaw.c_str(), R_OK | X_OK) != 0) {
-    location.error =
-        "trash files folder is not readable: " + kFilesRaw.string();
-  } else {
-    std::error_code ec;
-    const fs::path kFilesCanonical = fs::canonical(kFilesRaw, ec);
-    if (ec || kFilesCanonical != kFilesRaw) {
-      location.error =
-          "trash files folder is not stable: " + kFilesRaw.string();
-    } else {
-      location.files = kFilesRaw;
-    }
+  TrashDirCheck files = InspectTrashDirectory(kFilesRaw, "files", false);
+  if (!files.error.empty()) {
+    location.error = std::move(files.error);
+  }
+  if (files.fd.Valid()) {
+    location.files = kFilesRaw;
+    location.files_dev = files.dev;
+    location.files_fd = std::move(files.fd);
   }
 
   const fs::path kInfoRaw = *kRoot / "info";
-  std::error_code ec;
-  const fs::file_status kInfoStatus = fs::symlink_status(kInfoRaw, ec);
-  if (!ec && fs::exists(kInfoStatus)) {
-    struct stat info_stat{};
-    if (::lstat(kInfoRaw.c_str(), &info_stat) != 0 ||
-        !S_ISDIR(info_stat.st_mode)) {
-      location.info_error =
-          "trash info folder is not a real directory: " + kInfoRaw.string();
-    } else {
-      const fs::path kInfoCanonical = fs::canonical(kInfoRaw, ec);
-      if (ec || kInfoCanonical != kInfoRaw) {
-        location.info_error =
-            "trash info folder is not stable: " + kInfoRaw.string();
-      } else {
-        location.info = kInfoRaw;
-      }
-    }
+  TrashDirCheck info = InspectTrashDirectory(kInfoRaw, "info", true);
+  if (!info.error.empty()) {
+    location.info_error = std::move(info.error);
+  }
+  if (info.fd.Valid()) {
+    location.info = kInfoRaw;
+    location.info_fd = std::move(info.fd);
   }
   return location;
 }
@@ -348,26 +528,27 @@ bool SameInode(const CleanerFileIdentity& expected, const struct stat& info) {
          expected.inode == static_cast<std::uint64_t>(info.st_ino);
 }
 
-bool ListSorted(const fs::path& directory, std::vector<fs::path>& entries,
-                std::string& error) {
+bool ListSorted(const fs::path& directory, const std::atomic_bool* cancel,
+                std::vector<fs::path>& entries, std::string& error,
+                bool& cancelled) {
   entries.clear();
-  std::error_code ec;
-  fs::directory_iterator iterator(directory, ec);
-  if (ec) {
-    error = ec.message();
+  cancelled = false;
+  const int kFd = ::open(directory.c_str(),
+                         O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (kFd < 0) {
+    error = ErrnoMessage(errno);
     return false;
   }
-  const fs::directory_iterator kEnd;
-  for (; iterator != kEnd; iterator.increment(ec)) {
-    if (ec) {
-      error = ec.message();
-      return false;
-    }
-    entries.push_back(iterator->path());
+  OwnedFd owned;
+  owned.Reset(kFd);
+  std::vector<std::string> names;
+  if (!ListNamesAt(owned.fd, cancel, names, cancelled, error)) {
+    return false;
   }
-  std::ranges::sort(entries, [](const fs::path& left, const fs::path& right) {
-    return left.filename().native() < right.filename().native();
-  });
+  entries.reserve(names.size());
+  for (const std::string& name : names) {
+    entries.push_back(directory / name);
+  }
   return true;
 }
 
@@ -422,7 +603,11 @@ bool SummarizeTree(const fs::path& directory, dev_t allowed_dev,
   }
   std::vector<fs::path> entries;
   std::string error;
-  if (!ListSorted(directory, entries, error)) {
+  bool cancelled = false;
+  if (!ListSorted(directory, cancel, entries, error, cancelled)) {
+    if (cancelled) {
+      return false;
+    }
     out.unreadable = true;
     return true;
   }
@@ -446,19 +631,22 @@ struct WalkedFile {
 bool WalkRegularFiles(const fs::path& directory, dev_t allowed_dev,
                       const std::atomic_bool* cancel,
                       ProgressReporter& progress,
-                      std::vector<WalkedFile>& files, std::uint64_t& skipped,
-                      std::vector<std::string>& warnings, int depth) {
+                      std::vector<WalkedFile>& files, ScanContext& scan,
+                      int depth) {
   if (depth > kMaxDepth) {
-    ++skipped;
-    warnings.push_back("folder depth limit reached: " + directory.string());
+    ++scan.result.skipped;
+    scan.AddWarning("folder depth limit reached: " + directory.string());
     return true;
   }
   std::vector<fs::path> entries;
   std::string error;
-  if (!ListSorted(directory, entries, error)) {
-    ++skipped;
-    warnings.push_back("cannot read folder " + directory.string() + ": " +
-                       error);
+  bool cancelled = false;
+  if (!ListSorted(directory, cancel, entries, error, cancelled)) {
+    if (cancelled) {
+      return false;
+    }
+    ++scan.result.skipped;
+    scan.AddWarning("cannot read folder " + directory.string() + ": " + error);
     return true;
   }
   for (const fs::path& entry : entries) {
@@ -468,20 +656,20 @@ bool WalkRegularFiles(const fs::path& directory, dev_t allowed_dev,
     progress.Advance(entry.string());
     struct stat info{};
     if (::lstat(entry.c_str(), &info) != 0) {
-      ++skipped;
+      ++scan.result.skipped;
       continue;
     }
     if (S_ISLNK(info.st_mode)) {
-      ++skipped;
+      ++scan.result.skipped;
       continue;
     }
     if (S_ISDIR(info.st_mode)) {
       if (info.st_dev != allowed_dev) {
-        ++skipped;
+        ++scan.result.skipped;
         continue;
       }
-      if (!WalkRegularFiles(entry, allowed_dev, cancel, progress, files,
-                            skipped, warnings, depth + 1)) {
+      if (!WalkRegularFiles(entry, allowed_dev, cancel, progress, files, scan,
+                            depth + 1)) {
         return false;
       }
       continue;
@@ -490,7 +678,7 @@ bool WalkRegularFiles(const fs::path& directory, dev_t allowed_dev,
       files.push_back(WalkedFile{.path = entry, .info = info});
       continue;
     }
-    ++skipped;
+    ++scan.result.skipped;
   }
   return true;
 }
@@ -515,24 +703,47 @@ void DigestStat(std::uint64_t& hash, char tag, std::string_view relative,
   DigestString(hash, std::to_string(info.st_mtim.tv_nsec));
 }
 
-bool ComputeFileDigest(const fs::path& path, std::uint64_t& digest,
-                       std::string& error) {
-  const int kFd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-  if (kFd < 0) {
-    error = "cannot open " + path.string() + ": " + ErrnoMessage(errno);
-    return false;
+enum class IoResult : std::uint8_t { kOk, kCancelled, kError };
+
+ssize_t ReadRetry(int fd, char* buffer, std::size_t size) {
+  while (true) {
+    const ssize_t kRead = ::read(fd, buffer, size);
+    if (kRead >= 0 || errno != EINTR) {
+      return kRead;
+    }
+  }
+}
+
+IoResult DigestOpenedFile(int fd, const fs::path& display_path,
+                          const CleanerFileIdentity* expected,
+                          const std::atomic_bool* cancel, std::uint64_t& digest,
+                          std::string& error) {
+  struct stat info{};
+  if (::fstat(fd, &info) != 0) {
+    error =
+        "cannot inspect " + display_path.string() + ": " + ErrnoMessage(errno);
+    return IoResult::kError;
+  }
+  if (!S_ISREG(info.st_mode)) {
+    error = "file is no longer a regular file: " + display_path.string();
+    return IoResult::kError;
+  }
+  if (expected != nullptr && !SameIdentity(*expected, info)) {
+    error = "file identity changed after scan: " + display_path.string();
+    return IoResult::kError;
   }
   digest = kFnvOffset;
   std::array<char, kIoBufferSize> buffer{};
   while (true) {
-    const ssize_t kRead = ::read(kFd, buffer.data(), buffer.size());
+    if (CancelRequested(cancel)) {
+      error = "cancelled";
+      return IoResult::kCancelled;
+    }
+    const ssize_t kRead = ReadRetry(fd, buffer.data(), buffer.size());
     if (kRead < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      error = "cannot read " + path.string() + ": " + ErrnoMessage(errno);
-      ::close(kFd);
-      return false;
+      error =
+          "cannot read " + display_path.string() + ": " + ErrnoMessage(errno);
+      return IoResult::kError;
     }
     if (kRead == 0) {
       break;
@@ -542,69 +753,93 @@ bool ComputeFileDigest(const fs::path& path, std::uint64_t& digest,
       digest *= kFnvPrime;
     }
   }
-  ::close(kFd);
-  return true;
+  return IoResult::kOk;
 }
 
-bool FilesEqual(const fs::path& first, const fs::path& second, bool& equal,
-                std::string& error) {
+IoResult ComputeFileDigest(const fs::path& path,
+                           const CleanerFileIdentity* expected,
+                           const std::atomic_bool* cancel,
+                           std::uint64_t& digest, std::string& error) {
+  const int kFd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (kFd < 0) {
+    error = "cannot open " + path.string() + ": " + ErrnoMessage(errno);
+    return IoResult::kError;
+  }
+  OwnedFd owned(kFd);
+  return DigestOpenedFile(owned.fd, path, expected, cancel, digest, error);
+}
+
+IoResult FilesEqual(const fs::path& first,
+                    const CleanerFileIdentity& first_identity,
+                    const fs::path& second,
+                    const CleanerFileIdentity& second_identity,
+                    const std::atomic_bool* cancel, bool& equal,
+                    std::string& error) {
   equal = false;
+  if (CancelRequested(cancel)) {
+    error = "cancelled";
+    return IoResult::kCancelled;
+  }
   const int kFirstFd = ::open(first.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (kFirstFd < 0) {
     error = "cannot open " + first.string() + ": " + ErrnoMessage(errno);
-    return false;
+    return IoResult::kError;
   }
+  OwnedFd first_fd(kFirstFd);
   const int kSecondFd =
       ::open(second.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (kSecondFd < 0) {
     error = "cannot open " + second.string() + ": " + ErrnoMessage(errno);
-    ::close(kFirstFd);
-    return false;
+    return IoResult::kError;
+  }
+  OwnedFd second_fd(kSecondFd);
+  struct stat first_info{};
+  struct stat second_info{};
+  if (::fstat(first_fd.fd, &first_info) != 0 ||
+      ::fstat(second_fd.fd, &second_info) != 0) {
+    error = "cannot inspect files for comparison: " + ErrnoMessage(errno);
+    return IoResult::kError;
+  }
+  if (!S_ISREG(first_info.st_mode) || !S_ISREG(second_info.st_mode)) {
+    error = "file is no longer a regular file";
+    return IoResult::kError;
+  }
+  if (!SameIdentity(first_identity, first_info) ||
+      !SameIdentity(second_identity, second_info)) {
+    error = "file identity changed after scan";
+    return IoResult::kError;
   }
   std::array<char, kIoBufferSize> first_buffer{};
   std::array<char, kIoBufferSize> second_buffer{};
-  bool ok = true;
   while (true) {
+    if (CancelRequested(cancel)) {
+      error = "cancelled";
+      return IoResult::kCancelled;
+    }
     const ssize_t kFirstRead =
-        ::read(kFirstFd, first_buffer.data(), first_buffer.size());
+        ReadRetry(first_fd.fd, first_buffer.data(), first_buffer.size());
     if (kFirstRead < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
       error = "cannot read " + first.string() + ": " + ErrnoMessage(errno);
-      ok = false;
-      break;
+      return IoResult::kError;
     }
     const ssize_t kSecondRead =
-        ::read(kSecondFd, second_buffer.data(), second_buffer.size());
+        ReadRetry(second_fd.fd, second_buffer.data(), second_buffer.size());
     if (kSecondRead < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
       error = "cannot read " + second.string() + ": " + ErrnoMessage(errno);
-      ok = false;
-      break;
+      return IoResult::kError;
     }
     if (kFirstRead != kSecondRead) {
-      equal = false;
-      break;
+      return IoResult::kOk;
     }
     if (kFirstRead == 0) {
       equal = true;
-      break;
+      return IoResult::kOk;
     }
     if (std::memcmp(first_buffer.data(), second_buffer.data(),
                     static_cast<std::size_t>(kFirstRead)) != 0) {
-      equal = false;
-      break;
+      return IoResult::kOk;
     }
   }
-  ::close(kFirstFd);
-  ::close(kSecondFd);
-  if (!ok) {
-    error = error.empty() ? "file comparison failed" : error;
-  }
-  return ok;
 }
 
 struct FolderCheck {
@@ -690,7 +925,11 @@ bool CheckOldFolderTree(const fs::path& directory, const std::string& relative,
   DigestStat(out.digest, 'D', relative, info);
   std::vector<fs::path> entries;
   std::string error;
-  if (!ListSorted(directory, entries, error)) {
+  bool cancelled = false;
+  if (!ListSorted(directory, cancel, entries, error, cancelled)) {
+    if (cancelled) {
+      return false;
+    }
     out.eligible = false;
     out.hard_fail = true;
     return true;
@@ -714,63 +953,35 @@ bool CheckOldFolderTree(const fs::path& directory, const std::string& relative,
   return true;
 }
 
-bool ScanCache(const fs::path& root, const std::atomic_bool* cancel,
-               ProgressReporter& progress, CleanerScanResult& result) {
-  dev_t root_dev = 0;
-  struct stat root_info{};
-  if (::lstat(root.c_str(), &root_info) != 0 || !S_ISDIR(root_info.st_mode)) {
-    result.warnings.push_back("application cache root is unavailable: " +
-                              root.string());
+bool ScanCacheEntry(const fs::path& child, dev_t root_dev,
+                    const std::atomic_bool* cancel, ProgressReporter& progress,
+                    ScanContext& scan) {
+  CleanerScanResult& result = scan.result;
+  progress.Advance(child.string());
+  struct stat info{};
+  if (::lstat(child.c_str(), &info) != 0) {
+    ++result.skipped;
     return true;
   }
-  root_dev = root_info.st_dev;
-  std::vector<fs::path> children;
-  std::string error;
-  if (!ListSorted(root, children, error)) {
-    result.warnings.push_back("cannot read application cache root " +
-                              root.string() + ": " + error);
+  if (S_ISLNK(info.st_mode)) {
+    ++result.skipped;
     return true;
   }
-  for (const fs::path& child : children) {
-    if (CancelRequested(cancel)) {
-      result.cancelled = true;
-      return false;
-    }
-    progress.Advance(child.string());
-    struct stat info{};
-    if (::lstat(child.c_str(), &info) != 0) {
-      ++result.skipped;
-      continue;
-    }
-    if (S_ISLNK(info.st_mode)) {
-      ++result.skipped;
-      continue;
-    }
-    if (S_ISREG(info.st_mode)) {
-      CleanerTarget target;
-      target.path = child.string();
-      target.directory = false;
-      target.bytes =
-          info.st_size > 0 ? static_cast<std::uint64_t>(info.st_size) : 0;
-      target.files = 1;
-      target.identity = IdentityFromStat(info);
-      CleanerItem item;
-      item.category = CleanerCategory::kApplicationCache;
-      item.label = target.path;
-      item.reclaimable_bytes = target.bytes;
-      item.file_count = 1;
-      item.targets.push_back(std::move(target));
-      result.items.push_back(std::move(item));
-      continue;
-    }
-    if (!S_ISDIR(info.st_mode)) {
-      ++result.skipped;
-      continue;
-    }
-    if (info.st_dev != root_dev) {
-      ++result.skipped;
-      continue;
-    }
+  if (!S_ISREG(info.st_mode) && !S_ISDIR(info.st_mode)) {
+    ++result.skipped;
+    return true;
+  }
+  if (S_ISDIR(info.st_mode) && info.st_dev != root_dev) {
+    ++result.skipped;
+    return true;
+  }
+  std::uint64_t bytes = 0;
+  std::uint64_t files = 0;
+  bool directory = false;
+  if (S_ISREG(info.st_mode)) {
+    bytes = info.st_size > 0 ? static_cast<std::uint64_t>(info.st_size) : 0;
+    files = 1;
+  } else {
     TreeSummary summary;
     if (!SummarizeTree(child, root_dev, cancel, progress, summary, 0)) {
       result.cancelled = true;
@@ -779,28 +990,68 @@ bool ScanCache(const fs::path& root, const std::atomic_bool* cancel,
     result.skipped += summary.skipped;
     if (summary.foreign || summary.unreadable) {
       ++result.skipped;
-      continue;
+      return true;
     }
-    CleanerTarget target;
-    target.path = child.string();
-    target.directory = true;
-    target.bytes = summary.bytes;
-    target.files = summary.files;
-    target.identity = IdentityFromStat(info);
-    CleanerItem item;
-    item.category = CleanerCategory::kApplicationCache;
-    item.label = target.path;
-    item.reclaimable_bytes = summary.bytes;
-    item.file_count = summary.files;
-    item.targets.push_back(std::move(target));
-    result.items.push_back(std::move(item));
+    bytes = summary.bytes;
+    files = summary.files;
+    directory = true;
+  }
+  CleanerTarget target;
+  target.path = child.string();
+  target.directory = directory;
+  target.bytes = bytes;
+  target.files = files;
+  target.identity = IdentityFromStat(info);
+  CleanerItem item;
+  item.category = CleanerCategory::kApplicationCache;
+  item.label = target.path;
+  item.reclaimable_bytes = bytes;
+  item.file_count = files;
+  item.targets.push_back(std::move(target));
+  scan.AddItem(std::move(item));
+  return true;
+}
+
+bool ScanCache(const fs::path& root, const std::atomic_bool* cancel,
+               ProgressReporter& progress, ScanContext& scan) {
+  CleanerScanResult& result = scan.result;
+  if (CancelRequested(cancel)) {
+    result.cancelled = true;
+    return false;
+  }
+  struct stat root_info{};
+  if (::lstat(root.c_str(), &root_info) != 0 || !S_ISDIR(root_info.st_mode)) {
+    scan.AddWarning("application cache root is unavailable: " + root.string());
+    return true;
+  }
+  std::vector<fs::path> children;
+  std::string error;
+  bool cancelled = false;
+  if (!ListSorted(root, cancel, children, error, cancelled)) {
+    if (cancelled) {
+      result.cancelled = true;
+      return false;
+    }
+    scan.AddWarning("cannot read application cache root " + root.string() +
+                    ": " + error);
+    return true;
+  }
+  for (const fs::path& child : children) {
+    if (CancelRequested(cancel)) {
+      result.cancelled = true;
+      return false;
+    }
+    if (!ScanCacheEntry(child, root_info.st_dev, cancel, progress, scan)) {
+      return false;
+    }
   }
   return true;
 }
 
 bool ScanTrashEntry(const fs::path& entry, const TrashLocation& trash,
                     dev_t files_dev, const std::atomic_bool* cancel,
-                    ProgressReporter& progress, CleanerScanResult& result) {
+                    ProgressReporter& progress, ScanContext& scan) {
+  CleanerScanResult& result = scan.result;
   struct stat info{};
   if (::lstat(entry.c_str(), &info) != 0) {
     ++result.skipped;
@@ -860,36 +1111,46 @@ bool ScanTrashEntry(const fs::path& entry, const TrashLocation& trash,
   item.file_count = files;
   item.missing_trash_info = target.companion_path.empty();
   item.targets.push_back(std::move(target));
-  result.items.push_back(std::move(item));
+  scan.AddItem(std::move(item));
   return true;
 }
 
 bool ScanTrash(const TrashLocation& trash, const std::atomic_bool* cancel,
-               ProgressReporter& progress, CleanerScanResult& result) {
+               ProgressReporter& progress, ScanContext& scan) {
+  CleanerScanResult& result = scan.result;
+  if (CancelRequested(cancel)) {
+    result.cancelled = true;
+    return false;
+  }
   if (!trash.error.empty()) {
-    result.warnings.push_back(trash.error);
+    scan.AddWarning(trash.error);
     return true;
   }
   if (!trash.files.has_value()) {
-    result.warnings.emplace_back("trash location is unavailable");
+    scan.AddWarning("trash location is unavailable");
     return true;
   }
   if (!trash.info_error.empty()) {
-    result.warnings.push_back(trash.info_error);
+    scan.AddWarning(trash.info_error);
   }
   struct stat files_info{};
   if (::lstat(trash.files->c_str(), &files_info) != 0 ||
       !S_ISDIR(files_info.st_mode)) {
-    result.warnings.push_back("trash files folder is unavailable: " +
-                              trash.files->string());
+    scan.AddWarning("trash files folder is unavailable: " +
+                    trash.files->string());
     return true;
   }
   const dev_t kFilesDev = files_info.st_dev;
   std::vector<fs::path> entries;
   std::string error;
-  if (!ListSorted(*trash.files, entries, error)) {
-    result.warnings.push_back("cannot read trash files folder " +
-                              trash.files->string() + ": " + error);
+  bool cancelled = false;
+  if (!ListSorted(*trash.files, cancel, entries, error, cancelled)) {
+    if (cancelled) {
+      result.cancelled = true;
+      return false;
+    }
+    scan.AddWarning("cannot read trash files folder " + trash.files->string() +
+                    ": " + error);
     return true;
   }
   for (const fs::path& entry : entries) {
@@ -898,7 +1159,7 @@ bool ScanTrash(const TrashLocation& trash, const std::atomic_bool* cancel,
       return false;
     }
     progress.Advance(entry.string());
-    if (!ScanTrashEntry(entry, trash, kFilesDev, cancel, progress, result)) {
+    if (!ScanTrashEntry(entry, trash, kFilesDev, cancel, progress, scan)) {
       return false;
     }
   }
@@ -907,18 +1168,23 @@ bool ScanTrash(const TrashLocation& trash, const std::atomic_bool* cancel,
 
 bool ScanOldFiles(const fs::path& root, const CleanerScanOptions& options,
                   std::int64_t now_sec, const std::atomic_bool* cancel,
-                  ProgressReporter& progress, CleanerScanResult& result) {
+                  ProgressReporter& progress, ScanContext& scan) {
+  CleanerScanResult& result = scan.result;
+  if (CancelRequested(cancel)) {
+    result.cancelled = true;
+    return false;
+  }
   struct stat root_info{};
   if (::lstat(root.c_str(), &root_info) != 0 || !S_ISDIR(root_info.st_mode)) {
-    result.warnings.push_back("custom folder is unavailable: " + root.string());
+    scan.AddWarning("custom folder is unavailable: " + root.string());
     return true;
   }
   const std::int64_t kCutoff =
       now_sec -
       (static_cast<std::int64_t>(options.old_age_days) * kSecondsPerDay);
   std::vector<WalkedFile> files;
-  if (!WalkRegularFiles(root, root_info.st_dev, cancel, progress, files,
-                        result.skipped, result.warnings, 0)) {
+  if (!WalkRegularFiles(root, root_info.st_dev, cancel, progress, files, scan,
+                        0)) {
     result.cancelled = true;
     return false;
   }
@@ -946,17 +1212,70 @@ bool ScanOldFiles(const fs::path& root, const CleanerScanOptions& options,
     item.cutoff_sec = kCutoff;
     item.age_days = static_cast<int>((now_sec - kMtime) / kSecondsPerDay);
     item.targets.push_back(std::move(target));
-    result.items.push_back(std::move(item));
+    scan.AddItem(std::move(item));
   }
+  return true;
+}
+
+bool ScanOldFolderEntry(const fs::path& child, dev_t root_dev,
+                        std::int64_t cutoff, const std::atomic_bool* cancel,
+                        ProgressReporter& progress, ScanContext& scan) {
+  CleanerScanResult& result = scan.result;
+  progress.Advance(child.string());
+  struct stat info{};
+  if (::lstat(child.c_str(), &info) != 0 || S_ISLNK(info.st_mode)) {
+    ++result.skipped;
+    return true;
+  }
+  if (!S_ISDIR(info.st_mode)) {
+    return true;
+  }
+  if (info.st_dev != root_dev) {
+    ++result.skipped;
+    return true;
+  }
+  FolderCheck check;
+  if (!CheckOldFolderTree(child, ".", root_dev, cutoff, cancel, progress, check,
+                          0)) {
+    result.cancelled = true;
+    return false;
+  }
+  if (check.hard_fail) {
+    ++result.skipped;
+    return true;
+  }
+  if (!check.eligible || (check.files == 0 && check.dir_newer)) {
+    return true;
+  }
+  CleanerTarget target;
+  target.path = child.string();
+  target.directory = true;
+  target.bytes = check.bytes;
+  target.files = check.files;
+  target.identity = IdentityFromStat(info);
+  target.snapshot_digest = check.digest;
+  CleanerItem item;
+  item.category = CleanerCategory::kOldFolders;
+  item.label = target.path;
+  item.reclaimable_bytes = check.bytes;
+  item.file_count = check.files;
+  item.cutoff_sec = cutoff;
+  item.targets.push_back(std::move(target));
+  scan.AddItem(std::move(item));
   return true;
 }
 
 bool ScanOldFolders(const fs::path& root, const CleanerScanOptions& options,
                     std::int64_t now_sec, const std::atomic_bool* cancel,
-                    ProgressReporter& progress, CleanerScanResult& result) {
+                    ProgressReporter& progress, ScanContext& scan) {
+  CleanerScanResult& result = scan.result;
+  if (CancelRequested(cancel)) {
+    result.cancelled = true;
+    return false;
+  }
   struct stat root_info{};
   if (::lstat(root.c_str(), &root_info) != 0 || !S_ISDIR(root_info.st_mode)) {
-    result.warnings.push_back("custom folder is unavailable: " + root.string());
+    scan.AddWarning("custom folder is unavailable: " + root.string());
     return true;
   }
   const std::int64_t kCutoff =
@@ -964,9 +1283,14 @@ bool ScanOldFolders(const fs::path& root, const CleanerScanOptions& options,
       (static_cast<std::int64_t>(options.old_age_days) * kSecondsPerDay);
   std::vector<fs::path> children;
   std::string error;
-  if (!ListSorted(root, children, error)) {
-    result.warnings.push_back("cannot read custom folder " + root.string() +
-                              ": " + error);
+  bool cancelled = false;
+  if (!ListSorted(root, cancel, children, error, cancelled)) {
+    if (cancelled) {
+      result.cancelled = true;
+      return false;
+    }
+    scan.AddWarning("cannot read custom folder " + root.string() + ": " +
+                    error);
     return true;
   }
   for (const fs::path& child : children) {
@@ -974,54 +1298,10 @@ bool ScanOldFolders(const fs::path& root, const CleanerScanOptions& options,
       result.cancelled = true;
       return false;
     }
-    progress.Advance(child.string());
-    struct stat info{};
-    if (::lstat(child.c_str(), &info) != 0) {
-      ++result.skipped;
-      continue;
-    }
-    if (S_ISLNK(info.st_mode)) {
-      ++result.skipped;
-      continue;
-    }
-    if (!S_ISDIR(info.st_mode)) {
-      continue;
-    }
-    if (info.st_dev != root_info.st_dev) {
-      ++result.skipped;
-      continue;
-    }
-    FolderCheck check;
-    if (!CheckOldFolderTree(child, ".", root_info.st_dev, kCutoff, cancel,
-                            progress, check, 0)) {
-      result.cancelled = true;
+    if (!ScanOldFolderEntry(child, root_info.st_dev, kCutoff, cancel, progress,
+                            scan)) {
       return false;
     }
-    if (check.hard_fail) {
-      ++result.skipped;
-      continue;
-    }
-    if (!check.eligible) {
-      continue;
-    }
-    if (check.files == 0 && check.dir_newer) {
-      continue;
-    }
-    CleanerTarget target;
-    target.path = child.string();
-    target.directory = true;
-    target.bytes = check.bytes;
-    target.files = check.files;
-    target.identity = IdentityFromStat(info);
-    target.snapshot_digest = check.digest;
-    CleanerItem item;
-    item.category = CleanerCategory::kOldFolders;
-    item.label = target.path;
-    item.reclaimable_bytes = check.bytes;
-    item.file_count = check.files;
-    item.cutoff_sec = kCutoff;
-    item.targets.push_back(std::move(target));
-    result.items.push_back(std::move(item));
   }
   return true;
 }
@@ -1034,11 +1314,11 @@ struct DuplicateFile {
 
 bool GroupDuplicateCandidates(
     const fs::path& root, dev_t root_dev, const std::atomic_bool* cancel,
-    ProgressReporter& progress, CleanerScanResult& result,
+    ProgressReporter& progress, ScanContext& scan,
     std::map<std::uint64_t, std::vector<DuplicateFile>>& by_size) {
+  CleanerScanResult& result = scan.result;
   std::vector<WalkedFile> files;
-  if (!WalkRegularFiles(root, root_dev, cancel, progress, files, result.skipped,
-                        result.warnings, 0)) {
+  if (!WalkRegularFiles(root, root_dev, cancel, progress, files, scan, 0)) {
     result.cancelled = true;
     return false;
   }
@@ -1070,8 +1350,9 @@ bool GroupDuplicateCandidates(
 
 bool DigestDuplicateGroup(
     std::vector<DuplicateFile>& group, const std::atomic_bool* cancel,
-    ProgressReporter& progress, CleanerScanResult& result,
+    ProgressReporter& progress, ScanContext& scan,
     std::map<std::uint64_t, std::vector<DuplicateFile>>& by_digest) {
+  CleanerScanResult& result = scan.result;
   for (DuplicateFile& file : group) {
     if (CancelRequested(cancel)) {
       result.cancelled = true;
@@ -1079,9 +1360,15 @@ bool DigestDuplicateGroup(
     }
     progress.Advance(file.path.string());
     std::string error;
-    if (!ComputeFileDigest(file.path, file.digest, error)) {
+    const IoResult kDigest = ComputeFileDigest(file.path, &file.identity,
+                                               cancel, file.digest, error);
+    if (kDigest == IoResult::kCancelled) {
+      result.cancelled = true;
+      return false;
+    }
+    if (kDigest == IoResult::kError) {
       ++result.skipped;
-      result.warnings.push_back(error);
+      scan.AddWarning(error);
       continue;
     }
     by_digest[file.digest].push_back(file);
@@ -1091,8 +1378,9 @@ bool DigestDuplicateGroup(
 
 bool GroupDuplicateContent(
     std::vector<DuplicateFile>& bucket, const std::atomic_bool* cancel,
-    ProgressReporter& progress, CleanerScanResult& result,
+    ProgressReporter& progress, ScanContext& scan,
     std::vector<std::vector<DuplicateFile>>& content_groups) {
+  CleanerScanResult& result = scan.result;
   for (DuplicateFile& candidate : bucket) {
     if (CancelRequested(cancel)) {
       result.cancelled = true;
@@ -1101,12 +1389,22 @@ bool GroupDuplicateContent(
     progress.Advance(candidate.path.string());
     bool placed = false;
     for (auto& content_group : content_groups) {
+      if (CancelRequested(cancel)) {
+        result.cancelled = true;
+        return false;
+      }
       bool equal = false;
       std::string error;
-      if (!FilesEqual(content_group.front().path, candidate.path, equal,
-                      error)) {
+      const IoResult kCompare =
+          FilesEqual(content_group.front().path, content_group.front().identity,
+                     candidate.path, candidate.identity, cancel, equal, error);
+      if (kCompare == IoResult::kCancelled) {
+        result.cancelled = true;
+        return false;
+      }
+      if (kCompare == IoResult::kError) {
         ++result.skipped;
-        result.warnings.push_back(error);
+        scan.AddWarning(error);
         placed = true;
         break;
       }
@@ -1152,16 +1450,33 @@ void AppendDuplicateItems(
   }
 }
 
+void FlushDuplicateItems(std::vector<CleanerItem>& duplicate_items,
+                         ScanContext& scan) {
+  std::ranges::sort(duplicate_items,
+                    [](const CleanerItem& left, const CleanerItem& right) {
+                      return left.label < right.label;
+                    });
+  for (CleanerItem& item : duplicate_items) {
+    scan.AddItem(std::move(item));
+  }
+  duplicate_items.clear();
+}
+
 bool ScanDuplicates(const fs::path& root, const std::atomic_bool* cancel,
-                    ProgressReporter& progress, CleanerScanResult& result) {
+                    ProgressReporter& progress, ScanContext& scan) {
+  CleanerScanResult& result = scan.result;
+  if (CancelRequested(cancel)) {
+    result.cancelled = true;
+    return false;
+  }
   struct stat root_info{};
   if (::lstat(root.c_str(), &root_info) != 0 || !S_ISDIR(root_info.st_mode)) {
-    result.warnings.push_back("custom folder is unavailable: " + root.string());
+    scan.AddWarning("custom folder is unavailable: " + root.string());
     return true;
   }
   std::map<std::uint64_t, std::vector<DuplicateFile>> by_size;
-  if (!GroupDuplicateCandidates(root, root_info.st_dev, cancel, progress,
-                                result, by_size)) {
+  if (!GroupDuplicateCandidates(root, root_info.st_dev, cancel, progress, scan,
+                                by_size)) {
     return false;
   }
   std::vector<CleanerItem> duplicate_items;
@@ -1171,7 +1486,8 @@ bool ScanDuplicates(const fs::path& root, const std::atomic_bool* cancel,
       continue;
     }
     std::map<std::uint64_t, std::vector<DuplicateFile>> by_digest;
-    if (!DigestDuplicateGroup(group, cancel, progress, result, by_digest)) {
+    if (!DigestDuplicateGroup(group, cancel, progress, scan, by_digest)) {
+      FlushDuplicateItems(duplicate_items, scan);
       return false;
     }
     for (auto& digest_group : by_digest) {
@@ -1180,20 +1496,16 @@ bool ScanDuplicates(const fs::path& root, const std::atomic_bool* cancel,
         continue;
       }
       std::vector<std::vector<DuplicateFile>> content_groups;
-      if (!GroupDuplicateContent(bucket, cancel, progress, result,
+      if (!GroupDuplicateContent(bucket, cancel, progress, scan,
                                  content_groups)) {
+        AppendDuplicateItems(content_groups, size_group.first, duplicate_items);
+        FlushDuplicateItems(duplicate_items, scan);
         return false;
       }
       AppendDuplicateItems(content_groups, size_group.first, duplicate_items);
     }
   }
-  std::ranges::sort(duplicate_items,
-                    [](const CleanerItem& left, const CleanerItem& right) {
-                      return left.label < right.label;
-                    });
-  for (CleanerItem& item : duplicate_items) {
-    result.items.push_back(std::move(item));
-  }
+  FlushDuplicateItems(duplicate_items, scan);
   return true;
 }
 
@@ -1406,15 +1718,92 @@ CleanerOutcome DeriveOutcome(
   return CleanerOutcome::kPartial;
 }
 
-void AddTargetOutcome(CleanerItemResult& result, const std::string& path,
-                      CleanerOutcome outcome, std::uint64_t bytes_freed,
-                      std::string reason) {
+enum class VerificationState : std::uint8_t { kGone, kStillExists, kUnknown };
+
+struct Verification {
+  VerificationState state = VerificationState::kUnknown;
+  std::string detail;
+};
+
+Verification VerifyPathPresence(const fs::path& path) {
+  struct stat info{};
+  if (::lstat(path.c_str(), &info) == 0) {
+    return Verification{
+        .state = VerificationState::kStillExists,
+        .detail = "path still exists",
+    };
+  }
+  if (errno == ENOENT || errno == ENOTDIR) {
+    return Verification{
+        .state = VerificationState::kGone,
+        .detail = "path verified gone",
+    };
+  }
+  return Verification{
+      .state = VerificationState::kUnknown,
+      .detail = "path state unknown: " + ErrnoMessage(errno),
+  };
+}
+
+Verification VerifyEntryAt(int parent_fd, const std::string& name) {
+  struct stat info{};
+  if (::fstatat(parent_fd, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0) {
+    return Verification{
+        .state = VerificationState::kStillExists,
+        .detail = "path still exists",
+    };
+  }
+  if (errno == ENOENT || errno == ENOTDIR) {
+    return Verification{
+        .state = VerificationState::kGone,
+        .detail = "path verified gone",
+    };
+  }
+  return Verification{
+      .state = VerificationState::kUnknown,
+      .detail = "path state unknown: " + ErrnoMessage(errno),
+  };
+}
+
+void PushTargetOutcome(CleanerItemResult& result, const std::string& path,
+                       CleanerOutcome outcome, std::uint64_t bytes_freed,
+                       std::string reason, const Verification& verification) {
+  if (outcome == CleanerOutcome::kDeleted) {
+    if (verification.state != VerificationState::kGone) {
+      outcome =
+          bytes_freed > 0 ? CleanerOutcome::kPartial : CleanerOutcome::kFailed;
+      if (reason.empty()) {
+        reason = "deletion could not be verified";
+      }
+      reason += "; verification: " + verification.detail;
+    }
+  } else {
+    if (!reason.empty()) {
+      reason += "; ";
+    }
+    reason += "verification: " + verification.detail;
+  }
   result.targets.push_back(CleanerTargetOutcome{
       .path = path,
       .outcome = outcome,
       .bytes_freed = bytes_freed,
       .reason = std::move(reason),
   });
+}
+
+void AddTargetOutcome(CleanerItemResult& result, const std::string& path,
+                      CleanerOutcome outcome, std::uint64_t bytes_freed,
+                      std::string reason) {
+  PushTargetOutcome(result, path, outcome, bytes_freed, std::move(reason),
+                    VerifyPathPresence(fs::path(path)));
+}
+
+void AddTargetOutcomeVerified(CleanerItemResult& result,
+                              const std::string& path, CleanerOutcome outcome,
+                              std::uint64_t bytes_freed, std::string reason,
+                              const Verification& verification) {
+  PushTargetOutcome(result, path, outcome, bytes_freed, std::move(reason),
+                    verification);
 }
 
 void FinalizeItem(CleanupContext& context, CleanerCategory category,
@@ -1454,30 +1843,37 @@ bool IsForbiddenTarget(const fs::path& raw) {
   return kHome.has_value() && kPath == *kHome;
 }
 
-bool ValidateTargetPath(const std::string& raw, const fs::path& root,
-                        bool immediate_child, fs::path& output,
-                        std::string& error) {
-  if (HasTraversalArtifact(raw)) {
+struct ResolvedTarget {
+  OwnedFd parent_fd;
+  std::string name;
+  fs::path path;
+};
+
+struct RootHandle {
+  const fs::path* path = nullptr;
+  dev_t dev = 0;
+  int fd = -1;
+};
+
+bool SplitRootRelativeParts(const std::string& raw, const RootHandle& root,
+                            bool immediate_child,
+                            std::vector<std::string>& parts,
+                            fs::path& normalized, std::string& error) {
+  if (HasTraversalArtifact(raw) || raw.find("//") != std::string::npos) {
     error = "invalid target path";
     return false;
   }
-  const fs::path kInput(raw);
-  const fs::path kParent = kInput.parent_path();
-  std::error_code ec;
-  const fs::path kCanonicalParent = fs::canonical(kParent, ec);
-  if (ec) {
+  if (root.path == nullptr || root.fd < 0) {
     error = "target parent is unavailable";
     return false;
   }
-  if (kCanonicalParent != kParent) {
-    error = "target parent is a symlink or unstable";
-    return false;
-  }
-  if (!IsStrictlyBelow(kInput, root)) {
+  const fs::path kInput(raw);
+  const fs::path kRoot = root.path->lexically_normal();
+  if (!IsStrictlyBelow(kInput, kRoot)) {
     error = "target is outside allowed root";
     return false;
   }
-  if (immediate_child && kInput.parent_path() != root) {
+  if (immediate_child && kInput.parent_path() != kRoot) {
     error = "target is not an immediate child";
     return false;
   }
@@ -1485,76 +1881,219 @@ bool ValidateTargetPath(const std::string& raw, const fs::path& root,
     error = "target is protected";
     return false;
   }
-  output = kInput;
+  auto input_it = kInput.begin();
+  for (auto root_it = kRoot.begin(); root_it != kRoot.end();
+       ++root_it, ++input_it) {
+    if (input_it == kInput.end() || *input_it != *root_it) {
+      error = "target is outside allowed root";
+      return false;
+    }
+  }
+  std::vector<std::string> relative;
+  for (; input_it != kInput.end(); ++input_it) {
+    const std::string kPart = input_it->string();
+    if (kPart.empty()) {
+      error = "invalid target path";
+      return false;
+    }
+    relative.push_back(kPart);
+  }
+  if (relative.empty()) {
+    error = "invalid target path";
+    return false;
+  }
+  parts = std::move(relative);
+  normalized = kInput;
+  return true;
+}
+
+bool OpenParentDirectory(const RootHandle& root,
+                         const std::vector<std::string>& parts, OwnedFd& parent,
+                         std::string& error) {
+  const int kDuplicate = ::fcntl(root.fd, F_DUPFD_CLOEXEC, 0);
+  if (kDuplicate < 0) {
+    error = "target parent is unavailable";
+    return false;
+  }
+  OwnedFd current(kDuplicate);
+  fs::path walked = root.path->lexically_normal();
+  for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
+    walked /= parts[i];
+    const int kChild =
+        ::openat(current.fd, parts[i].c_str(),
+                 O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (kChild < 0) {
+      const int kOpenError = errno;
+      if (kOpenError == ELOOP || kOpenError == ENOTDIR) {
+        error = "target parent is a symlink or unstable";
+      } else if (kOpenError == ENOENT) {
+        error = "target parent is unavailable";
+      } else {
+        error = "target parent is unavailable: " + ErrnoMessage(kOpenError);
+      }
+      return false;
+    }
+    OwnedFd next(kChild);
+    struct stat info{};
+    if (::fstat(next.fd, &info) != 0 || !S_ISDIR(info.st_mode)) {
+      error = "target parent is a symlink or unstable";
+      return false;
+    }
+    if (info.st_dev != root.dev) {
+      error = "different filesystem: " + walked.string();
+      return false;
+    }
+    current = std::move(next);
+  }
+  parent = std::move(current);
+  return true;
+}
+
+bool ResolveTargetParent(const std::string& raw, const RootHandle& root,
+                         bool immediate_child, ResolvedTarget& resolved,
+                         std::string& error) {
+  std::vector<std::string> parts;
+  fs::path normalized;
+  if (!SplitRootRelativeParts(raw, root, immediate_child, parts, normalized,
+                              error)) {
+    return false;
+  }
+  OwnedFd parent;
+  if (!OpenParentDirectory(root, parts, parent, error)) {
+    return false;
+  }
+  resolved.parent_fd = std::move(parent);
+  resolved.name = parts.back();
+  resolved.path = std::move(normalized);
+  return true;
+}
+
+bool InspectTargetAt(const CleanerTarget& target, const RootHandle& root,
+                     bool immediate_child, ResolvedTarget& resolved,
+                     struct stat& info, bool& missing, std::string& error) {
+  missing = false;
+  if (!ResolveTargetParent(target.path, root, immediate_child, resolved,
+                           error)) {
+    return false;
+  }
+  if (::fstatat(resolved.parent_fd.fd, resolved.name.c_str(), &info,
+                AT_SYMLINK_NOFOLLOW) != 0) {
+    if (errno == ENOENT) {
+      missing = true;
+      error = "target no longer exists";
+    } else {
+      error = "cannot inspect target: " + ErrnoMessage(errno);
+    }
+    return false;
+  }
+  if (S_ISLNK(info.st_mode)) {
+    error = "target is a symlink";
+    return false;
+  }
   return true;
 }
 
 struct RemoveResult {
   std::uint64_t bytes = 0;
   std::uint64_t entries = 0;
+  bool cancelled = false;
   std::string error;
 };
 
-void RemoveTreeNoFollow(const fs::path& path, dev_t allowed_dev, int depth,
-                        RemoveResult& result) {
-  if (!result.error.empty()) {
-    return;
+void MarkRemovalCancelled(RemoveResult& result) {
+  result.cancelled = true;
+  result.error = "cancelled";
+}
+
+void RemoveTreeAt(int parent_fd, const std::string& name,
+                  const fs::path& display_path, dev_t allowed_dev,
+                  const std::atomic_bool* cancel, int depth,
+                  RemoveResult& result);
+
+bool RemoveListedChildren(int dir_fd, const std::vector<std::string>& names,
+                          const fs::path& display_path, dev_t allowed_dev,
+                          const std::atomic_bool* cancel, int depth,
+                          RemoveResult& result) {
+  for (const std::string& child_name : names) {
+    if (CancelRequested(cancel)) {
+      MarkRemovalCancelled(result);
+      return false;
+    }
+    RemoveTreeAt(dir_fd, child_name, display_path / child_name, allowed_dev,
+                 cancel, depth + 1, result);
+    if (!result.error.empty() || result.cancelled) {
+      return false;
+    }
   }
-  if (depth > kMaxDepth) {
-    result.error = "folder depth limit reached";
-    return;
-  }
-  struct stat info{};
-  if (::lstat(path.c_str(), &info) != 0) {
-    result.error =
-        "cannot inspect " + path.string() + ": " + ErrnoMessage(errno);
-    return;
-  }
-  if (S_ISLNK(info.st_mode)) {
-    if (depth == 0) {
-      result.error = "target is a symlink: " + path.string();
-      return;
-    }
-    if (::unlink(path.c_str()) != 0) {
-      result.error =
-          "cannot remove " + path.string() + ": " + ErrnoMessage(errno);
-      return;
-    }
-    ++result.entries;
-    return;
-  }
-  if (S_ISDIR(info.st_mode)) {
-    if (info.st_dev != allowed_dev) {
-      result.error = "different filesystem: " + path.string();
-      return;
-    }
-    std::vector<fs::path> children;
-    std::string error;
-    if (!ListSorted(path, children, error)) {
-      result.error = "cannot read " + path.string() + ": " + error;
-      return;
-    }
-    for (const fs::path& child : children) {
-      RemoveTreeNoFollow(child, allowed_dev, depth + 1, result);
-      if (!result.error.empty()) {
-        return;
-      }
-    }
-    if (::rmdir(path.c_str()) != 0) {
-      result.error =
-          "cannot remove " + path.string() + ": " + ErrnoMessage(errno);
-      return;
-    }
-    ++result.entries;
-    return;
-  }
+  return true;
+}
+
+void RemoveDirectoryAt(int parent_fd, const std::string& name,
+                       const fs::path& display_path, const struct stat& info,
+                       dev_t allowed_dev, const std::atomic_bool* cancel,
+                       int depth, RemoveResult& result) {
   if (info.st_dev != allowed_dev) {
-    result.error = "different filesystem: " + path.string();
+    result.error = "different filesystem: " + display_path.string();
     return;
   }
-  if (::unlink(path.c_str()) != 0) {
+  const int kChildFd = ::openat(
+      parent_fd, name.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (kChildFd < 0) {
     result.error =
-        "cannot remove " + path.string() + ": " + ErrnoMessage(errno);
+        "cannot open " + display_path.string() + ": " + ErrnoMessage(errno);
+    return;
+  }
+  OwnedFd dir_fd(kChildFd);
+  struct stat opened{};
+  if (::fstat(dir_fd.fd, &opened) != 0 || !S_ISDIR(opened.st_mode) ||
+      opened.st_dev != info.st_dev || opened.st_ino != info.st_ino) {
+    result.error = "folder changed during removal: " + display_path.string();
+    return;
+  }
+  std::vector<std::string> names;
+  bool list_cancelled = false;
+  std::string list_error;
+  if (!ListNamesAt(dir_fd.fd, cancel, names, list_cancelled, list_error)) {
+    if (list_cancelled) {
+      MarkRemovalCancelled(result);
+    } else {
+      result.error = "cannot read " + display_path.string() + ": " + list_error;
+    }
+    return;
+  }
+  if (!RemoveListedChildren(dir_fd.fd, names, display_path, allowed_dev, cancel,
+                            depth, result)) {
+    return;
+  }
+  if (CancelRequested(cancel)) {
+    MarkRemovalCancelled(result);
+    return;
+  }
+  struct stat current{};
+  if (::fstatat(parent_fd, name.c_str(), &current, AT_SYMLINK_NOFOLLOW) != 0 ||
+      !S_ISDIR(current.st_mode) || current.st_dev != opened.st_dev ||
+      current.st_ino != opened.st_ino) {
+    result.error = "folder changed during removal: " + display_path.string();
+    return;
+  }
+  if (::unlinkat(parent_fd, name.c_str(), AT_REMOVEDIR) != 0) {
+    result.error =
+        "cannot remove " + display_path.string() + ": " + ErrnoMessage(errno);
+    return;
+  }
+  ++result.entries;
+}
+
+void RemoveLeafAt(int parent_fd, const std::string& name,
+                  const fs::path& display_path, const struct stat& info,
+                  dev_t allowed_dev, RemoveResult& result) {
+  if (info.st_dev != allowed_dev) {
+    result.error = "different filesystem: " + display_path.string();
+    return;
+  }
+  if (::unlinkat(parent_fd, name.c_str(), 0) != 0) {
+    result.error =
+        "cannot remove " + display_path.string() + ": " + ErrnoMessage(errno);
     return;
   }
   if (S_ISREG(info.st_mode) && info.st_size > 0) {
@@ -1563,9 +2102,53 @@ void RemoveTreeNoFollow(const fs::path& path, dev_t allowed_dev, int depth,
   ++result.entries;
 }
 
-bool RemoveSingleFile(const fs::path& path, std::string& error) {
-  if (::unlink(path.c_str()) != 0) {
-    error = "cannot remove " + path.string() + ": " + ErrnoMessage(errno);
+void RemoveTreeAt(int parent_fd, const std::string& name,
+                  const fs::path& display_path, dev_t allowed_dev,
+                  const std::atomic_bool* cancel, int depth,
+                  RemoveResult& result) {
+  if (!result.error.empty() || result.cancelled) {
+    return;
+  }
+  if (CancelRequested(cancel)) {
+    MarkRemovalCancelled(result);
+    return;
+  }
+  if (depth > kMaxDepth) {
+    result.error = "folder depth limit reached";
+    return;
+  }
+  struct stat info{};
+  if (::fstatat(parent_fd, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
+    result.error =
+        "cannot inspect " + display_path.string() + ": " + ErrnoMessage(errno);
+    return;
+  }
+  if (S_ISLNK(info.st_mode)) {
+    if (depth == 0) {
+      result.error = "target is a symlink: " + display_path.string();
+      return;
+    }
+    if (::unlinkat(parent_fd, name.c_str(), 0) != 0) {
+      result.error =
+          "cannot remove " + display_path.string() + ": " + ErrnoMessage(errno);
+      return;
+    }
+    ++result.entries;
+    return;
+  }
+  if (S_ISDIR(info.st_mode)) {
+    RemoveDirectoryAt(parent_fd, name, display_path, info, allowed_dev, cancel,
+                      depth, result);
+    return;
+  }
+  RemoveLeafAt(parent_fd, name, display_path, info, allowed_dev, result);
+}
+
+bool RemoveSingleFileAt(int parent_fd, const std::string& name,
+                        const fs::path& display_path, std::string& error) {
+  if (::unlinkat(parent_fd, name.c_str(), 0) != 0) {
+    error =
+        "cannot remove " + display_path.string() + ": " + ErrnoMessage(errno);
     return false;
   }
   return true;
@@ -1576,18 +2159,20 @@ bool RemoveTrashCompanion(const CleanerTarget& target,
   if (target.companion_path.empty()) {
     return true;
   }
-  if (!trash.info.has_value()) {
+  if (!trash.info.has_value() || !trash.info_fd.Valid()) {
     error = "trash info folder is unavailable";
     return false;
   }
-  const fs::path kExpected =
-      *trash.info / (fs::path(target.path).filename().string() + ".trashinfo");
+  const std::string kInfoName =
+      fs::path(target.path).filename().string() + ".trashinfo";
+  const fs::path kExpected = *trash.info / kInfoName;
   if (target.companion_path != kExpected.string()) {
     error = "trash info path is invalid";
     return false;
   }
   struct stat info{};
-  if (::lstat(kExpected.c_str(), &info) != 0) {
+  if (::fstatat(trash.info_fd.fd, kInfoName.c_str(), &info,
+                AT_SYMLINK_NOFOLLOW) != 0) {
     if (errno == ENOENT) {
       return true;
     }
@@ -1598,7 +2183,14 @@ bool RemoveTrashCompanion(const CleanerTarget& target,
     error = "trash info is not a regular file";
     return false;
   }
-  return RemoveSingleFile(kExpected, error);
+  if (::unlinkat(trash.info_fd.fd, kInfoName.c_str(), 0) != 0) {
+    if (errno == ENOENT) {
+      return true;
+    }
+    error = "cannot remove " + kExpected.string() + ": " + ErrnoMessage(errno);
+    return false;
+  }
+  return true;
 }
 
 struct ActiveRoot {
@@ -1606,20 +2198,19 @@ struct ActiveRoot {
   fs::path path;
 };
 
-bool ValidateScanOptions(const CleanerScanOptions& options,
-                         CleanerScanResult& result) {
+bool ValidateScanOptions(const CleanerScanOptions& options, ScanContext& scan) {
   if (!options.custom_root.has_value() ||
       (options.custom_mode != CleanerCustomMode::kOldFiles &&
        options.custom_mode != CleanerCustomMode::kOldFolders) ||
       options.old_age_days >= 1) {
     return true;
   }
-  result.warnings.emplace_back("older-than age must be at least one day");
+  scan.AddWarning("older-than age must be at least one day");
   return false;
 }
 
 std::optional<fs::path> ResolveCacheScanRoot(const CleanerScanOptions& options,
-                                             CleanerScanResult& result) {
+                                             ScanContext& scan) {
   if (!options.include_app_cache) {
     return std::nullopt;
   }
@@ -1627,21 +2218,19 @@ std::optional<fs::path> ResolveCacheScanRoot(const CleanerScanOptions& options,
   const std::optional<fs::path> kCacheBase =
       UserBaseDir("XDG_CACHE_HOME", ".cache", base_error);
   if (!kCacheBase.has_value()) {
-    result.warnings.push_back(base_error);
+    scan.AddWarning(base_error);
     return std::nullopt;
   }
   std::string error;
   const std::optional<fs::path> kCacheRoot =
       ResolveDirectory(*kCacheBase, true, error);
   if (!kCacheRoot.has_value()) {
-    result.warnings.push_back("application cache location unavailable: " +
-                              error);
+    scan.AddWarning("application cache location unavailable: " + error);
   }
   return kCacheRoot;
 }
 
-bool ResolveCustomScanRoot(const CleanerScanOptions& options,
-                           CleanerScanResult& result,
+bool ResolveCustomScanRoot(const CleanerScanOptions& options, ScanContext& scan,
                            std::optional<fs::path>& custom_root) {
   if (!options.custom_root.has_value()) {
     return true;
@@ -1651,14 +2240,15 @@ bool ResolveCustomScanRoot(const CleanerScanOptions& options,
   if (custom_root.has_value()) {
     return true;
   }
-  result.warnings.push_back(error);
+  scan.AddWarning(error);
   return false;
 }
 
 bool CheckActiveRootOverlap(const std::optional<fs::path>& cache_root,
                             bool include_trash, const TrashLocation& trash,
                             const std::optional<fs::path>& custom_root,
-                            CleanerScanResult& result) {
+                            ScanContext& scan) {
+  CleanerScanResult& result = scan.result;
   std::vector<ActiveRoot> active_roots;
   if (cache_root.has_value()) {
     active_roots.push_back(
@@ -1674,10 +2264,10 @@ bool CheckActiveRootOverlap(const std::optional<fs::path>& cache_root,
   for (std::size_t i = 0; i < active_roots.size(); ++i) {
     for (std::size_t j = i + 1; j < active_roots.size(); ++j) {
       if (RootsOverlap(active_roots[i].path, active_roots[j].path)) {
-        result.warnings.push_back(std::string("active scan roots overlap: ") +
-                                  active_roots[i].name + " and " +
-                                  active_roots[j].name);
+        scan.AddWarning(std::string("active scan roots overlap: ") +
+                        active_roots[i].name + " and " + active_roots[j].name);
         result.items.clear();
+        scan.stored_targets = 0;
         return false;
       }
     }
@@ -1690,13 +2280,14 @@ void RunConfiguredScans(const CleanerScanOptions& options,
                         const TrashLocation& trash,
                         const std::optional<fs::path>& custom_root,
                         const std::atomic_bool* cancel,
-                        ProgressReporter& progress, CleanerScanResult& result) {
+                        ProgressReporter& progress, ScanContext& scan) {
+  CleanerScanResult& result = scan.result;
   const std::int64_t kNow = NowSeconds();
   if (cache_root.has_value() &&
-      !ScanCache(*cache_root, cancel, progress, result)) {
+      !ScanCache(*cache_root, cancel, progress, scan)) {
     return;
   }
-  if (options.include_trash && !ScanTrash(trash, cancel, progress, result)) {
+  if (options.include_trash && !ScanTrash(trash, cancel, progress, scan)) {
     return;
   }
   if (!custom_root.has_value()) {
@@ -1706,14 +2297,13 @@ void RunConfiguredScans(const CleanerScanOptions& options,
   bool ok = true;
   switch (options.custom_mode) {
     case CleanerCustomMode::kDuplicates:
-      ok = ScanDuplicates(*custom_root, cancel, progress, result);
+      ok = ScanDuplicates(*custom_root, cancel, progress, scan);
       break;
     case CleanerCustomMode::kOldFiles:
-      ok = ScanOldFiles(*custom_root, options, kNow, cancel, progress, result);
+      ok = ScanOldFiles(*custom_root, options, kNow, cancel, progress, scan);
       break;
     case CleanerCustomMode::kOldFolders:
-      ok =
-          ScanOldFolders(*custom_root, options, kNow, cancel, progress, result);
+      ok = ScanOldFolders(*custom_root, options, kNow, cancel, progress, scan);
       break;
   }
   if (!ok) {
@@ -1727,19 +2317,22 @@ CleanerScanResult CleanerService::Scan(
     const CleanerScanOptions& options, const std::atomic_bool* cancel,
     const CleanerProgressCallback& progress) {
   CleanerScanResult result;
+  ScanContext scan{.result = result};
   ProgressReporter reporter;
   reporter.callback = progress;
   reporter.Begin(CleanerPhase::kScanning, 0);
   if (CancelRequested(cancel)) {
     result.cancelled = true;
+    scan.FinalizeWarnings();
     reporter.Finish();
     return result;
   }
-  if (!ValidateScanOptions(options, result)) {
+  if (!ValidateScanOptions(options, scan)) {
+    scan.FinalizeWarnings();
     reporter.Finish();
     return result;
   }
-  const auto kCacheRoot = ResolveCacheScanRoot(options, result);
+  const auto kCacheRoot = ResolveCacheScanRoot(options, scan);
 
   TrashLocation trash;
   if (options.include_trash) {
@@ -1747,17 +2340,20 @@ CleanerScanResult CleanerService::Scan(
   }
 
   std::optional<fs::path> custom_root;
-  if (!ResolveCustomScanRoot(options, result, custom_root)) {
+  if (!ResolveCustomScanRoot(options, scan, custom_root)) {
+    scan.FinalizeWarnings();
     reporter.Finish();
     return result;
   }
   if (!CheckActiveRootOverlap(kCacheRoot, options.include_trash, trash,
-                              custom_root, result)) {
+                              custom_root, scan)) {
+    scan.FinalizeWarnings();
     reporter.Finish();
     return result;
   }
   RunConfiguredScans(options, kCacheRoot, trash, custom_root, cancel, reporter,
-                     result);
+                     scan);
+  scan.FinalizeWarnings();
   reporter.Finish();
   return result;
 }
@@ -1767,8 +2363,31 @@ namespace {
 struct CleanupRoot {
   std::optional<fs::path> path;
   dev_t dev = 0;
+  OwnedFd fd;
   std::string error;
 };
+
+bool OpenVerifiedRoot(const fs::path& path, OwnedFd& fd, dev_t& dev,
+                      const std::string& failure, std::string& error) {
+  const int kRaw =
+      ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (kRaw < 0) {
+    error = failure + ": " + ErrnoMessage(errno);
+    return false;
+  }
+  OwnedFd opened(kRaw);
+  struct stat info{};
+  struct stat path_info{};
+  if (::fstat(opened.fd, &info) != 0 || !S_ISDIR(info.st_mode) ||
+      ::lstat(path.c_str(), &path_info) != 0 || !S_ISDIR(path_info.st_mode) ||
+      info.st_dev != path_info.st_dev || info.st_ino != path_info.st_ino) {
+    error = failure;
+    return false;
+  }
+  dev = info.st_dev;
+  fd = std::move(opened);
+  return true;
+}
 
 CleanupRoot LoadCacheRoot() {
   CleanupRoot root;
@@ -1786,13 +2405,11 @@ CleanupRoot LoadCacheRoot() {
     root.error = error;
     return root;
   }
-  struct stat info{};
-  if (::lstat(kResolved->c_str(), &info) != 0 || !S_ISDIR(info.st_mode)) {
-    root.error = "application cache root is unavailable";
+  if (!OpenVerifiedRoot(*kResolved, root.fd, root.dev,
+                        "application cache root is unavailable", root.error)) {
     return root;
   }
   root.path = *kResolved;
-  root.dev = info.st_dev;
   return root;
 }
 
@@ -1808,37 +2425,12 @@ CleanupRoot LoadCustomRoot(const std::string& raw) {
     root.error = error;
     return root;
   }
-  struct stat info{};
-  if (::lstat(kResolved->c_str(), &info) != 0 || !S_ISDIR(info.st_mode)) {
-    root.error = "custom folder is unavailable";
+  if (!OpenVerifiedRoot(*kResolved, root.fd, root.dev,
+                        "custom folder is unavailable", root.error)) {
     return root;
   }
   root.path = *kResolved;
-  root.dev = info.st_dev;
   return root;
-}
-
-bool InspectTarget(const CleanerTarget& target, const fs::path& root,
-                   bool immediate_child, fs::path& path, struct stat& info,
-                   bool& missing, std::string& error) {
-  missing = false;
-  if (!ValidateTargetPath(target.path, root, immediate_child, path, error)) {
-    return false;
-  }
-  if (::lstat(path.c_str(), &info) != 0) {
-    if (errno == ENOENT) {
-      missing = true;
-      error = "target no longer exists";
-    } else {
-      error = "cannot inspect target: " + ErrnoMessage(errno);
-    }
-    return false;
-  }
-  if (S_ISLNK(info.st_mode)) {
-    error = "target is a symlink";
-    return false;
-  }
-  return true;
 }
 
 void AddSkippedOutcomes(CleanerItemResult& result, const CleanerItem& item,
@@ -1852,71 +2444,120 @@ void AddSkippedOutcomes(CleanerItemResult& result, const CleanerItem& item,
   }
 }
 
+void AddSkippedRemaining(CleanerItemResult& item_result,
+                         const CleanerItem& item, std::size_t start,
+                         CleanerOutcome outcome, const std::string& reason) {
+  for (std::size_t i = start; i < item.targets.size(); ++i) {
+    AddTargetOutcome(item_result, item.targets[i].path, outcome, 0, reason);
+  }
+}
+
+void AddResolvedTargetOutcome(CleanerItemResult& item_result,
+                              const CleanerTarget& target,
+                              CleanerOutcome outcome, std::uint64_t bytes_freed,
+                              std::string reason,
+                              const ResolvedTarget& resolved) {
+  if (resolved.parent_fd.Valid()) {
+    AddTargetOutcomeVerified(
+        item_result, target.path, outcome, bytes_freed, std::move(reason),
+        VerifyEntryAt(resolved.parent_fd.fd, resolved.name));
+    return;
+  }
+  AddTargetOutcome(item_result, target.path, outcome, bytes_freed,
+                   std::move(reason));
+}
+
+bool CancellationRequested(const CleanupContext& context,
+                           const std::atomic_bool* cancel) {
+  return context.result.cancelled || CancelRequested(cancel);
+}
+
 void CleanupCacheItem(CleanupContext& context, const CleanerItem& item,
                       int index, const CleanupRoot& cache_root,
                       const std::atomic_bool* cancel) {
   CleanerItemResult item_result;
   item_result.item_index = index;
-  if (CancelRequested(cancel)) {
+  if (CancellationRequested(context, cancel)) {
     context.result.cancelled = true;
     AddSkippedOutcomes(item_result, item, std::nullopt,
                        CleanerOutcome::kSkipped, "cancelled");
     FinalizeItem(context, item.category, std::move(item_result));
     return;
   }
-  if (!cache_root.path.has_value()) {
+  if (!cache_root.path.has_value() || !cache_root.fd.Valid()) {
     AddSkippedOutcomes(item_result, item, std::nullopt, CleanerOutcome::kFailed,
                        cache_root.error);
     FinalizeItem(context, item.category, std::move(item_result));
     return;
   }
-  for (const CleanerTarget& target : item.targets) {
-    fs::path path;
+  const RootHandle kRoot{
+      .path = &*cache_root.path,
+      .dev = cache_root.dev,
+      .fd = cache_root.fd.fd,
+  };
+  for (std::size_t i = 0; i < item.targets.size(); ++i) {
+    if (CancellationRequested(context, cancel)) {
+      context.result.cancelled = true;
+      AddSkippedRemaining(item_result, item, i, CleanerOutcome::kSkipped,
+                          "cancelled");
+      break;
+    }
+    const CleanerTarget& target = item.targets[i];
+    ResolvedTarget resolved;
     struct stat info{};
     bool missing = false;
     std::string error;
-    if (!InspectTarget(target, *cache_root.path, true, path, info, missing,
-                       error)) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                       error);
+    if (!InspectTargetAt(target, kRoot, true, resolved, info, missing, error)) {
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                               error, resolved);
       continue;
     }
     if (target.directory != S_ISDIR(info.st_mode)) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                       "target type changed");
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                               "target type changed", resolved);
       continue;
     }
     if (info.st_dev != cache_root.dev) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                       "target is on a different filesystem");
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                               "target is on a different filesystem", resolved);
       continue;
     }
     if (!SameInode(target.identity, info)) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                       "target changed after scan");
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                               "target changed after scan", resolved);
       continue;
     }
     RemoveResult removed;
-    RemoveTreeNoFollow(path, cache_root.dev, 0, removed);
+    RemoveTreeAt(resolved.parent_fd.fd, resolved.name, resolved.path,
+                 cache_root.dev, cancel, 0, removed);
     if (removed.error.empty()) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kDeleted,
-                       removed.bytes, {});
-    } else if (removed.entries > 0) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kPartial,
-                       removed.bytes, removed.error);
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kDeleted,
+                               removed.bytes, {}, resolved);
+    } else if (removed.cancelled) {
+      context.result.cancelled = true;
+      AddResolvedTargetOutcome(item_result, target,
+                               removed.entries > 0 ? CleanerOutcome::kPartial
+                                                   : CleanerOutcome::kSkipped,
+                               removed.bytes, removed.error, resolved);
+      AddSkippedRemaining(item_result, item, i + 1, CleanerOutcome::kSkipped,
+                          "cancelled");
+      break;
     } else {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kFailed,
-                       removed.bytes, removed.error);
+      AddResolvedTargetOutcome(item_result, target,
+                               removed.entries > 0 ? CleanerOutcome::kPartial
+                                                   : CleanerOutcome::kFailed,
+                               removed.bytes, removed.error, resolved);
     }
   }
   FinalizeItem(context, item.category, std::move(item_result));
 }
 
-void CleanupTrashTarget(CleanerItemResult& item_result,
+void CleanupTrashTarget(CleanupContext& context, CleanerItemResult& item_result,
                         const CleanerTarget& target, const TrashLocation& trash,
-                        const fs::path& files_root, dev_t files_dev) {
+                        const RootHandle& files_root,
+                        const std::atomic_bool* cancel) {
   if (!target.companion_path.empty()) {
-    if (!trash.info.has_value()) {
+    if (!trash.info.has_value() || !trash.info_fd.Valid()) {
       AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
                        "trash info folder is unavailable");
       return;
@@ -1930,54 +2571,65 @@ void CleanupTrashTarget(CleanerItemResult& item_result,
       return;
     }
   }
-  fs::path path;
+  ResolvedTarget resolved;
   struct stat info{};
   bool missing = false;
   std::string error;
-  if (!InspectTarget(target, files_root, true, path, info, missing, error)) {
+  if (!InspectTargetAt(target, files_root, true, resolved, info, missing,
+                       error)) {
     if (!missing) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                       error);
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                               error, resolved);
       return;
     }
     std::string info_error;
     if (!RemoveTrashCompanion(target, trash, info_error)) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kPartial, 0,
-                       "data already gone; " + info_error);
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kPartial, 0,
+                               "data already gone; " + info_error, resolved);
     } else {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kDeleted, 0,
-                       "data already gone");
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kDeleted, 0,
+                               "data already gone", resolved);
     }
     return;
   }
   if (target.directory != S_ISDIR(info.st_mode)) {
-    AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                     "target type changed");
+    AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                             "target type changed", resolved);
     return;
   }
-  if (info.st_dev != files_dev || !SameIdentity(target.identity, info)) {
-    AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                     "target changed or is on a different filesystem");
+  if (info.st_dev != files_root.dev || !SameIdentity(target.identity, info)) {
+    AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                             "target changed or is on a different filesystem",
+                             resolved);
     return;
   }
   RemoveResult removed;
-  RemoveTreeNoFollow(path, files_dev, 0, removed);
-  if (!removed.error.empty()) {
-    AddTargetOutcome(item_result, target.path,
-                     removed.entries > 0 ? CleanerOutcome::kPartial
-                                         : CleanerOutcome::kFailed,
-                     removed.bytes, removed.error);
+  RemoveTreeAt(resolved.parent_fd.fd, resolved.name, resolved.path,
+               files_root.dev, cancel, 0, removed);
+  if (removed.error.empty()) {
+    std::string info_error;
+    if (!RemoveTrashCompanion(target, trash, info_error)) {
+      AddResolvedTargetOutcome(
+          item_result, target, CleanerOutcome::kPartial, removed.bytes,
+          "data removed but info removal failed: " + info_error, resolved);
+    } else {
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kDeleted,
+                               removed.bytes, {}, resolved);
+    }
     return;
   }
-  std::string info_error;
-  if (!RemoveTrashCompanion(target, trash, info_error)) {
-    AddTargetOutcome(item_result, target.path, CleanerOutcome::kPartial,
-                     removed.bytes,
-                     "data removed but info removal failed: " + info_error);
-  } else {
-    AddTargetOutcome(item_result, target.path, CleanerOutcome::kDeleted,
-                     removed.bytes, {});
+  if (removed.cancelled) {
+    context.result.cancelled = true;
+    AddResolvedTargetOutcome(item_result, target,
+                             removed.entries > 0 ? CleanerOutcome::kPartial
+                                                 : CleanerOutcome::kSkipped,
+                             removed.bytes, removed.error, resolved);
+    return;
   }
+  AddResolvedTargetOutcome(
+      item_result, target,
+      removed.entries > 0 ? CleanerOutcome::kPartial : CleanerOutcome::kFailed,
+      removed.bytes, removed.error, resolved);
 }
 
 void CleanupTrashItem(CleanupContext& context, const CleanerItem& item,
@@ -1985,14 +2637,15 @@ void CleanupTrashItem(CleanupContext& context, const CleanerItem& item,
                       const std::atomic_bool* cancel) {
   CleanerItemResult item_result;
   item_result.item_index = index;
-  if (CancelRequested(cancel)) {
+  if (CancellationRequested(context, cancel)) {
     context.result.cancelled = true;
     AddSkippedOutcomes(item_result, item, std::nullopt,
                        CleanerOutcome::kSkipped, "cancelled");
     FinalizeItem(context, item.category, std::move(item_result));
     return;
   }
-  if (!trash.error.empty() || !trash.files.has_value()) {
+  if (!trash.error.empty() || !trash.files.has_value() ||
+      !trash.files_fd.Valid()) {
     const std::string kError =
         trash.error.empty() ? "trash files folder is unavailable" : trash.error;
     AddSkippedOutcomes(item_result, item, std::nullopt, CleanerOutcome::kFailed,
@@ -2000,16 +2653,25 @@ void CleanupTrashItem(CleanupContext& context, const CleanerItem& item,
     FinalizeItem(context, item.category, std::move(item_result));
     return;
   }
-  struct stat files_info{};
-  if (::lstat(trash.files->c_str(), &files_info) != 0) {
-    AddSkippedOutcomes(item_result, item, std::nullopt, CleanerOutcome::kFailed,
-                       "trash files folder is unavailable");
-    FinalizeItem(context, item.category, std::move(item_result));
-    return;
-  }
-  for (const CleanerTarget& target : item.targets) {
-    CleanupTrashTarget(item_result, target, trash, *trash.files,
-                       files_info.st_dev);
+  const RootHandle kFilesRoot{
+      .path = &*trash.files,
+      .dev = trash.files_dev,
+      .fd = trash.files_fd.fd,
+  };
+  for (std::size_t i = 0; i < item.targets.size(); ++i) {
+    if (CancellationRequested(context, cancel)) {
+      context.result.cancelled = true;
+      AddSkippedRemaining(item_result, item, i, CleanerOutcome::kSkipped,
+                          "cancelled");
+      break;
+    }
+    CleanupTrashTarget(context, item_result, item.targets[i], trash, kFilesRoot,
+                       cancel);
+    if (context.result.cancelled) {
+      AddSkippedRemaining(item_result, item, i + 1, CleanerOutcome::kSkipped,
+                          "cancelled");
+      break;
+    }
   }
   FinalizeItem(context, item.category, std::move(item_result));
 }
@@ -2019,52 +2681,169 @@ void CleanupOldFileItem(CleanupContext& context, const CleanerItem& item,
                         const std::atomic_bool* cancel) {
   CleanerItemResult item_result;
   item_result.item_index = index;
-  if (CancelRequested(cancel)) {
+  if (CancellationRequested(context, cancel)) {
     context.result.cancelled = true;
     AddSkippedOutcomes(item_result, item, std::nullopt,
                        CleanerOutcome::kSkipped, "cancelled");
     FinalizeItem(context, item.category, std::move(item_result));
     return;
   }
-  if (!custom_root.path.has_value()) {
+  if (!custom_root.path.has_value() || !custom_root.fd.Valid()) {
     AddSkippedOutcomes(item_result, item, std::nullopt, CleanerOutcome::kFailed,
                        custom_root.error);
     FinalizeItem(context, item.category, std::move(item_result));
     return;
   }
-  for (const CleanerTarget& target : item.targets) {
-    fs::path path;
+  const RootHandle kRoot{
+      .path = &*custom_root.path,
+      .dev = custom_root.dev,
+      .fd = custom_root.fd.fd,
+  };
+  for (std::size_t i = 0; i < item.targets.size(); ++i) {
+    if (CancellationRequested(context, cancel)) {
+      context.result.cancelled = true;
+      AddSkippedRemaining(item_result, item, i, CleanerOutcome::kSkipped,
+                          "cancelled");
+      break;
+    }
+    const CleanerTarget& target = item.targets[i];
+    ResolvedTarget resolved;
     struct stat info{};
     bool missing = false;
     std::string error;
-    if (!InspectTarget(target, *custom_root.path, false, path, info, missing,
-                       error)) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                       error);
+    if (!InspectTargetAt(target, kRoot, false, resolved, info, missing,
+                         error)) {
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                               error, resolved);
       continue;
     }
     if (!S_ISREG(info.st_mode)) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                       "target is no longer a regular file");
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                               "target is no longer a regular file", resolved);
       continue;
     }
     if (info.st_dev != custom_root.dev ||
         !SameIdentity(target.identity, info)) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                       "file changed after scan");
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                               "file changed after scan", resolved);
       continue;
+    }
+    if (CancellationRequested(context, cancel)) {
+      context.result.cancelled = true;
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                               "cancelled", resolved);
+      AddSkippedRemaining(item_result, item, i + 1, CleanerOutcome::kSkipped,
+                          "cancelled");
+      break;
     }
     const std::uint64_t kBytes =
         info.st_size > 0 ? static_cast<std::uint64_t>(info.st_size) : 0;
-    if (!RemoveSingleFile(path, error)) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kFailed, 0,
-                       error);
+    if (!RemoveSingleFileAt(resolved.parent_fd.fd, resolved.name, resolved.path,
+                            error)) {
+      AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kFailed, 0,
+                               error, resolved);
       continue;
     }
-    AddTargetOutcome(item_result, target.path, CleanerOutcome::kDeleted, kBytes,
-                     {});
+    AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kDeleted,
+                             kBytes, {}, resolved);
   }
   FinalizeItem(context, item.category, std::move(item_result));
+}
+
+enum class FolderTargetCheck : std::uint8_t { kReady, kSkip, kCancelled };
+
+FolderTargetCheck PrepareOldFolderTarget(const CleanerTarget& target,
+                                         const RootHandle& root, dev_t root_dev,
+                                         std::int64_t cutoff,
+                                         const std::atomic_bool* cancel,
+                                         ResolvedTarget& resolved,
+                                         std::string& reason) {
+  struct stat info{};
+  bool missing = false;
+  if (!InspectTargetAt(target, root, false, resolved, info, missing, reason)) {
+    return FolderTargetCheck::kSkip;
+  }
+  if (!S_ISDIR(info.st_mode) || info.st_dev != root_dev ||
+      !SameInode(target.identity, info)) {
+    reason = "folder changed after scan";
+    return FolderTargetCheck::kSkip;
+  }
+  FolderCheck check;
+  ProgressReporter no_progress;
+  if (!CheckOldFolderTree(resolved.path, ".", root_dev, cutoff, cancel,
+                          no_progress, check, 0)) {
+    if (CancelRequested(cancel)) {
+      reason = "cancelled";
+      return FolderTargetCheck::kCancelled;
+    }
+    reason = "folder contents changed after scan";
+    return FolderTargetCheck::kSkip;
+  }
+  if (!check.eligible || check.hard_fail ||
+      (check.files == 0 && check.dir_newer) ||
+      check.digest != target.snapshot_digest || check.bytes != target.bytes ||
+      check.files != target.files) {
+    reason = "folder contents changed after scan";
+    return FolderTargetCheck::kSkip;
+  }
+  return FolderTargetCheck::kReady;
+}
+
+bool CleanupOldFolderTarget(CleanupContext& context,
+                            CleanerItemResult& item_result,
+                            const CleanerItem& item, std::size_t index,
+                            const CleanerTarget& target,
+                            const CleanupRoot& custom_root,
+                            const RootHandle& root,
+                            const std::atomic_bool* cancel) {
+  ResolvedTarget resolved;
+  std::string reason;
+  const FolderTargetCheck kCheck = PrepareOldFolderTarget(
+      target, root, custom_root.dev, item.cutoff_sec, cancel, resolved, reason);
+  if (kCheck == FolderTargetCheck::kCancelled) {
+    context.result.cancelled = true;
+    AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                             reason, resolved);
+    AddSkippedRemaining(item_result, item, index + 1, CleanerOutcome::kSkipped,
+                        "cancelled");
+    return true;
+  }
+  if (kCheck == FolderTargetCheck::kSkip) {
+    AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                             reason, resolved);
+    return false;
+  }
+  if (CancellationRequested(context, cancel)) {
+    context.result.cancelled = true;
+    AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                             "cancelled", resolved);
+    AddSkippedRemaining(item_result, item, index + 1, CleanerOutcome::kSkipped,
+                        "cancelled");
+    return true;
+  }
+  RemoveResult removed;
+  RemoveTreeAt(resolved.parent_fd.fd, resolved.name, resolved.path,
+               custom_root.dev, cancel, 0, removed);
+  if (removed.error.empty()) {
+    AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kDeleted,
+                             removed.bytes, {}, resolved);
+    return false;
+  }
+  if (removed.cancelled) {
+    context.result.cancelled = true;
+    AddResolvedTargetOutcome(item_result, target,
+                             removed.entries > 0 ? CleanerOutcome::kPartial
+                                                 : CleanerOutcome::kSkipped,
+                             removed.bytes, removed.error, resolved);
+    AddSkippedRemaining(item_result, item, index + 1, CleanerOutcome::kSkipped,
+                        "cancelled");
+    return true;
+  }
+  AddResolvedTargetOutcome(
+      item_result, target,
+      removed.entries > 0 ? CleanerOutcome::kPartial : CleanerOutcome::kFailed,
+      removed.bytes, removed.error, resolved);
+  return false;
 }
 
 void CleanupOldFolderItem(CleanupContext& context, const CleanerItem& item,
@@ -2072,110 +2851,137 @@ void CleanupOldFolderItem(CleanupContext& context, const CleanerItem& item,
                           const std::atomic_bool* cancel) {
   CleanerItemResult item_result;
   item_result.item_index = index;
-  if (CancelRequested(cancel)) {
+  if (CancellationRequested(context, cancel)) {
     context.result.cancelled = true;
     AddSkippedOutcomes(item_result, item, std::nullopt,
                        CleanerOutcome::kSkipped, "cancelled");
     FinalizeItem(context, item.category, std::move(item_result));
     return;
   }
-  if (!custom_root.path.has_value()) {
+  if (!custom_root.path.has_value() || !custom_root.fd.Valid()) {
     AddSkippedOutcomes(item_result, item, std::nullopt, CleanerOutcome::kFailed,
                        custom_root.error);
     FinalizeItem(context, item.category, std::move(item_result));
     return;
   }
-  for (const CleanerTarget& target : item.targets) {
-    fs::path path;
-    struct stat info{};
-    bool missing = false;
-    std::string error;
-    if (!InspectTarget(target, *custom_root.path, false, path, info, missing,
-                       error)) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                       error);
-      continue;
+  const RootHandle kRoot{
+      .path = &*custom_root.path,
+      .dev = custom_root.dev,
+      .fd = custom_root.fd.fd,
+  };
+  for (std::size_t i = 0; i < item.targets.size(); ++i) {
+    if (CancellationRequested(context, cancel)) {
+      context.result.cancelled = true;
+      AddSkippedRemaining(item_result, item, i, CleanerOutcome::kSkipped,
+                          "cancelled");
+      break;
     }
-    if (!S_ISDIR(info.st_mode) || info.st_dev != custom_root.dev ||
-        !SameInode(target.identity, info)) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                       "folder changed after scan");
-      continue;
-    }
-    FolderCheck check;
-    ProgressReporter no_progress;
-    CheckOldFolderTree(path, ".", custom_root.dev, item.cutoff_sec, nullptr,
-                       no_progress, check, 0);
-    if (!check.eligible || check.hard_fail ||
-        (check.files == 0 && check.dir_newer) ||
-        check.digest != target.snapshot_digest || check.bytes != target.bytes ||
-        check.files != target.files) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                       "folder contents changed after scan");
-      continue;
-    }
-    RemoveResult removed;
-    RemoveTreeNoFollow(path, custom_root.dev, 0, removed);
-    if (removed.error.empty()) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kDeleted,
-                       removed.bytes, {});
-    } else if (removed.entries > 0) {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kPartial,
-                       removed.bytes, removed.error);
-    } else {
-      AddTargetOutcome(item_result, target.path, CleanerOutcome::kFailed,
-                       removed.bytes, removed.error);
+    if (CleanupOldFolderTarget(context, item_result, item, i, item.targets[i],
+                               custom_root, kRoot, cancel)) {
+      break;
     }
   }
   FinalizeItem(context, item.category, std::move(item_result));
 }
 
-bool VerifyDuplicateFile(const CleanerTarget& target, const fs::path& root,
-                         dev_t root_dev, fs::path& path, struct stat& info,
-                         std::string& error) {
+enum class DuplicateVerifyResult : std::uint8_t {
+  kOk,
+  kCancelled,
+  kError,
+};
+
+DuplicateVerifyResult VerifyDuplicateFile(const CleanerTarget& target,
+                                          const RootHandle& root,
+                                          const std::atomic_bool* cancel,
+                                          ResolvedTarget& resolved,
+                                          struct stat& info,
+                                          std::string& error) {
+  if (CancelRequested(cancel)) {
+    error = "cancelled";
+    return DuplicateVerifyResult::kCancelled;
+  }
   bool missing = false;
-  if (!InspectTarget(target, root, false, path, info, missing, error)) {
-    return false;
+  if (!InspectTargetAt(target, root, false, resolved, info, missing, error)) {
+    return DuplicateVerifyResult::kError;
   }
   if (!S_ISREG(info.st_mode)) {
     error = "copy is no longer a regular file";
-    return false;
+    return DuplicateVerifyResult::kError;
   }
-  if (info.st_dev != root_dev || !SameIdentity(target.identity, info)) {
+  if (info.st_dev != root.dev || !SameIdentity(target.identity, info)) {
     error = "copy identity changed after scan";
-    return false;
+    return DuplicateVerifyResult::kError;
   }
+  const int kFd = ::openat(resolved.parent_fd.fd, resolved.name.c_str(),
+                           O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (kFd < 0) {
+    error =
+        "cannot open " + resolved.path.string() + ": " + ErrnoMessage(errno);
+    return DuplicateVerifyResult::kError;
+  }
+  OwnedFd owned(kFd);
   std::uint64_t digest = 0;
-  if (!ComputeFileDigest(path, digest, error)) {
-    return false;
+  const IoResult kDigest = DigestOpenedFile(
+      owned.fd, resolved.path, &target.identity, cancel, digest, error);
+  if (kDigest == IoResult::kCancelled) {
+    error = "cancelled";
+    return DuplicateVerifyResult::kCancelled;
+  }
+  if (kDigest == IoResult::kError) {
+    return DuplicateVerifyResult::kError;
   }
   if (digest != target.content_digest) {
     error = "copy content changed after scan";
-    return false;
+    return DuplicateVerifyResult::kError;
   }
-  return true;
+  return DuplicateVerifyResult::kOk;
 }
 
-void CleanupDuplicateCopy(CleanerItemResult& item_result,
-                          const CleanerTarget& target, const fs::path& root,
-                          dev_t root_dev) {
-  fs::path path;
+void CleanupDuplicateCopy(CleanupContext& context,
+                          CleanerItemResult& item_result,
+                          const CleanerTarget& target, const RootHandle& root,
+                          const std::atomic_bool* cancel) {
+  ResolvedTarget resolved;
   struct stat info{};
   std::string error;
-  if (!VerifyDuplicateFile(target, root, root_dev, path, info, error)) {
-    AddTargetOutcome(item_result, target.path, CleanerOutcome::kSkipped, 0,
-                     error);
+  const DuplicateVerifyResult kVerify =
+      VerifyDuplicateFile(target, root, cancel, resolved, info, error);
+  if (kVerify == DuplicateVerifyResult::kCancelled) {
+    context.result.cancelled = true;
+    AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                             "cancelled", resolved);
     return;
   }
-  const auto kBytes =
+  if (kVerify == DuplicateVerifyResult::kError) {
+    AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                             error, resolved);
+    return;
+  }
+  if (CancelRequested(cancel)) {
+    context.result.cancelled = true;
+    AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                             "cancelled", resolved);
+    return;
+  }
+  struct stat current{};
+  if (::fstatat(resolved.parent_fd.fd, resolved.name.c_str(), &current,
+                AT_SYMLINK_NOFOLLOW) != 0 ||
+      !S_ISREG(current.st_mode) || current.st_dev != root.dev ||
+      !SameIdentity(target.identity, current)) {
+    AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kSkipped, 0,
+                             "copy identity changed after scan", resolved);
+    return;
+  }
+  const std::uint64_t kBytes =
       info.st_size > 0 ? static_cast<std::uint64_t>(info.st_size) : 0;
-  if (!RemoveSingleFile(path, error)) {
-    AddTargetOutcome(item_result, target.path, CleanerOutcome::kFailed, 0,
-                     error);
+  if (!RemoveSingleFileAt(resolved.parent_fd.fd, resolved.name, resolved.path,
+                          error)) {
+    AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kFailed, 0,
+                             error, resolved);
     return;
   }
-  AddTargetOutcome(item_result, target.path, CleanerOutcome::kDeleted, kBytes,
-                   {});
+  AddResolvedTargetOutcome(item_result, target, CleanerOutcome::kDeleted,
+                           kBytes, {}, resolved);
 }
 
 void AddCancelledDuplicateOutcomes(CleanerItemResult& item_result,
@@ -2196,14 +3002,14 @@ void CleanupDuplicateItem(CleanupContext& context, const CleanerItem& item,
                           const std::atomic_bool* cancel) {
   CleanerItemResult item_result;
   item_result.item_index = index;
-  if (CancelRequested(cancel)) {
+  if (CancellationRequested(context, cancel)) {
     context.result.cancelled = true;
     AddSkippedOutcomes(item_result, item, selection.keep_path,
                        CleanerOutcome::kSkipped, "cancelled");
     FinalizeItem(context, item.category, std::move(item_result));
     return;
   }
-  if (!custom_root.path.has_value()) {
+  if (!custom_root.path.has_value() || !custom_root.fd.Valid()) {
     AddSkippedOutcomes(item_result, item, selection.keep_path,
                        CleanerOutcome::kFailed, custom_root.error);
     FinalizeItem(context, item.category, std::move(item_result));
@@ -2225,12 +3031,26 @@ void CleanupDuplicateItem(CleanupContext& context, const CleanerItem& item,
     FinalizeItem(context, item.category, std::move(item_result));
     return;
   }
+  const RootHandle kRoot{
+      .path = &*custom_root.path,
+      .dev = custom_root.dev,
+      .fd = custom_root.fd.fd,
+  };
   const CleanerTarget& keep_target = item.targets[keep_index];
-  fs::path keep_path;
+  ResolvedTarget keep_resolved;
   struct stat keep_info{};
   std::string keep_error;
-  if (!VerifyDuplicateFile(keep_target, *custom_root.path, custom_root.dev,
-                           keep_path, keep_info, keep_error)) {
+  const DuplicateVerifyResult kKeepVerify = VerifyDuplicateFile(
+      keep_target, kRoot, cancel, keep_resolved, keep_info, keep_error);
+  if (kKeepVerify == DuplicateVerifyResult::kCancelled) {
+    context.result.cancelled = true;
+    AddSkippedOutcomes(item_result, item,
+                       std::optional<std::string>(keep_target.path),
+                       CleanerOutcome::kSkipped, "cancelled");
+    FinalizeItem(context, item.category, std::move(item_result));
+    return;
+  }
+  if (kKeepVerify != DuplicateVerifyResult::kOk) {
     AddSkippedOutcomes(
         item_result, item, std::optional<std::string>(keep_target.path),
         CleanerOutcome::kSkipped, "keep copy is invalid: " + keep_error);
@@ -2241,13 +3061,16 @@ void CleanupDuplicateItem(CleanupContext& context, const CleanerItem& item,
     if (i == keep_index) {
       continue;
     }
-    if (CancelRequested(cancel)) {
+    if (CancellationRequested(context, cancel)) {
       context.result.cancelled = true;
       AddCancelledDuplicateOutcomes(item_result, item, keep_index, i);
       break;
     }
-    CleanupDuplicateCopy(item_result, item.targets[i], *custom_root.path,
-                         custom_root.dev);
+    CleanupDuplicateCopy(context, item_result, item.targets[i], kRoot, cancel);
+    if (context.result.cancelled) {
+      AddCancelledDuplicateOutcomes(item_result, item, keep_index, i + 1);
+      break;
+    }
   }
   FinalizeItem(context, item.category, std::move(item_result));
 }
