@@ -21,6 +21,7 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStringListModel>
+#include <QTableView>
 #include <QTableWidget>
 #include <QThread>
 #include <QTimer>
@@ -56,7 +57,142 @@ QString CountText(std::uint64_t count) {
   return QString::number(static_cast<qulonglong>(count));
 }
 
+QString ElideText(const QString& text, qsizetype max_chars) {
+  if (text.size() <= max_chars) {
+    return text;
+  }
+  return text.left(max_chars - 1) + QStringLiteral("…");
+}
+
 }  // namespace
+
+CleanerPage::TableModel::TableModel(CleanerPage* page)
+    : QAbstractTableModel(page), page_(page) {}
+
+int CleanerPage::TableModel::rowCount(const QModelIndex& parent) const {
+  if (parent.isValid() || page_ == nullptr) {
+    return 0;
+  }
+  return static_cast<int>(page_->last_scan_.items.size());
+}
+
+int CleanerPage::TableModel::columnCount(const QModelIndex& parent) const {
+  if (parent.isValid() || page_ == nullptr) {
+    return 0;
+  }
+  return 4;
+}
+
+QVariant CleanerPage::TableModel::data(const QModelIndex& index,
+                                       int role) const {
+  if (!index.isValid() || page_ == nullptr) {
+    return {};
+  }
+  const int kRow = index.row();
+  if (kRow < 0 ||
+      static_cast<std::size_t>(kRow) >= page_->last_scan_.items.size()) {
+    return {};
+  }
+  const auto kItemIndex = static_cast<std::size_t>(kRow);
+  const CleanerItem& item = page_->last_scan_.items[kItemIndex];
+  if (role == Qt::DisplayRole) {
+    switch (index.column()) {
+      case 0:
+        return CleanerPage::CategoryLabel(item.category);
+      case 1:
+        return QString::fromStdString(item.label);
+      case 2:
+        return HumanBytes(item.reclaimable_bytes);
+      case 3:
+        return CleanerPage::DetailText(item);
+      default:
+        return {};
+    }
+  }
+  if (role == Qt::ToolTipRole && index.column() == 1) {
+    return QString::fromStdString(item.label);
+  }
+  if (role == Qt::CheckStateRole && index.column() == 0) {
+    const bool kSelected =
+        kItemIndex < page_->selected_.size() && page_->selected_[kItemIndex];
+    return static_cast<int>(kSelected ? Qt::Checked : Qt::Unchecked);
+  }
+  return {};
+}
+
+bool CleanerPage::TableModel::setData(const QModelIndex& index,
+                                      const QVariant& value, int role) {
+  if (!index.isValid() || page_ == nullptr || index.column() != 0 ||
+      role != Qt::CheckStateRole) {
+    return false;
+  }
+  const int kRow = index.row();
+  if (kRow < 0 || static_cast<std::size_t>(kRow) >= page_->selected_.size()) {
+    return false;
+  }
+  const auto kItemIndex = static_cast<std::size_t>(kRow);
+  const bool kChecked = value.toInt() == Qt::Checked;
+  if (page_->selected_[kItemIndex] == kChecked) {
+    return true;
+  }
+  page_->selected_[kItemIndex] = kChecked;
+  emit dataChanged(index, index, {Qt::CheckStateRole});
+  page_->SyncSelectAllCheckBox();
+  page_->UpdateControlState();
+  page_->RenderStatus();
+  return true;
+}
+
+QVariant CleanerPage::TableModel::headerData(int section,
+                                             Qt::Orientation orientation,
+                                             int role) const {
+  if (orientation != Qt::Horizontal || role != Qt::DisplayRole) {
+    return {};
+  }
+  switch (section) {
+    case 0:
+      return CleanerPage::tr("CATEGORY");
+    case 1:
+      return CleanerPage::tr("ITEM");
+    case 2:
+      return CleanerPage::tr("SIZE");
+    case 3:
+      return CleanerPage::tr("DETAIL");
+    default:
+      return {};
+  }
+}
+
+Qt::ItemFlags CleanerPage::TableModel::flags(const QModelIndex& index) const {
+  if (!index.isValid()) {
+    return Qt::NoItemFlags;
+  }
+  Qt::ItemFlags flags = QAbstractTableModel::flags(index);
+  if (index.column() == 0) {
+    flags |= Qt::ItemIsUserCheckable;
+  }
+  return flags;
+}
+
+void CleanerPage::TableModel::Reset() {
+  beginResetModel();
+  endResetModel();
+}
+
+void CleanerPage::TableModel::RefreshHeaders() {
+  emit headerDataChanged(Qt::Horizontal, 0, 3);
+}
+
+void CleanerPage::TableModel::RefreshSelection() {
+  if (page_ == nullptr) {
+    return;
+  }
+  const int kRows = rowCount(QModelIndex());
+  if (kRows <= 0) {
+    return;
+  }
+  emit dataChanged(index(0, 0), index(kRows - 1, 0), {Qt::CheckStateRole});
+}
 
 CleanerPage::CleanerPage(QWidget* parent) : QWidget(parent) { Build(); }
 
@@ -144,12 +280,11 @@ void CleanerPage::Build() {
   results_tools->addWidget(filter_);
   results_card_.body->addLayout(results_tools);
 
-  results_table_ = new QTableWidget;
+  results_table_ = new QTableView;
   results_table_->setObjectName(QStringLiteral("cleanerTable"));
-  results_table_->setColumnCount(4);
+  table_model_ = new TableModel(this);
+  results_table_->setModel(table_model_);
   results_table_->setShowGrid(false);
-  results_table_->setHorizontalHeaderLabels(
-      {tr("CATEGORY"), tr("ITEM"), tr("SIZE"), tr("DETAIL")});
   results_table_->verticalHeader()->setVisible(false);
   results_table_->setAlternatingRowColors(true);
   results_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -268,23 +403,6 @@ void CleanerPage::Build() {
             }
             SetAllSelected(!AllSelected());
           });
-  connect(results_table_, &QTableWidget::itemChanged, this,
-          [this](QTableWidgetItem* item) {
-            if (updating_selection_ || !has_scan_ || item == nullptr ||
-                item->column() != 0) {
-              return;
-            }
-            const int kIndex = item->data(Qt::UserRole).toInt();
-            if (kIndex < 0 ||
-                static_cast<std::size_t>(kIndex) >= selected_.size()) {
-              return;
-            }
-            selected_[static_cast<std::size_t>(kIndex)] =
-                item->checkState() == Qt::Checked;
-            SyncSelectAllCheckBox();
-            UpdateControlState();
-            RenderStatus();
-          });
   connect(custom_check_, &QCheckBox::toggled, this,
           [this](bool) { UpdateControlState(); });
   connect(mode_, &QComboBox::currentIndexChanged, this,
@@ -338,7 +456,7 @@ void CleanerPage::StartScan() {
   has_scan_ = false;
   last_scan_ = {};
   selected_.clear();
-  results_table_->setRowCount(0);
+  table_model_->Reset();
   has_cleanup_summary_ = false;
   last_cleanup_ = {};
   StartWorkIndicators();
@@ -423,10 +541,10 @@ void CleanerPage::FinishCleanup(const CleanerCleanupResult& result) {
   working_ = false;
   cleaning_ = false;
   StopWorkIndicators();
-  results_table_->setRowCount(0);
   selected_.clear();
   last_scan_ = {};
   has_scan_ = false;
+  table_model_->Reset();
   last_cleanup_ = result;
   has_cleanup_summary_ = true;
   SyncSelectAllCheckBox();
@@ -522,26 +640,7 @@ std::vector<int> CleanerPage::SelectedIndices() const {
 
 void CleanerPage::RenderTable() {
   updating_selection_ = true;
-  const int kRows = static_cast<int>(last_scan_.items.size());
-  results_table_->setRowCount(0);
-  results_table_->setRowCount(kRows);
-  for (int row = 0; row < kRows; ++row) {
-    const auto kIndex = static_cast<std::size_t>(row);
-    const CleanerItem& item = last_scan_.items[kIndex];
-    auto* category = new QTableWidgetItem(CategoryLabel(item.category));
-    category->setFlags(category->flags() | Qt::ItemIsUserCheckable);
-    category->setCheckState(kIndex < selected_.size() && selected_[kIndex]
-                                ? Qt::Checked
-                                : Qt::Unchecked);
-    category->setData(Qt::UserRole, row);
-    results_table_->setItem(row, 0, category);
-    auto* path = new QTableWidgetItem(QString::fromStdString(item.label));
-    path->setToolTip(QString::fromStdString(item.label));
-    results_table_->setItem(row, 1, path);
-    results_table_->setItem(
-        row, 2, new QTableWidgetItem(HumanBytes(item.reclaimable_bytes)));
-    results_table_->setItem(row, 3, new QTableWidgetItem(DetailText(item)));
-  }
+  table_model_->Reset();
   updating_selection_ = false;
   ApplyFilter();
 }
@@ -636,7 +735,7 @@ QString CleanerPage::ProgressStatusText() const {
       elapsed_.isValid() ? elapsed_.elapsed() / 1000 : 0;
   parts << tr("elapsed %1s").arg(QString::number(kElapsedSeconds));
   if (!last_progress_.current_path.empty()) {
-    parts << QString::fromStdString(last_progress_.current_path);
+    parts << ElideText(QString::fromStdString(last_progress_.current_path), 80);
   }
   return parts.join(QStringLiteral(" · "));
 }
@@ -667,13 +766,32 @@ QString CleanerPage::ScanStatusText() const {
                       HumanBytes(selected_bytes));
   }
   QString text = parts.join(QStringLiteral(" · "));
-  if (!last_scan_.warnings.empty()) {
+  constexpr qsizetype kMaxShownWarnings = 3;
+  constexpr qsizetype kMaxWarningChars = 120;
+  const auto kStoredWarnings =
+      static_cast<qsizetype>(last_scan_.warnings.size());
+  const qsizetype kShownWarnings = std::min(kStoredWarnings, kMaxShownWarnings);
+  if (kShownWarnings > 0) {
     QStringList warnings;
-    for (const std::string& warning : last_scan_.warnings) {
-      warnings << QString::fromStdString(warning);
+    for (qsizetype i = 0; i < kShownWarnings; ++i) {
+      warnings << ElideText(
+          QString::fromStdString(
+              last_scan_.warnings[static_cast<std::size_t>(i)]),
+          kMaxWarningChars);
     }
     text += QStringLiteral("\n") +
             tr("warnings: %1").arg(warnings.join(QStringLiteral("; ")));
+  }
+  const std::uint64_t kHiddenWarnings =
+      last_scan_.omitted_warnings +
+      static_cast<std::uint64_t>(kStoredWarnings - kShownWarnings);
+  if (kHiddenWarnings > 0) {
+    if (kShownWarnings > 0) {
+      text += QStringLiteral(" ");
+    } else {
+      text += QStringLiteral("\n");
+    }
+    text += tr("+%1 more warnings").arg(CountText(kHiddenWarnings));
   }
   return text;
 }
@@ -703,20 +821,13 @@ void CleanerPage::ApplyFilter() {
   }
   const int kFilter =
       filter_->currentData().isValid() ? filter_->currentData().toInt() : -1;
-  for (int row = 0; row < results_table_->rowCount(); ++row) {
-    const QTableWidgetItem* item = results_table_->item(row, 0);
+  const int kRows = table_model_->rowCount(QModelIndex());
+  for (int row = 0; row < kRows; ++row) {
     bool show = true;
-    if (kFilter >= 0 && item != nullptr) {
-      const int kIndex = item->data(Qt::UserRole).toInt();
-      if (kIndex >= 0 &&
-          static_cast<std::size_t>(kIndex) < last_scan_.items.size()) {
-        show =
-            static_cast<int>(
-                last_scan_.items[static_cast<std::size_t>(kIndex)].category) ==
-            kFilter;
-      } else {
-        show = false;
-      }
+    if (kFilter >= 0) {
+      const auto kIndex = static_cast<std::size_t>(row);
+      show = kIndex < last_scan_.items.size() &&
+             static_cast<int>(last_scan_.items[kIndex].category) == kFilter;
     }
     results_table_->setRowHidden(row, !show);
   }
@@ -743,12 +854,7 @@ void CleanerPage::SetAllSelected(bool checked) {
   }
   selected_.assign(selected_.size(), checked);
   updating_selection_ = true;
-  for (int row = 0; row < results_table_->rowCount(); ++row) {
-    QTableWidgetItem* item = results_table_->item(row, 0);
-    if (item != nullptr) {
-      item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
-    }
-  }
+  table_model_->RefreshSelection();
   updating_selection_ = false;
   SyncSelectAllCheckBox();
   UpdateControlState();
@@ -1126,12 +1232,20 @@ void CleanerPage::ShowCleanupReport(const CleanerCleanupResult& result) {
   layout->addWidget(table, 1);
 
   auto* footer = new QHBoxLayout;
+  auto* scan_again_btn = new QPushButton(tr("SCAN AGAIN"), dialog);
+  scan_again_btn->setObjectName(QStringLiteral("cleanerReportScanAgain"));
+  scan_again_btn->setCursor(Qt::PointingHandCursor);
   auto* close_btn = new QPushButton(tr("CLOSE"), dialog);
   close_btn->setObjectName(QStringLiteral("cleanerReportClose"));
   close_btn->setCursor(Qt::PointingHandCursor);
   footer->addStretch(1);
+  footer->addWidget(scan_again_btn);
   footer->addWidget(close_btn);
   layout->addLayout(footer);
+  connect(scan_again_btn, &QPushButton::clicked, dialog, [this, dialog] {
+    dialog->close();
+    StartScan();
+  });
   connect(close_btn, &QPushButton::clicked, dialog, &QDialog::close);
   dialog->show();
 }
@@ -1167,8 +1281,7 @@ void CleanerPage::Retranslate() {
         kFilterData.isValid() ? filter_->findData(kFilterData) : 0;
     filter_->setCurrentIndex(kIndex >= 0 ? kIndex : 0);
   }
-  results_table_->setHorizontalHeaderLabels(
-      {tr("CATEGORY"), tr("ITEM"), tr("SIZE"), tr("DETAIL")});
+  table_model_->RefreshHeaders();
 
   if (auto* title = locations_card_.widget->findChild<QLabel*>(
           QStringLiteral("cardTitle"))) {
@@ -1206,7 +1319,7 @@ void CleanerPage::Retranslate() {
   if (has_scan_) {
     RenderTable();
   } else {
-    results_table_->setRowCount(0);
+    table_model_->Reset();
   }
   SyncSelectAllCheckBox();
   UpdateControlState();

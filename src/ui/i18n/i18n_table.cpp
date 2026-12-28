@@ -2285,6 +2285,18 @@ constexpr std::array kTableExtra = {
     },
     Entry{
         .context = "tauriel::CleanerPage",
+        .source = "+%1 more warnings",
+        .tr =
+            {
+                "+%1 peringatan lainnya",
+                "+%1 تحذيرات أخرى",
+                "+%1 avertissements supplémentaires",
+                "+%1 meer waarschuwingen",
+                "+%1 advertencias más",
+            },
+    },
+    Entry{
+        .context = "tauriel::CleanerPage",
         .source = "ALL",
         .tr =
             {
