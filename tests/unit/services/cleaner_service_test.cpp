@@ -3,7 +3,6 @@
 #include <poll.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
-#include <ctime>
 #include <unistd.h>
 
 #include <algorithm>
@@ -627,6 +626,237 @@ TEST(CleanerService, OldFoldersCheckNestedContentAndRevalidateSnapshot) {
   EXPECT_TRUE(fs::exists(fixture.CustomPath("newerfolder/new.bin")));
 }
 
+TEST(CleanerService, OldFolderCleanupRejectsDirectorySwapDuringSnapshotCheck) {
+  CleanerFixture fixture;
+  ASSERT_FALSE(fixture.root.empty());
+  const std::string kTarget = fixture.CustomPath("oldfolder");
+  const std::string kMoved = fixture.root + "/moved-original";
+  const std::string kVictim = fixture.root + "/victim-folder";
+  constexpr int kFiles = 1000;
+  fs::create_directories(kTarget);
+  for (int i = 0; i < kFiles; ++i) {
+    const std::string kFile = kTarget + "/f" + std::to_string(i) + ".bin";
+    WriteBinary(kFile, "old payload");
+    SetMtimeDaysAgo(kFile, 100);
+  }
+  SetMtimeDaysAgo(kTarget, 100);
+
+  const CleanerScanResult kScan = CleanerService::Scan(
+      WithCustom(CleanerCustomMode::kOldFolders, fixture.custom, 90));
+  ASSERT_FALSE(kScan.cancelled);
+  ASSERT_EQ(kScan.items.size(), 1U);
+  ASSERT_EQ(kScan.items[0].file_count, static_cast<std::uint64_t>(kFiles));
+
+  std::error_code ec;
+  fs::create_directories(kVictim, ec);
+  ASSERT_FALSE(ec);
+  for (int i = 0; i < kFiles; ++i) {
+    const std::string kName = "f" + std::to_string(i) + ".bin";
+    fs::create_hard_link(kTarget + "/" + kName, kVictim + "/" + kName, ec);
+    ASSERT_FALSE(ec) << ec.message();
+  }
+  struct stat victim_info{};
+  ASSERT_EQ(::lstat(kVictim.c_str(), &victim_info), 0);
+
+  const int kInotify = WatchOpen(kTarget);
+  ASSERT_GE(kInotify, 0);
+  std::atomic_bool stop{false};
+  std::atomic_bool ready{false};
+  std::atomic_bool swapped{false};
+  std::thread watcher([&] {
+    ready.store(true);
+    while (!stop.load() && !swapped.load()) {
+      pollfd descriptor{};
+      descriptor.fd = kInotify;
+      descriptor.events = POLLIN;
+      const int kReady = ::poll(&descriptor, 1, 10);
+      if (kReady <= 0 || (static_cast<unsigned>(descriptor.revents) &
+                          static_cast<unsigned>(POLLIN)) == 0) {
+        continue;
+      }
+      std::array<char, 4096> buffer{};
+      const ssize_t kRead = ::read(kInotify, buffer.data(), buffer.size());
+      if (kRead <= 0) {
+        continue;
+      }
+      bool opened = false;
+      std::size_t offset = 0;
+      while (offset + sizeof(struct inotify_event) <=
+             static_cast<std::size_t>(kRead)) {
+        const auto* event = reinterpret_cast<const struct inotify_event*>(
+            buffer.data() + offset);
+        if ((event->mask & IN_OPEN) != 0) {
+          opened = true;
+        }
+        offset += sizeof(struct inotify_event) + event->len;
+      }
+      if (!opened || swapped.load()) {
+        continue;
+      }
+      std::error_code rename_error;
+      fs::rename(kTarget, kMoved, rename_error);
+      if (rename_error) {
+        continue;
+      }
+      fs::rename(kVictim, kTarget, rename_error);
+      if (rename_error) {
+        fs::rename(kMoved, kTarget, rename_error);
+        continue;
+      }
+      swapped.store(true);
+    }
+  });
+  while (!ready.load()) {
+    std::this_thread::yield();
+  }
+  const CleanerCleanupResult kCleanup =
+      CleanerService::Cleanup(kScan, {CleanerSelection{.item_index = 0}});
+  stop.store(true);
+  watcher.join();
+  ::close(kInotify);
+
+  EXPECT_TRUE(swapped.load());
+  EXPECT_EQ(kCleanup.deleted_targets, 0U);
+  EXPECT_EQ(kCleanup.items[0].outcome, CleanerOutcome::kFailed);
+  ASSERT_TRUE(fs::exists(kTarget));
+  struct stat target_after{};
+  ASSERT_EQ(::lstat(kTarget.c_str(), &target_after), 0);
+  EXPECT_EQ(target_after.st_ino, victim_info.st_ino);
+  EXPECT_TRUE(fs::exists(kMoved));
+  EXPECT_NE(kCleanup.items[0].targets[0].reason.find("changed during removal"),
+            std::string::npos);
+}
+
+TEST(CleanerService, OldFolderCleanupRejectsNestedSwapDuringSnapshotCheck) {
+  CleanerFixture fixture;
+  ASSERT_FALSE(fixture.root.empty());
+  const std::string kTarget = fixture.CustomPath("oldfolder");
+  const std::string kSub = kTarget + "/sub";
+  const std::string kMovedSub = fixture.root + "/moved-sub";
+  const std::string kCleanSub = fixture.root + "/clean-sub";
+  constexpr int kFiles = 1000;
+  fs::create_directories(kSub);
+  for (int i = 0; i < kFiles; ++i) {
+    const std::string kFile = kSub + "/f" + std::to_string(i) + ".bin";
+    WriteBinary(kFile, "old payload");
+    SetMtimeDaysAgo(kFile, 100);
+  }
+  SetMtimeDaysAgo(kSub, 100);
+  SetMtimeDaysAgo(kTarget, 100);
+
+  const CleanerScanResult kScan = CleanerService::Scan(
+      WithCustom(CleanerCustomMode::kOldFolders, fixture.custom, 90));
+  ASSERT_FALSE(kScan.cancelled);
+  ASSERT_EQ(kScan.items.size(), 1U);
+  ASSERT_EQ(kScan.items[0].file_count, static_cast<std::uint64_t>(kFiles));
+  struct stat target_before{};
+  ASSERT_EQ(::lstat(kTarget.c_str(), &target_before), 0);
+
+  std::error_code ec;
+  fs::create_directories(kCleanSub, ec);
+  ASSERT_FALSE(ec);
+  for (int i = 0; i < kFiles; ++i) {
+    const std::string kName = "f" + std::to_string(i) + ".bin";
+    fs::create_hard_link(kSub + "/" + kName, kCleanSub + "/" + kName, ec);
+    ASSERT_FALSE(ec) << ec.message();
+  }
+
+  // Replace the last entry with a fresh inode, then restore only the folder
+  // mtime so the scan identity still matches while the snapshot changed.
+  struct stat sub_before{};
+  ASSERT_EQ(::lstat(kSub.c_str(), &sub_before), 0);
+  const std::string kChanged =
+      kSub + "/f" + std::to_string(kFiles - 1) + ".bin";
+  fs::remove(kChanged, ec);
+  ASSERT_FALSE(ec);
+  WriteBinary(kChanged, "new payload");
+  struct timespec sub_times[2]{};
+  sub_times[0] = sub_before.st_atim;
+  sub_times[1] = sub_before.st_mtim;
+  ASSERT_EQ(::utimensat(AT_FDCWD, kSub.c_str(), sub_times, AT_SYMLINK_NOFOLLOW),
+            0);
+  struct stat sub_after{};
+  ASSERT_EQ(::lstat(kSub.c_str(), &sub_after), 0);
+  ASSERT_EQ(sub_after.st_size, sub_before.st_size);
+
+  const int kInotify = WatchOpen(kSub);
+  ASSERT_GE(kInotify, 0);
+  std::atomic_bool stop{false};
+  std::atomic_bool ready{false};
+  std::atomic_bool swapped{false};
+  std::thread watcher([&] {
+    ready.store(true);
+    while (!stop.load() && !swapped.load()) {
+      pollfd descriptor{};
+      descriptor.fd = kInotify;
+      descriptor.events = POLLIN;
+      const int kReady = ::poll(&descriptor, 1, 10);
+      if (kReady <= 0 || (static_cast<unsigned>(descriptor.revents) &
+                          static_cast<unsigned>(POLLIN)) == 0) {
+        continue;
+      }
+      std::array<char, 4096> buffer{};
+      const ssize_t kRead = ::read(kInotify, buffer.data(), buffer.size());
+      if (kRead <= 0) {
+        continue;
+      }
+      bool opened = false;
+      std::size_t offset = 0;
+      while (offset + sizeof(struct inotify_event) <=
+             static_cast<std::size_t>(kRead)) {
+        const auto* event = reinterpret_cast<const struct inotify_event*>(
+            buffer.data() + offset);
+        if ((event->mask & IN_OPEN) != 0) {
+          opened = true;
+        }
+        offset += sizeof(struct inotify_event) + event->len;
+      }
+      if (!opened || swapped.load()) {
+        continue;
+      }
+      std::error_code rename_error;
+      fs::rename(kSub, kMovedSub, rename_error);
+      if (rename_error) {
+        continue;
+      }
+      fs::rename(kCleanSub, kSub, rename_error);
+      if (rename_error) {
+        fs::rename(kMovedSub, kSub, rename_error);
+        continue;
+      }
+      struct timespec restore[2]{};
+      restore[0] = target_before.st_atim;
+      restore[1] = target_before.st_mtim;
+      ::utimensat(AT_FDCWD, kTarget.c_str(), restore, AT_SYMLINK_NOFOLLOW);
+      struct stat target_now{};
+      if (::lstat(kTarget.c_str(), &target_now) != 0 ||
+          target_now.st_ino != target_before.st_ino ||
+          target_now.st_size != target_before.st_size ||
+          target_now.st_mtim.tv_sec != target_before.st_mtim.tv_sec ||
+          target_now.st_mtim.tv_nsec != target_before.st_mtim.tv_nsec) {
+        fs::rename(kSub, kCleanSub, rename_error);
+        fs::rename(kMovedSub, kSub, rename_error);
+        continue;
+      }
+      swapped.store(true);
+    }
+  });
+  while (!ready.load()) {
+    std::this_thread::yield();
+  }
+  const CleanerCleanupResult kCleanup =
+      CleanerService::Cleanup(kScan, {CleanerSelection{.item_index = 0}});
+  stop.store(true);
+  watcher.join();
+  ::close(kInotify);
+
+  EXPECT_TRUE(swapped.load());
+  EXPECT_EQ(kCleanup.deleted_targets, 0U);
+  EXPECT_EQ(kCleanup.items[0].outcome, CleanerOutcome::kSkipped);
+  EXPECT_TRUE(fs::exists(kTarget));
+  EXPECT_TRUE(fs::exists(kTarget + "/sub/f0.bin"));
+}
+
 TEST(CleanerService, CustomRootRulesAndProtectedPaths) {
   CleanerFixture fixture;
   ASSERT_FALSE(fixture.root.empty());
@@ -1154,6 +1384,330 @@ TEST(CleanerService,
   EXPECT_TRUE(triggered.load());
   EXPECT_TRUE(kScan.cancelled);
   EXPECT_TRUE(kScan.items.empty());
+}
+
+TEST(CleanerService, ManagedRootsRejectProtectedHomeAndAncestorPaths) {
+  CleanerFixture fixture;
+  ASSERT_FALSE(fixture.root.empty());
+  WriteTextFile(fixture.home + "/notes.txt", "keep me");
+
+  for (const std::string& bad_cache :
+       {std::string("/etc"), fixture.home, fixture.root}) {
+    EnvVarGuard bad_cache_env("XDG_CACHE_HOME", bad_cache);
+    CleanerScanOptions options;
+    options.include_app_cache = true;
+    const CleanerScanResult kScan = CleanerService::Scan(options);
+    EXPECT_FALSE(kScan.warnings.empty()) << bad_cache;
+    EXPECT_TRUE(kScan.items.empty()) << bad_cache;
+  }
+  EXPECT_TRUE(fs::exists(fixture.home + "/notes.txt"));
+
+  std::error_code ec;
+  fs::create_directories(fixture.home + "/files", ec);
+  ASSERT_FALSE(ec);
+  WriteTextFile(fixture.home + "/files/stale.bin", "keep me too");
+  fs::create_directory_symlink(fixture.home, fixture.data + "/Trash", ec);
+  ASSERT_FALSE(ec);
+  CleanerScanOptions trash_options;
+  trash_options.include_trash = true;
+  const CleanerScanResult kTrashScan = CleanerService::Scan(trash_options);
+  EXPECT_FALSE(kTrashScan.warnings.empty());
+  EXPECT_TRUE(kTrashScan.items.empty());
+  EXPECT_TRUE(fs::exists(fixture.home + "/files/stale.bin"));
+}
+
+TEST(CleanerService, CleanupLogRejectsSymlinkFifoAndSecuresExistingLog) {
+  CleanerFixture fixture;
+  ASSERT_FALSE(fixture.root.empty());
+  CleanerScanOptions options;
+  options.include_app_cache = true;
+
+  WriteBinary(fixture.CachePath("one.bin"), "one");
+  const CleanerScanResult kFirstScan = CleanerService::Scan(options);
+  ASSERT_EQ(kFirstScan.items.size(), 1U);
+  const std::string kVictimDir = fixture.root + "/victim-log-dir";
+  std::error_code ec;
+  fs::create_directories(kVictimDir, ec);
+  ASSERT_FALSE(ec);
+  ASSERT_EQ(::chmod(kVictimDir.c_str(), 0750), 0);
+  const std::string kLogDir = fixture.state + "/tauriel";
+  fs::create_directory_symlink(kVictimDir, kLogDir, ec);
+  ASSERT_FALSE(ec);
+  const CleanerCleanupResult kSymlinkCleanup =
+      CleanerService::Cleanup(kFirstScan, {CleanerSelection{.item_index = 0}});
+  EXPECT_EQ(kSymlinkCleanup.deleted_targets, 1U);
+  EXPECT_FALSE(kSymlinkCleanup.log_warning.empty());
+  EXPECT_FALSE(fs::exists(kVictimDir + "/cleaner.log"));
+  struct stat victim_stat{};
+  ASSERT_EQ(::stat(kVictimDir.c_str(), &victim_stat), 0);
+  EXPECT_EQ(victim_stat.st_mode & 0777, 0750U);
+
+  fs::remove(kLogDir, ec);
+  ASSERT_FALSE(ec);
+  fs::create_directories(kLogDir, ec);
+  ASSERT_FALSE(ec);
+  const std::string kLogPath = kLogDir + "/cleaner.log";
+  WriteTextFile(kLogPath, "existing\n");
+  ASSERT_EQ(::chmod(kLogPath.c_str(), 0644), 0);
+  WriteBinary(fixture.CachePath("two.bin"), "two");
+  const CleanerScanResult kSecondScan = CleanerService::Scan(options);
+  ASSERT_EQ(kSecondScan.items.size(), 1U);
+  const CleanerCleanupResult kModeCleanup =
+      CleanerService::Cleanup(kSecondScan, {CleanerSelection{.item_index = 0}});
+  EXPECT_TRUE(kModeCleanup.log_warning.empty());
+  ASSERT_EQ(::stat(kLogPath.c_str(), &victim_stat), 0);
+  EXPECT_EQ(victim_stat.st_mode & 0777, 0600U);
+  const std::string kLog = ReadFile(kLogPath);
+  EXPECT_NE(kLog.find("existing\n"), std::string::npos);
+  EXPECT_NE(kLog.find(fixture.CachePath("two.bin")), std::string::npos);
+
+  ASSERT_EQ(::unlink(kLogPath.c_str()), 0);
+  ASSERT_EQ(::mkfifo(kLogPath.c_str(), 0600), 0);
+  const int kReader =
+      ::open(kLogPath.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  ASSERT_GE(kReader, 0);
+  WriteBinary(fixture.CachePath("three.bin"), "three");
+  const CleanerScanResult kThirdScan = CleanerService::Scan(options);
+  ASSERT_EQ(kThirdScan.items.size(), 1U);
+  const CleanerCleanupResult kFifoCleanup =
+      CleanerService::Cleanup(kThirdScan, {CleanerSelection{.item_index = 0}});
+  ::close(kReader);
+  EXPECT_EQ(kFifoCleanup.deleted_targets, 1U);
+  EXPECT_FALSE(kFifoCleanup.log_warning.empty());
+  EXPECT_NE(kFifoCleanup.log_warning.find("not a regular file"),
+            std::string::npos);
+}
+
+TEST(CleanerService, DuplicateCleanupStopsWhenKeepCopyDisappearsMidGroup) {
+  CleanerFixture fixture;
+  ASSERT_FALSE(fixture.root.empty());
+  constexpr std::uint64_t kSize = 64ULL * 1024 * 1024;
+  const std::string kKeep = fixture.CustomPath("a.bin");
+  const std::string kSecond = fixture.CustomPath("b.bin");
+  const std::string kThird = fixture.CustomPath("c.bin");
+  for (const std::string& path : {kKeep, kSecond, kThird}) {
+    WriteSparseFile(path, kSize);
+  }
+  const CleanerScanResult kScan = CleanerService::Scan(
+      WithCustom(CleanerCustomMode::kDuplicates, fixture.custom));
+  ASSERT_FALSE(kScan.cancelled);
+  ASSERT_EQ(kScan.items.size(), 1U);
+  ASSERT_EQ(kScan.items[0].targets.size(), 3U);
+
+  const int kInotify = WatchOpen(kThird);
+  ASSERT_GE(kInotify, 0);
+  std::atomic_bool stop{false};
+  std::atomic_bool ready{false};
+  std::atomic_bool removed{false};
+  std::thread watcher([&] {
+    ready.store(true);
+    while (!stop.load() && !removed.load()) {
+      pollfd descriptor{};
+      descriptor.fd = kInotify;
+      descriptor.events = POLLIN;
+      const int kReady = ::poll(&descriptor, 1, 10);
+      if (kReady > 0 && (static_cast<unsigned>(descriptor.revents) &
+                         static_cast<unsigned>(POLLIN)) != 0) {
+        std::array<char, 4096> buffer{};
+        const ssize_t kRead = ::read(kInotify, buffer.data(), buffer.size());
+        if (kRead > 0) {
+          std::error_code ec;
+          fs::remove(kKeep, ec);
+          removed.store(!ec && !fs::exists(kKeep));
+        }
+      }
+    }
+  });
+  while (!ready.load()) {
+    std::this_thread::yield();
+  }
+  const CleanerCleanupResult kCleanup = CleanerService::Cleanup(
+      kScan, {CleanerSelection{.item_index = 0, .keep_path = kKeep}});
+  stop.store(true);
+  watcher.join();
+  ::close(kInotify);
+
+  EXPECT_TRUE(removed.load());
+  EXPECT_FALSE(kCleanup.cancelled);
+  EXPECT_EQ(kCleanup.items[0].outcome, CleanerOutcome::kPartial);
+  EXPECT_EQ(kCleanup.deleted_targets, 1U);
+  EXPECT_EQ(kCleanup.skipped_targets, 1U);
+  EXPECT_TRUE(fs::exists(kThird));
+  EXPECT_FALSE(fs::exists(kSecond));
+  bool found_keep_reason = false;
+  for (const tauriel::CleanerTargetOutcome& outcome :
+       kCleanup.items[0].targets) {
+    if (outcome.path == kThird) {
+      EXPECT_EQ(outcome.outcome, CleanerOutcome::kSkipped);
+      found_keep_reason = outcome.reason.find("keep copy") != std::string::npos;
+    }
+  }
+  EXPECT_TRUE(found_keep_reason);
+}
+
+TEST(CleanerService, DuplicateCleanupStopsWhenKeepContentChangesMidGroup) {
+  CleanerFixture fixture;
+  ASSERT_FALSE(fixture.root.empty());
+  constexpr std::uint64_t kSize = 128ULL * 1024 * 1024;
+  const std::string kKeep = fixture.CustomPath("a.bin");
+  const std::string kSecond = fixture.CustomPath("b.bin");
+  const std::string kThird = fixture.CustomPath("c.bin");
+  for (const std::string& path : {kKeep, kSecond, kThird}) {
+    WriteSparseFile(path, kSize);
+  }
+  const CleanerScanResult kScan = CleanerService::Scan(
+      WithCustom(CleanerCustomMode::kDuplicates, fixture.custom));
+  ASSERT_FALSE(kScan.cancelled);
+  ASSERT_EQ(kScan.items.size(), 1U);
+  ASSERT_EQ(kScan.items[0].targets.size(), 3U);
+  struct stat keep_before{};
+  ASSERT_EQ(::stat(kKeep.c_str(), &keep_before), 0);
+
+  const int kInotify = WatchOpen(kThird);
+  ASSERT_GE(kInotify, 0);
+  std::atomic_bool stop{false};
+  std::atomic_bool ready{false};
+  std::atomic_bool changed{false};
+  std::thread watcher([&] {
+    ready.store(true);
+    while (!stop.load() && !changed.load()) {
+      pollfd descriptor{};
+      descriptor.fd = kInotify;
+      descriptor.events = POLLIN;
+      const int kReady = ::poll(&descriptor, 1, 10);
+      if (kReady > 0 && (static_cast<unsigned>(descriptor.revents) &
+                         static_cast<unsigned>(POLLIN)) != 0) {
+        std::array<char, 4096> buffer{};
+        const ssize_t kRead = ::read(kInotify, buffer.data(), buffer.size());
+        if (kRead > 0) {
+          const int kFd = ::open(kKeep.c_str(), O_WRONLY | O_CLOEXEC);
+          if (kFd >= 0) {
+            const char kReplacement = 'x';
+            const ssize_t kWrote = ::pwrite(kFd, &kReplacement, 1, 0);
+            struct timespec times[2]{};
+            times[0] = keep_before.st_atim;
+            times[1] = keep_before.st_mtim;
+            const int kTouched = ::futimens(kFd, times);
+            ::close(kFd);
+            changed.store(kWrote == 1 && kTouched == 0);
+          }
+        }
+      }
+    }
+  });
+  while (!ready.load()) {
+    std::this_thread::yield();
+  }
+  const CleanerCleanupResult kCleanup = CleanerService::Cleanup(
+      kScan, {CleanerSelection{.item_index = 0, .keep_path = kKeep}});
+  stop.store(true);
+  watcher.join();
+  ::close(kInotify);
+
+  EXPECT_TRUE(changed.load());
+  EXPECT_FALSE(kCleanup.cancelled);
+  EXPECT_EQ(kCleanup.deleted_targets, 1U);
+  EXPECT_EQ(kCleanup.skipped_targets, 1U);
+  EXPECT_EQ(kCleanup.items[0].outcome, CleanerOutcome::kPartial);
+  EXPECT_FALSE(fs::exists(kSecond));
+  EXPECT_TRUE(fs::exists(kThird));
+  EXPECT_TRUE(fs::exists(kKeep));
+  bool found_keep_reason = false;
+  for (const tauriel::CleanerTargetOutcome& outcome :
+       kCleanup.items[0].targets) {
+    if (outcome.path == kThird) {
+      EXPECT_EQ(outcome.outcome, CleanerOutcome::kSkipped);
+      found_keep_reason = outcome.reason.find("keep copy") != std::string::npos;
+    }
+  }
+  EXPECT_TRUE(found_keep_reason);
+}
+
+TEST(CleanerService, DuplicateCleanupRejectsCopySwapDuringKeepVerification) {
+  CleanerFixture fixture;
+  ASSERT_FALSE(fixture.root.empty());
+  constexpr std::uint64_t kSize = 128ULL * 1024 * 1024;
+  const std::string kKeep = fixture.CustomPath("a.bin");
+  const std::string kSecond = fixture.CustomPath("b.bin");
+  const std::string kThird = fixture.CustomPath("c.bin");
+  for (const std::string& path : {kKeep, kSecond, kThird}) {
+    WriteSparseFile(path, kSize);
+  }
+  const CleanerScanResult kScan = CleanerService::Scan(
+      WithCustom(CleanerCustomMode::kDuplicates, fixture.custom));
+  ASSERT_FALSE(kScan.cancelled);
+  ASSERT_EQ(kScan.items.size(), 1U);
+  ASSERT_EQ(kScan.items[0].targets.size(), 3U);
+  const std::string kVictimSource = fixture.root + "/victim-source.bin";
+  WriteBinary(kVictimSource, "victim survives");
+
+  const int kInotify = WatchOpen(kKeep);
+  ASSERT_GE(kInotify, 0);
+  std::atomic_bool stop{false};
+  std::atomic_bool ready{false};
+  std::atomic_bool swapped{false};
+  std::thread watcher([&] {
+    ready.store(true);
+    int opens = 0;
+    while (!stop.load() && !swapped.load()) {
+      pollfd descriptor{};
+      descriptor.fd = kInotify;
+      descriptor.events = POLLIN;
+      const int kReady = ::poll(&descriptor, 1, 10);
+      if (kReady <= 0 || (static_cast<unsigned>(descriptor.revents) &
+                          static_cast<unsigned>(POLLIN)) == 0) {
+        continue;
+      }
+      std::array<char, 4096> buffer{};
+      const ssize_t kRead = ::read(kInotify, buffer.data(), buffer.size());
+      if (kRead <= 0) {
+        continue;
+      }
+      std::size_t offset = 0;
+      while (offset + sizeof(struct inotify_event) <=
+             static_cast<std::size_t>(kRead)) {
+        const auto* event = reinterpret_cast<const struct inotify_event*>(
+            buffer.data() + offset);
+        if ((event->mask & IN_OPEN) != 0) {
+          ++opens;
+          if (opens == 3) {
+            std::error_code ec;
+            fs::rename(kVictimSource, kThird, ec);
+            swapped.store(!ec && fs::exists(kThird) &&
+                          !fs::exists(kVictimSource));
+          }
+        }
+        offset += sizeof(struct inotify_event) + event->len;
+      }
+    }
+  });
+  while (!ready.load()) {
+    std::this_thread::yield();
+  }
+  const CleanerCleanupResult kCleanup = CleanerService::Cleanup(
+      kScan, {CleanerSelection{.item_index = 0, .keep_path = kKeep}});
+  stop.store(true);
+  watcher.join();
+  ::close(kInotify);
+
+  EXPECT_TRUE(swapped.load());
+  EXPECT_FALSE(kCleanup.cancelled);
+  EXPECT_EQ(kCleanup.deleted_targets, 1U);
+  EXPECT_EQ(kCleanup.skipped_targets, 1U);
+  EXPECT_EQ(kCleanup.items[0].outcome, CleanerOutcome::kPartial);
+  EXPECT_FALSE(fs::exists(kSecond));
+  EXPECT_TRUE(fs::exists(kThird));
+  EXPECT_EQ(ReadFile(kThird), "victim survives");
+  bool found_changed_reason = false;
+  for (const tauriel::CleanerTargetOutcome& outcome :
+       kCleanup.items[0].targets) {
+    if (outcome.path == kThird) {
+      EXPECT_EQ(outcome.outcome, CleanerOutcome::kSkipped);
+      found_changed_reason =
+          outcome.reason.find("copy identity changed") != std::string::npos;
+    }
+  }
+  EXPECT_TRUE(found_changed_reason);
 }
 
 TEST(CleanerService,
