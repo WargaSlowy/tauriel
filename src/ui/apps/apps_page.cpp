@@ -13,9 +13,15 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QProcess>
+#include <QProgressBar>
 #include <QPushButton>
+#include <QStringList>
+#include <QTextCursor>
 #include <QVBoxLayout>
 #include <csignal>
+#include <utility>
 #include <vector>
 
 #include "tauriel/applications/package_manager.hpp"
@@ -54,6 +60,14 @@ QTableWidgetItem* ProcessItem(const QString& text, bool heavy) {
 
 // Snapshot index stored on a row's first item so sorting cannot associate
 // a clicked visual row with a different record.
+QStringList ArgsToQStringList(const std::vector<std::string>& args) {
+  QStringList list;
+  for (const std::string& arg : args) {
+    list.append(QString::fromStdString(arg));
+  }
+  return list;
+}
+
 int RowSnapshotIndex(const QTableWidget* table, int row) {
   if (table == nullptr || row < 0) {
     return -1;
@@ -79,6 +93,27 @@ void AppsPage::Build() {
   row->setColumnStretch(1, 1);
 
   auto packages = MakeCard(tr("Installed Packages"), "…", this);
+  pkg_sub_ = packages.subtitle;
+  update_button_ = new QPushButton;
+  update_button_->setObjectName("updateAvailable");
+  packages.body->addWidget(update_button_);
+  connect(update_button_, &QPushButton::clicked, this, [this](bool) {
+    switch (update_state_) {
+      case UpdateState::kIdle:
+      case UpdateState::kNoUpdates:
+      case UpdateState::kFailed:
+        if (!update_process_active_) {
+          StartUpdateCheck(true);
+        }
+        ShowUpdateDialog();
+        break;
+      case UpdateState::kChecking:
+      case UpdateState::kAvailable:
+      case UpdateState::kUpdating:
+        ShowUpdateDialog();
+        break;
+    }
+  });
   pkg_filter_ = new QLineEdit;
   pkg_filter_->setObjectName("pkgFilter");
   pkg_filter_->setPlaceholderText(tr("FILTER PACKAGES…"));
@@ -104,17 +139,8 @@ void AppsPage::Build() {
 
   packages_ = PackageManager::GetInstalledPackages();
   FillPackageTable(QString());
-  if (packages_.empty()) {
-    packages.subtitle->setText(tr("no package data").toUpper());
-  } else {
-    const tauriel::DistroInfo kDistro = PackageManager::GetDistro();
-    packages.subtitle->setText(
-        tr("%1 packages · %2 · %3")
-            .arg(packages_.size())
-            .arg(QString::fromStdString(kDistro.pretty_name),
-                 QString::fromStdString(kDistro.package_tool))
-            .toUpper());
-  }
+  UpdatePackagesCard();
+  UpdateUpdateButton();
   connect(pkg_filter_, &QLineEdit::textChanged, this,
           [this](const QString& text) { FillPackageTable(text); });
   connect(pkg_table_, &QTableWidget::cellDoubleClicked, this,
@@ -411,6 +437,437 @@ void AppsPage::FillPackageTable(const QString& filter) {
     pkg_table_->setItem(row, 1, new QTableWidgetItem(kVersion));
     ++row;
   }
+}
+
+void AppsPage::UpdatePackagesCard() {
+  if (pkg_sub_ == nullptr) {
+    return;
+  }
+  if (packages_.empty()) {
+    pkg_sub_->setText(tr("no package data").toUpper());
+    return;
+  }
+  const tauriel::DistroInfo kDistro = PackageManager::GetDistro();
+  pkg_sub_->setText(tr("%1 packages · %2 · %3")
+                        .arg(packages_.size())
+                        .arg(QString::fromStdString(kDistro.pretty_name),
+                             QString::fromStdString(kDistro.package_tool))
+                        .toUpper());
+}
+
+void AppsPage::UpdateUpdateButton() {
+  if (update_button_ == nullptr) {
+    return;
+  }
+  QString text;
+  switch (update_state_) {
+    case UpdateState::kIdle:
+      text = tr("CHECK UPDATES");
+      break;
+    case UpdateState::kChecking:
+      text = tr("CHECKING UPDATES…");
+      break;
+    case UpdateState::kNoUpdates:
+      text = tr("UP TO DATE");
+      break;
+    case UpdateState::kAvailable:
+      text = tr("%1 UPDATES AVAILABLE").arg(updates_.size());
+      break;
+    case UpdateState::kUpdating:
+      text = tr("UPDATING…");
+      break;
+    case UpdateState::kFailed:
+      text = tr("UPDATE CHECK FAILED");
+      break;
+  }
+  update_button_->setText(text);
+}
+
+void AppsPage::EnsureUpdateProcess() {
+  if (update_process_ != nullptr) {
+    return;
+  }
+  update_process_ = new QProcess(this);
+  update_process_->setProcessChannelMode(QProcess::MergedChannels);
+  connect(update_process_, &QProcess::readyReadStandardOutput, this,
+          [this] { AppendUpdateOutput(); });
+  connect(update_process_, &QProcess::finished, this,
+          [this](int exit_code, QProcess::ExitStatus exit_status) {
+            if (!update_process_active_) {
+              return;
+            }
+            AppendUpdateOutput();
+            HandleUpdateFinished(exit_code,
+                                 exit_status == QProcess::NormalExit);
+          });
+  connect(update_process_, &QProcess::errorOccurred, this,
+          [this](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart || !update_process_active_) {
+              return;
+            }
+            const QString kError = update_process_->errorString();
+            update_log_ += kError;
+            update_process_output_ += kError;
+            HandleUpdateFinished(-1, false);
+          });
+}
+
+void AppsPage::AppendUpdateOutput() {
+  if (update_process_ == nullptr) {
+    return;
+  }
+  const QString kOut =
+      QString::fromUtf8(update_process_->readAllStandardOutput());
+  const QString kErr =
+      QString::fromUtf8(update_process_->readAllStandardError());
+  const QString kText = kOut + kErr;
+  if (kText.isEmpty()) {
+    return;
+  }
+  update_log_ += kText;
+  update_process_output_ += kText;
+  if (update_log_view_ != nullptr) {
+    update_log_view_->setPlainText(update_log_);
+    update_log_view_->moveCursor(QTextCursor::End);
+  }
+}
+
+void AppsPage::StartUpdateCheck(bool clear_log) {
+  if (update_process_active_) {
+    return;
+  }
+  EnsureUpdateProcess();
+  update_tool_ = std::string(PackageManager::GetUpdateTool());
+  const PackageCommand kCmd = PackageManager::UpdateCheckCommand(update_tool_);
+  if (clear_log) {
+    update_log_.clear();
+    update_has_outcome_ = false;
+  }
+  update_error_.clear();
+  update_process_output_.clear();
+  update_state_ = UpdateState::kChecking;
+  if (kCmd.program.empty()) {
+    updates_.clear();
+    selected_updates_.clear();
+    update_error_ = tr("unsupported package manager").toUpper();
+    update_state_ = UpdateState::kFailed;
+    RefreshUpdateDialog();
+    UpdateUpdateButton();
+    return;
+  }
+  update_process_is_upgrade_ = false;
+  update_process_active_ = true;
+  update_process_->start(QString::fromStdString(kCmd.program),
+                         ArgsToQStringList(kCmd.args));
+  RefreshUpdateDialog();
+  UpdateUpdateButton();
+}
+
+void AppsPage::StartUpdate() {
+  if (update_process_active_ || update_state_ != UpdateState::kAvailable) {
+    return;
+  }
+  std::vector<std::string> names;
+  for (const tauriel::PackageUpdate& update : updates_) {
+    if (selected_updates_.contains(update.name)) {
+      names.push_back(update.name);
+    }
+  }
+  if (names.empty()) {
+    return;
+  }
+  const PackageCommand kCmd =
+      PackageManager::UpdatePackagesCommand(update_tool_, names);
+  if (kCmd.program.empty()) {
+    update_error_ = tr("unsupported package manager").toUpper();
+    update_state_ = UpdateState::kFailed;
+    RefreshUpdateDialog();
+    UpdateUpdateButton();
+    return;
+  }
+  EnsureUpdateProcess();
+  update_log_.clear();
+  update_process_output_.clear();
+  update_error_.clear();
+  update_has_outcome_ = false;
+  update_outcome_ok_ = false;
+  update_process_is_upgrade_ = true;
+  update_process_active_ = true;
+  update_state_ = UpdateState::kUpdating;
+  update_process_->start(QString::fromStdString(kCmd.program),
+                         ArgsToQStringList(kCmd.args));
+  RefreshUpdateDialog();
+  UpdateUpdateButton();
+}
+
+void AppsPage::HandleUpdateFinished(int exit_code, bool normal_exit) {
+  update_process_active_ = false;
+  if (!update_process_is_upgrade_) {
+    const bool kOk = PackageManager::UpdateCheckSucceeded(
+        update_tool_, exit_code, normal_exit);
+    if (kOk) {
+      updates_ = PackageManager::ParseUpdates(
+          update_tool_, update_process_output_.toStdString());
+      selected_updates_.clear();
+      for (const tauriel::PackageUpdate& update : updates_) {
+        selected_updates_.insert(update.name);
+      }
+      update_state_ =
+          updates_.empty() ? UpdateState::kNoUpdates : UpdateState::kAvailable;
+    } else {
+      updates_.clear();
+      selected_updates_.clear();
+      update_state_ = UpdateState::kFailed;
+      update_error_ = tr("Update check failed");
+    }
+    RefreshUpdateDialog();
+    UpdateUpdateButton();
+    return;
+  }
+  const bool kOk = normal_exit && exit_code == 0;
+  update_has_outcome_ = true;
+  update_outcome_ok_ = kOk;
+  if (!kOk) {
+    update_error_ = tr("Update failed");
+  }
+  PackageManager::InvalidateInstalledPackages();
+  packages_ = PackageManager::GetInstalledPackages();
+  if (pkg_table_ != nullptr) {
+    FillPackageTable(pkg_filter_ != nullptr ? pkg_filter_->text() : QString());
+  }
+  UpdatePackagesCard();
+  if (kOk) {
+    StartUpdateCheck(false);
+  } else {
+    update_state_ = UpdateState::kFailed;
+    RefreshUpdateDialog();
+    UpdateUpdateButton();
+  }
+}
+
+void AppsPage::FillUpdateTable() {
+  if (update_table_ == nullptr) {
+    return;
+  }
+  const bool kWasFilling = update_filling_;
+  update_filling_ = true;
+  update_table_->setRowCount(0);
+  for (const tauriel::PackageUpdate& update : updates_) {
+    const int kRow = update_table_->rowCount();
+    update_table_->insertRow(kRow);
+    auto* check_item = new QTableWidgetItem;
+    check_item->setFlags(check_item->flags() | Qt::ItemIsUserCheckable);
+    check_item->setData(Qt::UserRole, QString::fromStdString(update.name));
+    check_item->setCheckState(
+        selected_updates_.contains(update.name) ? Qt::Checked : Qt::Unchecked);
+    update_table_->setItem(kRow, 0, check_item);
+    update_table_->setItem(
+        kRow, 1, new QTableWidgetItem(QString::fromStdString(update.name)));
+    update_table_->setItem(
+        kRow, 2,
+        new QTableWidgetItem(QString::fromStdString(update.installed_version)));
+    update_table_->setItem(
+        kRow, 3,
+        new QTableWidgetItem(QString::fromStdString(update.available_version)));
+  }
+  update_filling_ = kWasFilling;
+}
+
+void AppsPage::RefreshUpdateSelectionControls() {
+  if (update_select_all_ != nullptr) {
+    update_filling_ = true;
+    update_select_all_->setChecked(!updates_.empty() &&
+                                   selected_updates_.size() == updates_.size());
+    update_select_all_->setEnabled(update_state_ == UpdateState::kAvailable &&
+                                   !updates_.empty());
+    update_filling_ = false;
+  }
+  if (update_selected_btn_ != nullptr) {
+    update_selected_btn_->setEnabled(update_state_ == UpdateState::kAvailable &&
+                                     !selected_updates_.empty());
+  }
+}
+
+void AppsPage::OnUpdateItemChanged(QTableWidgetItem* item) {
+  if (update_filling_ || item == nullptr || item->column() != 0) {
+    return;
+  }
+  const std::string kName = item->data(Qt::UserRole).toString().toStdString();
+  if (item->checkState() == Qt::Checked) {
+    selected_updates_.insert(kName);
+  } else {
+    selected_updates_.erase(kName);
+  }
+  RefreshUpdateSelectionControls();
+}
+
+void AppsPage::OnUpdateSelectAllToggled(bool checked) {
+  if (update_filling_ || update_table_ == nullptr) {
+    return;
+  }
+  update_filling_ = true;
+  for (int row = 0; row < update_table_->rowCount(); ++row) {
+    QTableWidgetItem* item = update_table_->item(row, 0);
+    if (item == nullptr) {
+      continue;
+    }
+    item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+    const std::string kName = item->data(Qt::UserRole).toString().toStdString();
+    if (checked) {
+      selected_updates_.insert(kName);
+    } else {
+      selected_updates_.erase(kName);
+    }
+  }
+  update_filling_ = false;
+  RefreshUpdateSelectionControls();
+}
+
+void AppsPage::RefreshUpdateDialog() {
+  if (update_dialog_ == nullptr) {
+    return;
+  }
+  FillUpdateTable();
+  RefreshUpdateSelectionControls();
+  const bool kBusy = update_state_ == UpdateState::kChecking ||
+                     update_state_ == UpdateState::kUpdating;
+  if (update_progress_ != nullptr) {
+    update_progress_->setVisible(kBusy);
+  }
+  if (update_status_ != nullptr) {
+    QString status;
+    switch (update_state_) {
+      case UpdateState::kIdle:
+        break;
+      case UpdateState::kChecking:
+        status = tr("Checking for updates…");
+        break;
+      case UpdateState::kNoUpdates:
+        status = (update_has_outcome_ && update_outcome_ok_)
+                     ? tr("Updates applied")
+                     : tr("System is up to date");
+        break;
+      case UpdateState::kAvailable:
+        status = tr("%1 updates available").arg(updates_.size());
+        break;
+      case UpdateState::kUpdating:
+        status = tr("Updating %1 packages…").arg(selected_updates_.size());
+        break;
+      case UpdateState::kFailed:
+        status = update_error_.isEmpty() ? tr("Update failed") : update_error_;
+        break;
+    }
+    update_status_->setText(status);
+  }
+  if (update_log_view_ != nullptr) {
+    update_log_view_->setPlainText(update_log_);
+    update_log_view_->moveCursor(QTextCursor::End);
+  }
+}
+
+void AppsPage::EnsureUpdateDialog() {
+  if (update_dialog_ != nullptr) {
+    return;
+  }
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName(QStringLiteral("updateDialog"));
+  dialog->setWindowTitle(tr("SOFTWARE UPDATES"));
+  dialog->resize(640, 480);
+  dialog->setMinimumSize(480, 360);
+  update_dialog_ = dialog;
+
+  auto* main_layout = new QVBoxLayout(dialog);
+  update_status_ = new QLabel(dialog);
+  update_status_->setObjectName(QStringLiteral("updateStatus"));
+  main_layout->addWidget(update_status_);
+
+  update_progress_ = new QProgressBar(dialog);
+  update_progress_->setObjectName(QStringLiteral("updateProgress"));
+  update_progress_->setRange(0, 0);
+  update_progress_->setTextVisible(false);
+  main_layout->addWidget(update_progress_);
+
+  update_select_all_ = new QCheckBox(tr("SELECT ALL"), dialog);
+  update_select_all_->setObjectName(QStringLiteral("updateSelectAll"));
+  main_layout->addWidget(update_select_all_);
+
+  update_table_ = new QTableWidget(dialog);
+  update_table_->setObjectName(QStringLiteral("updateTable"));
+  update_table_->setColumnCount(4);
+  update_table_->setHorizontalHeaderLabels(
+      {QString(), tr("NAME"), tr("INSTALLED"), tr("AVAILABLE")});
+  update_table_->setShowGrid(false);
+  update_table_->verticalHeader()->setVisible(false);
+  update_table_->setAlternatingRowColors(true);
+  update_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  update_table_->horizontalHeader()->setSectionResizeMode(
+      0, QHeaderView::ResizeToContents);
+  update_table_->horizontalHeader()->setSectionResizeMode(1,
+                                                          QHeaderView::Stretch);
+  update_table_->horizontalHeader()->setSectionResizeMode(
+      2, QHeaderView::ResizeToContents);
+  update_table_->horizontalHeader()->setSectionResizeMode(
+      3, QHeaderView::ResizeToContents);
+  main_layout->addWidget(update_table_, 1);
+
+  update_log_view_ = new QPlainTextEdit(dialog);
+  update_log_view_->setObjectName(QStringLiteral("updateLog"));
+  update_log_view_->setReadOnly(true);
+  main_layout->addWidget(update_log_view_, 1);
+
+  auto* footer = new QHBoxLayout;
+  update_selected_btn_ = new QPushButton(tr("UPDATE SELECTED"), dialog);
+  update_selected_btn_->setObjectName(QStringLiteral("updateSelected"));
+  update_minimize_btn_ = new QPushButton(tr("MINIMIZE"), dialog);
+  update_minimize_btn_->setObjectName(QStringLiteral("updateMinimize"));
+  update_hide_btn_ = new QPushButton(tr("HIDE"), dialog);
+  update_hide_btn_->setObjectName(QStringLiteral("updateHide"));
+  footer->addWidget(update_selected_btn_);
+  footer->addStretch(1);
+  footer->addWidget(update_minimize_btn_);
+  footer->addWidget(update_hide_btn_);
+  main_layout->addLayout(footer);
+
+  connect(update_selected_btn_, &QPushButton::clicked, this,
+          [this](bool) { StartUpdate(); });
+  connect(update_minimize_btn_, &QPushButton::clicked, dialog,
+          [dialog](bool) { dialog->showMinimized(); });
+  connect(update_hide_btn_, &QPushButton::clicked, dialog,
+          [dialog](bool) { dialog->hide(); });
+  connect(update_table_, &QTableWidget::itemChanged, this,
+          &AppsPage::OnUpdateItemChanged);
+  connect(update_select_all_, &QCheckBox::toggled, this,
+          &AppsPage::OnUpdateSelectAllToggled);
+
+  RefreshUpdateDialog();
+}
+
+void AppsPage::ShowUpdateDialog() {
+  EnsureUpdateDialog();
+  RefreshUpdateDialog();
+  if (update_dialog_->isMinimized()) {
+    update_dialog_->showNormal();
+  } else {
+    update_dialog_->show();
+  }
+  update_dialog_->raise();
+  update_dialog_->activateWindow();
+}
+
+void AppsPage::DestroyUpdateDialog() {
+  if (update_dialog_ == nullptr) {
+    return;
+  }
+  delete update_dialog_;
+  update_dialog_ = nullptr;
+  update_status_ = nullptr;
+  update_progress_ = nullptr;
+  update_table_ = nullptr;
+  update_select_all_ = nullptr;
+  update_log_view_ = nullptr;
+  update_selected_btn_ = nullptr;
+  update_minimize_btn_ = nullptr;
+  update_hide_btn_ = nullptr;
 }
 
 void AppsPage::ShowPackageDetail(int row) {
@@ -737,6 +1194,9 @@ void AppsPage::Retranslate() {
   // drop the layout tree first, then the direct widget children.
   // Build() reassigns every member pointer before anything uses them.
   const QString kFilter = pkg_filter_->text();
+  const bool kDialogOpen =
+      update_dialog_ != nullptr && update_dialog_->isVisible();
+  DestroyUpdateDialog();
   delete layout();
   const auto kKids =
       findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly);
@@ -749,6 +1209,9 @@ void AppsPage::Retranslate() {
   }
   SetCompact(compact_);
   Refresh();
+  if (kDialogOpen && update_state_ != UpdateState::kIdle) {
+    ShowUpdateDialog();
+  }
 }
 
 }  // namespace tauriel

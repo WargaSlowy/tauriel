@@ -17,6 +17,7 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
@@ -34,8 +35,10 @@
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -101,6 +104,20 @@ bool WriteBytes(const std::filesystem::path& path, int size, char value) {
     return false;
   }
   return file.write(QByteArray(size, value)) == size;
+}
+
+bool WaitFor(const std::function<bool()>& predicate, int timeout_ms = 5000) {
+  const auto kDeadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  while (std::chrono::steady_clock::now() < kDeadline) {
+    QCoreApplication::processEvents();
+    if (predicate()) {
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  QCoreApplication::processEvents();
+  return predicate();
 }
 
 bool SetFileAgeDays(const std::filesystem::path& path, int days) {
@@ -1104,8 +1121,22 @@ int main(int argc, char** argv) {
   std::filesystem::create_directories(kStubBin, ec);
   CHECK(!ec);
   const std::string kOkStub = "#!/bin/sh\nexit 0\n";
+  const std::string kPacmanStub = R"(#!/bin/sh
+case "$1" in
+  -Qu)
+    printf 'alpha 1.0-1 -> 1.1-1\nbeta 2.0-1 -> 2.1-1\n'
+    exit 0
+    ;;
+  -S)
+    sleep 0.4
+    printf 'updated %s\n' "$*"
+    exit 0
+    ;;
+esac
+exit 0
+)";
   const std::vector<std::pair<std::string, std::string>> kStubs = {
-      {"pacman", kOkStub},     {"apt-get", kOkStub},
+      {"pacman", kPacmanStub}, {"apt-get", kOkStub},
       {"rpm", kOkStub},        {"dpkg", kOkStub},
       {"dpkg-query", kOkStub}, {"pkexec", "#!/bin/sh\nexec \"$@\"\n"},
   };
@@ -1176,6 +1207,87 @@ int main(int argc, char** argv) {
   CHECK(!pkg_dialog->isVisible());  // success closes it
   CHECK(dash->findChild<QMessageBox*>(QStringLiteral("pkgError")) == nullptr);
   CHECK(pkg->rowCount() == 0);  // cache invalidated, stub query is empty
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+  // Update flow behind PATH stubs: check, pick a subset, run async, hide,
+  // reopen for live progress, and re-check when done.
+  auto* update_btn =
+      dash->findChild<QPushButton*>(QStringLiteral("updateAvailable"));
+  CHECK(update_btn != nullptr);
+  CHECK(update_btn->isVisible());
+  CHECK(update_btn->text() == QStringLiteral("CHECK UPDATES"));
+  update_btn->click();
+  CHECK(WaitFor([&] {
+    auto* dlg = dash->findChild<QDialog*>(QStringLiteral("updateDialog"));
+    auto* table = dash->findChild<QTableWidget*>(QStringLiteral("updateTable"));
+    return dlg != nullptr && dlg->isVisible() && table != nullptr &&
+           table->rowCount() == 2;
+  }));
+  auto* update_dialog =
+      dash->findChild<QDialog*>(QStringLiteral("updateDialog"));
+  CHECK(update_dialog != nullptr);
+  CHECK(update_dialog->isVisible());
+  auto* update_table =
+      dash->findChild<QTableWidget*>(QStringLiteral("updateTable"));
+  CHECK(update_table != nullptr);
+  CHECK(update_table->columnCount() == 4);
+  CHECK(update_table->item(0, 1)->text() == QStringLiteral("alpha"));
+  CHECK(update_table->item(0, 2)->text() == QStringLiteral("1.0-1"));
+  CHECK(update_table->item(0, 3)->text() == QStringLiteral("1.1-1"));
+  CHECK(update_table->item(1, 1)->text() == QStringLiteral("beta"));
+  CHECK(update_table->item(0, 0)->checkState() == Qt::Checked);
+  CHECK(update_table->item(1, 0)->checkState() == Qt::Checked);
+  CHECK(update_btn->text() == QStringLiteral("2 UPDATES AVAILABLE"));
+  auto* update_status =
+      dash->findChild<QLabel*>(QStringLiteral("updateStatus"));
+  CHECK(update_status != nullptr);
+  CHECK(!update_status->text().isEmpty());
+  auto* update_progress =
+      dash->findChild<QProgressBar*>(QStringLiteral("updateProgress"));
+  CHECK(update_progress != nullptr);
+  CHECK(!update_progress->isVisible());
+  update_table->item(1, 0)->setCheckState(Qt::Unchecked);
+  QCoreApplication::processEvents();
+  auto* update_select_all =
+      dash->findChild<QCheckBox*>(QStringLiteral("updateSelectAll"));
+  CHECK(update_select_all != nullptr);
+  CHECK(!update_select_all->isChecked());
+  auto* update_selected =
+      dash->findChild<QPushButton*>(QStringLiteral("updateSelected"));
+  CHECK(update_selected != nullptr);
+  update_selected->click();
+  CHECK(update_progress->isVisible());
+  CHECK(update_btn->text() == QStringLiteral("UPDATING…"));
+  auto* update_hide =
+      dash->findChild<QPushButton*>(QStringLiteral("updateHide"));
+  CHECK(update_hide != nullptr);
+  update_hide->click();
+  CHECK(!update_dialog->isVisible());
+  update_btn->click();
+  CHECK(update_dialog->isVisible());  // reopen shows the live progress
+  CHECK(update_progress->isVisible());
+  auto* update_log =
+      dash->findChild<QPlainTextEdit*>(QStringLiteral("updateLog"));
+  CHECK(update_log != nullptr);
+  CHECK(WaitFor([&] {
+    return update_log->toPlainText().contains(
+        QStringLiteral("updated -S --noconfirm alpha"));
+  }));
+  CHECK(!update_log->toPlainText().contains(
+      QStringLiteral("updated -S --noconfirm alpha beta")));
+  CHECK(WaitFor([&] {
+    return update_btn->text() == QStringLiteral("2 UPDATES AVAILABLE") &&
+           !update_progress->isVisible();
+  }));
+  auto* update_min =
+      dash->findChild<QPushButton*>(QStringLiteral("updateMinimize"));
+  CHECK(update_min != nullptr);
+  update_min->click();
+  CHECK(update_dialog->isMinimized() || !update_dialog->isVisible());
+  update_btn->click();
+  CHECK(update_dialog->isVisible());
+  CHECK(update_btn->text() == QStringLiteral("2 UPDATES AVAILABLE"));
+  update_hide->click();
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   CHECK(setenv("PATH", kOldPath.c_str(), 1) == 0);
 

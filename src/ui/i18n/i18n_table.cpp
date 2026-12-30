@@ -611,6 +611,246 @@ constexpr std::array
                     },
             },
             Entry{
+                .context = "tauriel::AppsPage",
+                .source = "%1 UPDATES AVAILABLE",
+                .tr =
+                    {
+                        "%1 PEMBARUAN TERSEDIA",
+                        "%1 تحديثات متاحة",
+                        "%1 MISES À JOUR DISPONIBLES",
+                        "%1 UPDATES BESCHIKBAAR",
+                        "%1 ACTUALIZACIONES DISPONIBLES",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "%1 updates available",
+                .tr =
+                    {
+                        "%1 pembaruan tersedia",
+                        "%1 تحديثات متاحة",
+                        "%1 mises à jour disponibles",
+                        "%1 updates beschikbaar",
+                        "%1 actualizaciones disponibles",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "AVAILABLE",
+                .tr =
+                    {
+                        "TERSEDIA",
+                        "متاح",
+                        "DISPONIBLE",
+                        "BESCHIKBAAR",
+                        "DISPONIBLE",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "CHECK UPDATES",
+                .tr =
+                    {
+                        "PERIKSA PEMBARUAN",
+                        "التحقق من التحديثات",
+                        "VÉRIFIER LES MISES À JOUR",
+                        "CONTROLEREN OP UPDATES",
+                        "BUSCAR ACTUALIZACIONES",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "CHECKING UPDATES…",
+                .tr =
+                    {
+                        "MEMERIKSA PEMBARUAN…",
+                        "جارٍ التحقق من التحديثات…",
+                        "VÉRIFICATION DES MISES À JOUR…",
+                        "UPDATES CONTROLEREN…",
+                        "BUSCANDO ACTUALIZACIONES…",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "Checking for updates…",
+                .tr =
+                    {
+                        "Memeriksa pembaruan…",
+                        "جارٍ التحقق من التحديثات…",
+                        "Vérification des mises à jour…",
+                        "Controleren op updates…",
+                        "Buscando actualizaciones…",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "HIDE",
+                .tr =
+                    {
+                        "SEMBUNYIKAN",
+                        "إخفاء",
+                        "MASQUER",
+                        "VERBERGEN",
+                        "OCULTAR",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "INSTALLED",
+                .tr =
+                    {
+                        "TERPASANG",
+                        "المثبّت",
+                        "INSTALLÉ",
+                        "GEÏNSTALLEERD",
+                        "INSTALADO",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "MINIMIZE",
+                .tr =
+                    {
+                        "MINIMALKAN",
+                        "تصغير",
+                        "RÉDUIRE",
+                        "MINIMALISEREN",
+                        "MINIMIZAR",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "SELECT ALL",
+                .tr =
+                    {
+                        "PILIH SEMUA",
+                        "تحديد الكل",
+                        "TOUT SÉLECTIONNER",
+                        "ALLES SELECTEREN",
+                        "SELECCIONAR TODO",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "SOFTWARE UPDATES",
+                .tr =
+                    {
+                        "PEMBARUAN PERANGKAT LUNAK",
+                        "تحديثات البرامج",
+                        "MISES À JOUR LOGICIELLES",
+                        "SOFTWARE-UPDATES",
+                        "ACTUALIZACIONES DE SOFTWARE",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "System is up to date",
+                .tr =
+                    {
+                        "Sistem sudah terbaru",
+                        "النظام محدّث",
+                        "Le système est à jour",
+                        "Systeem is bijgewerkt",
+                        "El sistema está al día",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "UP TO DATE",
+                .tr =
+                    {
+                        "TERBARU",
+                        "محدّث",
+                        "À JOUR",
+                        "BIJGEWERKT",
+                        "AL DÍA",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "UPDATE CHECK FAILED",
+                .tr =
+                    {
+                        "PEMERIKSAAN PEMBARUAN GAGAL",
+                        "فشل التحقق من التحديثات",
+                        "ÉCHEC DE LA VÉRIFICATION DES MISES À JOUR",
+                        "CONTROLE OP UPDATES MISLUKT",
+                        "FALLÓ LA BÚSQUEDA DE ACTUALIZACIONES",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "UPDATE SELECTED",
+                .tr =
+                    {
+                        "PERBARUI TERPILIH",
+                        "تحديث المحدد",
+                        "METTRE À JOUR LA SÉLECTION",
+                        "GESELECTEERDE BIJWERKEN",
+                        "ACTUALIZAR SELECCIONADOS",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "UPDATING…",
+                .tr =
+                    {
+                        "MEMPERBARUI…",
+                        "جارٍ التحديث…",
+                        "MISE À JOUR…",
+                        "BIJWERKEN…",
+                        "ACTUALIZANDO…",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "Update check failed",
+                .tr =
+                    {
+                        "Pemeriksaan pembaruan gagal",
+                        "فشل التحقق من التحديثات",
+                        "Échec de la vérification des mises à jour",
+                        "Controleren op updates mislukt",
+                        "Falló la búsqueda de actualizaciones",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "Update failed",
+                .tr =
+                    {
+                        "Pembaruan gagal",
+                        "فشل التحديث",
+                        "Échec de la mise à jour",
+                        "Bijwerken mislukt",
+                        "Falló la actualización",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "Updates applied",
+                .tr =
+                    {
+                        "Pembaruan diterapkan",
+                        "تم تطبيق التحديثات",
+                        "Mises à jour appliquées",
+                        "Updates toegepast",
+                        "Actualizaciones aplicadas",
+                    },
+            },
+            Entry{
+                .context = "tauriel::AppsPage",
+                .source = "Updating %1 packages…",
+                .tr =
+                    {
+                        "Memperbarui %1 paket…",
+                        "جارٍ تحديث %1 حزمة…",
+                        "Mise à jour de %1 paquets…",
+                        "%1 pakketten bijwerken…",
+                        "Actualizando %1 paquetes…",
+                    },
+            },
+            Entry{
                 .context = "tauriel::Dashboard",
                 .source = "APPS",
                 .tr =

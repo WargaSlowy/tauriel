@@ -199,7 +199,8 @@ QDialog#cpuDetail,
 QDialog#netDetail,
 QDialog#startupEdit,
 QDialog#cleanerReview,
-QDialog#cleanerReport {
+QDialog#cleanerReport,
+QDialog#updateDialog {
   background: #232a2d;
 }
 QScrollArea#cleanerReviewScroll {
@@ -244,7 +245,8 @@ QTableWidget#procDetailTable,
 QTableWidget#cpuDetailTable,
 QTableWidget#cpuCoreTable,
 QTableWidget#netDetailTable,
-QTableWidget#cleanerReportTable {
+QTableWidget#cleanerReportTable,
+QTableWidget#updateTable {
   gridline-color: #404749;
   background: #232a2d;
   color: #dadada;
@@ -266,7 +268,11 @@ QPushButton#cleanerCancel,
 QPushButton#cleanerReview,
 QPushButton#cleanerReviewCancel,
 QPushButton#cleanerReportScanAgain,
-QPushButton#cleanerReportClose {
+QPushButton#cleanerReportClose,
+QPushButton#updateAvailable,
+QPushButton#updateSelected,
+QPushButton#updateMinimize,
+QPushButton#updateHide {
   background: #232a2d;
   color: #dadada;
   border: 1px solid #404749;
@@ -289,7 +295,11 @@ QPushButton#cleanerCancel:hover,
 QPushButton#cleanerReview:hover,
 QPushButton#cleanerReviewCancel:hover,
 QPushButton#cleanerReportScanAgain:hover,
-QPushButton#cleanerReportClose:hover {
+QPushButton#cleanerReportClose:hover,
+QPushButton#updateAvailable:hover,
+QPushButton#updateSelected:hover,
+QPushButton#updateMinimize:hover,
+QPushButton#updateHide:hover {
   background: #8ccf7e;
   color: #141b1e;
   border-color: #8ccf7e;
@@ -416,7 +426,8 @@ QPushButton#cleanerReview:disabled,
 QPushButton#cleanerReviewCancel:disabled,
 QPushButton#cleanerReviewConfirm:disabled,
 QPushButton#cleanerReportScanAgain:disabled,
-QPushButton#cleanerReportClose:disabled {
+QPushButton#cleanerReportClose:disabled,
+QPushButton#updateSelected:disabled {
   background: #232a2d;
   color: #6c7275;
   border-color: #404749;
@@ -430,14 +441,26 @@ QLabel#cleanerStatus {
   color: #b3b9b8;
   font-size: 11px;
 }
-QProgressBar#cleanerProgress {
+QProgressBar#cleanerProgress,
+QProgressBar#updateProgress {
   background: #141b1e;
   border: 1px solid #404749;
   min-height: 8px;
   max-height: 8px;
 }
-QProgressBar#cleanerProgress::chunk {
+QProgressBar#cleanerProgress::chunk,
+QProgressBar#updateProgress::chunk {
   background-color: #8ccf7e;
+}
+QPlainTextEdit#updateLog {
+  background: #141b1e;
+  border: 1px solid #404749;
+  color: #dadada;
+  font-size: 11px;
+}
+QLabel#updateStatus {
+  color: #b3b9b8;
+  font-size: 11px;
 }
 QLabel#cleanerFilterLabel,
 QLabel#cleanerPathLabel,

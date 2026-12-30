@@ -29,6 +29,17 @@ struct PackageDetail {
   std::string license;
 };
 
+struct PackageUpdate {
+  std::string name;
+  std::string installed_version;
+  std::string available_version;
+};
+
+struct PackageCommand {
+  std::string program;
+  std::vector<std::string> args;
+};
+
 class PackageManager {
  public:
   // Distro/package-manager detection: pure, no I/O.
@@ -57,6 +68,28 @@ class PackageManager {
   // attempt since even a failed one may have changed disk. Never runs an
   // unvalidated name through the shell.
   static std::string UninstallPackage(const std::string& name);
+  // Update backend for the distro's family ("pacman" | "apt" | "dnf" |
+  // "zypper" | "apk" | ""), never a cross-family guess.
+  static std::string_view SelectUpdateTool(std::string_view id,
+                                           std::string_view id_like);
+  static std::string_view GetUpdateTool();
+  // Update check argv, no shell; empty program when unsupported.
+  static PackageCommand UpdateCheckCommand(std::string_view tool);
+  // Parse the detected tool's check output into upgradable packages.
+  static std::vector<PackageUpdate> ParseUpdates(std::string_view tool,
+                                                 const std::string& output);
+  // Upgrade command for selected names, pkexec-prefixed when not root.
+  // Empty program when the tool is unsupported or a name is invalid.
+  static PackageCommand UpdatePackagesCommand(
+      std::string_view tool, const std::vector<std::string>& names);
+  // Human-readable argv line for display/confirmation, "" when empty.
+  static std::string CommandLine(const PackageCommand& command);
+  // True when the tool's check finished normally (dnf returns 100 when
+  // updates exist; pacman -Qu returns 1 when nothing is upgradable).
+  static bool UpdateCheckSucceeded(std::string_view tool, int exit_code,
+                                   bool normal_exit);
+  // Drop the installed-package cache after an executed update attempt.
+  static void InvalidateInstalledPackages();
 };
 
 }  // namespace tauriel

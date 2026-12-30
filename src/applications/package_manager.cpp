@@ -65,7 +65,308 @@ std::string_view PackageManager::SelectPackageManager(
       Contains(kLike, "suse")) {
     return "rpm";
   }
+  if (id == "alpine" || id == "postmarketos" || Contains(kLike, "alpine")) {
+    return "apk";
+  }
   return "";
+}
+
+namespace {
+
+// Installed-package cache. Invalidated by every executed uninstall/update
+// attempt so the list can never show a package already changed on disk.
+std::vector<PackageInfo> g_installed_packages;
+bool g_installed_loaded = false;
+
+// Strict union of the pacman/dpkg/rpm/apk naming rules, first char alnum:
+// this keeps a package name safe to pass as an argv item and blocks a
+// leading dash from becoming an option.
+bool ValidPackageName(const std::string& name) {
+  if (name.empty() || std::isalnum(static_cast<unsigned char>(name[0])) == 0) {
+    return false;
+  }
+  return std::ranges::all_of(name, [](char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '@' ||
+           c == '.' || c == '_' || c == '+' || c == '-';
+  });
+}
+
+}  // namespace
+
+std::string_view PackageManager::SelectUpdateTool(std::string_view id,
+                                                  std::string_view id_like) {
+  const std::vector<std::string> kLike = Tokenize(id_like);
+  if (id == "arch" || id == "endeavouros" || id == "manjaro" || id == "artix" ||
+      Contains(kLike, "arch")) {
+    return "pacman";
+  }
+  if (id == "debian" || id == "ubuntu" || id == "linuxmint" || id == "pop" ||
+      Contains(kLike, "debian") || Contains(kLike, "ubuntu")) {
+    return "apt";
+  }
+  if (id.starts_with("opensuse") || Contains(kLike, "suse")) {
+    return "zypper";
+  }
+  if (id == "fedora" || id == "rhel" || id == "centos" ||
+      Contains(kLike, "fedora") || Contains(kLike, "rhel")) {
+    return "dnf";
+  }
+  if (id == "alpine" || id == "postmarketos" || Contains(kLike, "alpine")) {
+    return "apk";
+  }
+  return "";
+}
+
+std::string_view PackageManager::GetUpdateTool() {
+  const DistroInfo kDistro = GetDistro();
+  return SelectUpdateTool(kDistro.id, kDistro.id_like);
+}
+
+PackageCommand PackageManager::UpdateCheckCommand(std::string_view tool) {
+  if (tool == "pacman") {
+    return {.program = "pacman", .args = {"-Qu"}};
+  }
+  if (tool == "apt") {
+    return {.program = "apt", .args = {"list", "--upgradable"}};
+  }
+  if (tool == "dnf") {
+    return {.program = "dnf", .args = {"-q", "check-update"}};
+  }
+  if (tool == "zypper") {
+    return {
+        .program = "zypper",
+        .args = {"--non-interactive", "--no-refresh", "list-updates"},
+    };
+  }
+  if (tool == "apk") {
+    return {.program = "apk", .args = {"version", "-l", "<"}};
+  }
+  return {};
+}
+
+namespace {
+
+// Parse apt list --upgradable lines, e.g.
+// "bash/noble-updates 5.2 amd64 [upgradable from: 5.1]".
+bool ParseAptUpdate(const std::string& line, PackageUpdate& update) {
+  std::istringstream ss(line);
+  std::string first;
+  std::string available;
+  std::string arch;
+  if (!(ss >> first >> available >> arch)) {
+    return false;
+  }
+  const std::string kMarker = "[upgradable from:";
+  const auto kMarkerPos = line.find(kMarker);
+  if (kMarkerPos == std::string::npos) {
+    return false;
+  }
+  const auto kNameEnd = first.find_first_of(":/");
+  const std::string kName = first.substr(0, kNameEnd);
+  if (kName.empty()) {
+    return false;
+  }
+  const std::size_t kStart = kMarkerPos + kMarker.size();
+  const std::size_t kEnd = line.find(']', kStart);
+  if (kEnd == std::string::npos) {
+    return false;
+  }
+  update = {
+      .name = kName,
+      .installed_version = TrimStr(line.substr(kStart, kEnd - kStart)),
+      .available_version = available,
+  };
+  return true;
+}
+
+// Parse dnf -q check-update lines: "name.arch version repo".
+bool ParseDnfUpdate(const std::string& line, PackageUpdate& update) {
+  const std::vector<std::string> kTokens = Tokenize(line);
+  if (kTokens.size() != 3) {
+    return false;
+  }
+  const std::string& full_name = kTokens[0];
+  const auto kDot = full_name.rfind('.');
+  if (kDot == std::string::npos || kDot == 0) {
+    return false;
+  }
+  update = {
+      .name = full_name.substr(0, kDot),
+      .installed_version = "",
+      .available_version = kTokens[1],
+  };
+  return true;
+}
+
+// Parse zypper list-updates pipe-separated rows.
+bool ParseZypperUpdate(const std::string& line, PackageUpdate& update) {
+  if (line.empty() || line[0] == 'S' || line[0] == '-') {
+    return false;
+  }
+  std::vector<std::string> columns;
+  std::size_t start = 0;
+  while (true) {
+    const auto kPipe = line.find('|', start);
+    if (kPipe == std::string::npos) {
+      columns.push_back(TrimStr(line.substr(start)));
+      break;
+    }
+    columns.push_back(TrimStr(line.substr(start, kPipe - start)));
+    start = kPipe + 1;
+  }
+  if (columns.size() != 6 || columns[2].empty()) {
+    return false;
+  }
+  update = {
+      .name = columns[2],
+      .installed_version = columns[3],
+      .available_version = columns[4],
+  };
+  return true;
+}
+
+// Split "name-1.2-r0" at the '-' before the version's leading digit.
+bool SplitApkNameVersion(const std::string& token, std::string& name,
+                         std::string& version) {
+  for (std::size_t i = 1; i + 1 < token.size(); ++i) {
+    if (token[i] == '-' &&
+        std::isdigit(static_cast<unsigned char>(token[i + 1])) != 0) {
+      name = token.substr(0, i);
+      version = token.substr(i + 1);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Parse apk version -l '<' lines: "name-ver < available".
+bool ParseApkUpdate(const std::string& line, PackageUpdate& update) {
+  const std::vector<std::string> kTokens = Tokenize(line);
+  if (kTokens.size() != 3 || kTokens[1] != "<") {
+    return false;
+  }
+  std::string name;
+  std::string installed;
+  if (!SplitApkNameVersion(kTokens[0], name, installed)) {
+    return false;
+  }
+  update = {
+      .name = name,
+      .installed_version = installed,
+      .available_version = kTokens[2],
+  };
+  return true;
+}
+
+}  // namespace
+
+std::vector<PackageUpdate> PackageManager::ParseUpdates(
+    std::string_view tool, const std::string& output) {
+  std::vector<PackageUpdate> updates;
+  std::istringstream stream(output);
+  std::string line;
+  while (std::getline(stream, line)) {
+    line = TrimStr(line);
+    if (line.empty()) {
+      continue;
+    }
+    PackageUpdate update;
+    bool ok = false;
+    if (tool == "pacman") {
+      // "name installed -> available" splits into four whitespace tokens.
+      const std::vector<std::string> kTokens = Tokenize(line);
+      if (kTokens.size() == 4 && kTokens[2] == "->") {
+        update = {
+            .name = kTokens[0],
+            .installed_version = kTokens[1],
+            .available_version = kTokens[3],
+        };
+        ok = true;
+      }
+    } else if (tool == "apt") {
+      ok = ParseAptUpdate(line, update);
+    } else if (tool == "dnf") {
+      ok = ParseDnfUpdate(line, update);
+    } else if (tool == "zypper") {
+      ok = ParseZypperUpdate(line, update);
+    } else if (tool == "apk") {
+      ok = ParseApkUpdate(line, update);
+    }
+    if (ok) {
+      updates.push_back(std::move(update));
+    }
+  }
+  return updates;
+}
+
+PackageCommand PackageManager::UpdatePackagesCommand(
+    std::string_view tool, const std::vector<std::string>& names) {
+  if (names.empty() || !std::ranges::all_of(names, [](const std::string& name) {
+        return ValidPackageName(name);
+      })) {
+    return {};
+  }
+  std::string program;
+  std::vector<std::string> args;
+  if (tool == "pacman") {
+    program = "pacman";
+    args = {"-S", "--noconfirm"};
+  } else if (tool == "apt") {
+    program = "apt-get";
+    args = {"install", "--only-upgrade", "-y"};
+  } else if (tool == "dnf") {
+    program = "dnf";
+    args = {"upgrade", "-y"};
+  } else if (tool == "zypper") {
+    program = "zypper";
+    args = {"--non-interactive", "update"};
+  } else if (tool == "apk") {
+    program = "apk";
+    args = {"upgrade"};
+  } else {
+    return {};
+  }
+  args.insert(args.end(), names.begin(), names.end());
+  if (geteuid() != 0) {
+    std::vector<std::string> elevated;
+    elevated.reserve(args.size() + 1);
+    elevated.push_back(program);
+    elevated.insert(elevated.end(), args.begin(), args.end());
+    return {.program = "pkexec", .args = std::move(elevated)};
+  }
+  return {.program = std::move(program), .args = std::move(args)};
+}
+
+std::string PackageManager::CommandLine(const PackageCommand& command) {
+  if (command.program.empty()) {
+    return "";
+  }
+  std::string line = command.program;
+  for (const std::string& arg : command.args) {
+    line += " " + arg;
+  }
+  return line;
+}
+
+bool PackageManager::UpdateCheckSucceeded(std::string_view tool, int exit_code,
+                                          bool normal_exit) {
+  if (!normal_exit) {
+    return false;
+  }
+  if (tool == "pacman") {
+    return exit_code == 0 || exit_code == 1;
+  }
+  if (tool == "dnf") {
+    return exit_code == 0 || exit_code == 100;
+  }
+  if (tool == "apt" || tool == "zypper" || tool == "apk") {
+    return exit_code == 0;
+  }
+  return false;
+}
+
+void PackageManager::InvalidateInstalledPackages() {
+  g_installed_loaded = false;
 }
 
 // Query command for each tool. Single quotes keep the shell from expanding
@@ -124,28 +425,6 @@ DistroInfo PackageManager::GetDistro() {
   distro.package_tool = SelectPackageManager(distro.id, distro.id_like);
   return distro;
 }
-
-namespace {
-
-// Installed-package cache. Invalidated by every executed uninstall attempt
-// so the list can never show a package an attempt already removed.
-std::vector<PackageInfo> g_installed_packages;
-bool g_installed_loaded = false;
-
-// Strict union of the pacman/dpkg/rpm naming rules, first char alnum: this
-// is what keeps a package name safe to concatenate into a shell command
-// (and blocks a leading dash from becoming an option).
-bool ValidPackageName(const std::string& name) {
-  if (name.empty() || std::isalnum(static_cast<unsigned char>(name[0])) == 0) {
-    return false;
-  }
-  return std::ranges::all_of(name, [](char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '@' ||
-           c == '.' || c == '_' || c == '+' || c == '-';
-  });
-}
-
-}  // namespace
 
 std::vector<PackageInfo> PackageManager::GetInstalledPackages() {
   if (!g_installed_loaded) {
@@ -269,6 +548,9 @@ std::string_view PackageManager::UninstallCommandPrefix(std::string_view tool) {
   }
   if (tool == "rpm") {
     return "rpm -e";
+  }
+  if (tool == "apk") {
+    return "apk del";
   }
   return {};
 }
