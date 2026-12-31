@@ -129,11 +129,13 @@ TEST(SelectUpdateTool, FamilyMapping) {
 }
 
 TEST(UpdateCheckCommand, Mapping) {
-  auto check = [](std::string_view tool) {
-    return PackageManager::UpdateCheckCommand(tool);
+  auto check = [](std::string_view tool, bool use_local_db = false) {
+    return PackageManager::UpdateCheckCommand(tool, use_local_db);
   };
-  EXPECT_EQ(check("pacman").program, "pacman");
-  EXPECT_EQ(check("pacman").args, (std::vector<std::string>{"-Qu"}));
+  EXPECT_EQ(check("pacman").program, "checkupdates");
+  EXPECT_EQ(check("pacman").args, (std::vector<std::string>{"--nocolor"}));
+  EXPECT_EQ(check("pacman", true).program, "pacman");
+  EXPECT_EQ(check("pacman", true).args, (std::vector<std::string>{"-Qu"}));
   EXPECT_EQ(check("apt").program, "apt");
   EXPECT_EQ(check("apt").args,
             (std::vector<std::string>{"list", "--upgradable"}));
@@ -152,10 +154,17 @@ TEST(UpdateCheckCommand, Mapping) {
 }
 
 TEST(UpdateCheckSucceeded, ToolExitCodes) {
+  // checkupdates: 0 = updates, 2 = up to date, 1 = sync failed (fallback).
   EXPECT_TRUE(PackageManager::UpdateCheckSucceeded("pacman", 0, true));
-  EXPECT_TRUE(PackageManager::UpdateCheckSucceeded("pacman", 1, true));
-  EXPECT_FALSE(PackageManager::UpdateCheckSucceeded("pacman", 2, true));
+  EXPECT_FALSE(PackageManager::UpdateCheckSucceeded("pacman", 1, true));
+  EXPECT_TRUE(PackageManager::UpdateCheckSucceeded("pacman", 2, true));
+  EXPECT_FALSE(PackageManager::UpdateCheckSucceeded("pacman", 3, true));
+  // pacman -Qu fallback: 0 = updates, 1 = nothing to upgrade.
+  EXPECT_TRUE(PackageManager::UpdateCheckSucceeded("pacman", 0, true, true));
+  EXPECT_TRUE(PackageManager::UpdateCheckSucceeded("pacman", 1, true, true));
+  EXPECT_FALSE(PackageManager::UpdateCheckSucceeded("pacman", 2, true, true));
   EXPECT_FALSE(PackageManager::UpdateCheckSucceeded("pacman", 0, false));
+  EXPECT_FALSE(PackageManager::UpdateCheckSucceeded("pacman", 0, false, true));
   EXPECT_TRUE(PackageManager::UpdateCheckSucceeded("apt", 0, true));
   EXPECT_FALSE(PackageManager::UpdateCheckSucceeded("apt", 1, true));
   EXPECT_TRUE(PackageManager::UpdateCheckSucceeded("dnf", 0, true));
@@ -272,7 +281,7 @@ TEST(UpdatePackagesCommand, MappingAndPrivilegePrefix) {
   };
   const std::vector<std::string> kNames{"alpha", "beta"};
   expect_cmd("pacman", kNames, "pacman",
-             {"-S", "--noconfirm", "alpha", "beta"});
+             {"-Sy", "--noconfirm", "alpha", "beta"});
   expect_cmd("apt", kNames, "apt-get",
              {"install", "--only-upgrade", "-y", "alpha", "beta"});
   expect_cmd("dnf", kNames, "dnf", {"upgrade", "-y", "alpha", "beta"});

@@ -122,9 +122,15 @@ std::string_view PackageManager::GetUpdateTool() {
   return SelectUpdateTool(kDistro.id, kDistro.id_like);
 }
 
-PackageCommand PackageManager::UpdateCheckCommand(std::string_view tool) {
+PackageCommand PackageManager::UpdateCheckCommand(std::string_view tool,
+                                                  bool use_local_db) {
   if (tool == "pacman") {
-    return {.program = "pacman", .args = {"-Qu"}};
+    if (use_local_db) {
+      return {.program = "pacman", .args = {"-Qu"}};
+    }
+    // pacman -Qu only sees the local sync DB; checkupdates refreshes a
+    // temporary one without root, matching what pacman -Syu would list.
+    return {.program = "checkupdates", .args = {"--nocolor"}};
   }
   if (tool == "apt") {
     return {.program = "apt", .args = {"list", "--upgradable"}};
@@ -310,7 +316,7 @@ PackageCommand PackageManager::UpdatePackagesCommand(
   std::vector<std::string> args;
   if (tool == "pacman") {
     program = "pacman";
-    args = {"-S", "--noconfirm"};
+    args = {"-Sy", "--noconfirm"};
   } else if (tool == "apt") {
     program = "apt-get";
     args = {"install", "--only-upgrade", "-y"};
@@ -349,12 +355,15 @@ std::string PackageManager::CommandLine(const PackageCommand& command) {
 }
 
 bool PackageManager::UpdateCheckSucceeded(std::string_view tool, int exit_code,
-                                          bool normal_exit) {
+                                          bool normal_exit, bool use_local_db) {
   if (!normal_exit) {
     return false;
   }
   if (tool == "pacman") {
-    return exit_code == 0 || exit_code == 1;
+    if (use_local_db) {
+      return exit_code == 0 || exit_code == 1;
+    }
+    return exit_code == 0 || exit_code == 2;
   }
   if (tool == "dnf") {
     return exit_code == 0 || exit_code == 100;

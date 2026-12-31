@@ -73,8 +73,11 @@ class PackageManager {
   static std::string_view SelectUpdateTool(std::string_view id,
                                            std::string_view id_like);
   static std::string_view GetUpdateTool();
-  // Update check argv, no shell; empty program when unsupported.
-  static PackageCommand UpdateCheckCommand(std::string_view tool);
+  // Update check argv, no shell; empty program when unsupported. Pacman
+  // uses checkupdates against a refreshed temporary sync DB, or pacman -Qu
+  // against the local DB when use_local_db is true (fallback).
+  static PackageCommand UpdateCheckCommand(std::string_view tool,
+                                           bool use_local_db = false);
   // Parse the detected tool's check output into upgradable packages.
   static std::vector<PackageUpdate> ParseUpdates(std::string_view tool,
                                                  const std::string& output);
@@ -85,9 +88,10 @@ class PackageManager {
   // Human-readable argv line for display/confirmation, "" when empty.
   static std::string CommandLine(const PackageCommand& command);
   // True when the tool's check finished normally (dnf returns 100 when
-  // updates exist; pacman -Qu returns 1 when nothing is upgradable).
+  // updates exist; checkupdates returns 2 when up to date; pacman -Qu
+  // fallback returns 1 when nothing is upgradable).
   static bool UpdateCheckSucceeded(std::string_view tool, int exit_code,
-                                   bool normal_exit);
+                                   bool normal_exit, bool use_local_db = false);
   // Drop the installed-package cache after an executed update attempt.
   static void InvalidateInstalledPackages();
 };

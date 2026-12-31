@@ -19,6 +19,7 @@
 #include <QPushButton>
 #include <QStringList>
 #include <QTextCursor>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <csignal>
 #include <utility>
@@ -505,6 +506,9 @@ void AppsPage::EnsureUpdateProcess() {
             if (error != QProcess::FailedToStart || !update_process_active_) {
               return;
             }
+            if (TryStartUpdateCheckFallback()) {
+              return;
+            }
             const QString kError = update_process_->errorString();
             update_log_ += kError;
             update_process_output_ += kError;
@@ -532,17 +536,19 @@ void AppsPage::AppendUpdateOutput() {
   }
 }
 
-void AppsPage::StartUpdateCheck(bool clear_log) {
+void AppsPage::StartUpdateCheck(bool clear_log, bool use_local_db) {
   if (update_process_active_) {
     return;
   }
   EnsureUpdateProcess();
   update_tool_ = std::string(PackageManager::GetUpdateTool());
-  const PackageCommand kCmd = PackageManager::UpdateCheckCommand(update_tool_);
+  const PackageCommand kCmd =
+      PackageManager::UpdateCheckCommand(update_tool_, use_local_db);
   if (clear_log) {
     update_log_.clear();
     update_has_outcome_ = false;
   }
+  update_check_local_db_ = use_local_db;
   update_error_.clear();
   update_process_output_.clear();
   update_state_ = UpdateState::kChecking;
@@ -561,6 +567,18 @@ void AppsPage::StartUpdateCheck(bool clear_log) {
                          ArgsToQStringList(kCmd.args));
   RefreshUpdateDialog();
   UpdateUpdateButton();
+}
+
+bool AppsPage::TryStartUpdateCheckFallback() {
+  if (update_process_is_upgrade_ || update_check_local_db_ ||
+      update_tool_ != "pacman") {
+    return false;
+  }
+  update_process_active_ = false;
+  // Queued: a FailedToStart is delivered while QProcess is still unwinding
+  // start(), and restarting synchronously there is ignored.
+  QTimer::singleShot(0, this, [this] { StartUpdateCheck(false, true); });
+  return true;
 }
 
 void AppsPage::StartUpdate() {
@@ -604,7 +622,10 @@ void AppsPage::HandleUpdateFinished(int exit_code, bool normal_exit) {
   update_process_active_ = false;
   if (!update_process_is_upgrade_) {
     const bool kOk = PackageManager::UpdateCheckSucceeded(
-        update_tool_, exit_code, normal_exit);
+        update_tool_, exit_code, normal_exit, update_check_local_db_);
+    if (!kOk && TryStartUpdateCheckFallback()) {
+      return;
+    }
     if (kOk) {
       updates_ = PackageManager::ParseUpdates(
           update_tool_, update_process_output_.toStdString());

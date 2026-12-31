@@ -1249,7 +1249,7 @@ case "$1" in
     printf 'alpha 1.0-1 -> 1.1-1\nbeta 2.0-1 -> 2.1-1\n'
     exit 0
     ;;
-  -S)
+  -Sy)
     sleep 0.4
     printf 'updated %s\n' "$*"
     exit 0
@@ -1257,10 +1257,30 @@ case "$1" in
 esac
 exit 0
 )";
+  const std::filesystem::path kCheckupdatesCount = kRoot / "checkupdates-count";
+  const std::string kCheckupdatesStub =
+      "#!/bin/sh\n"
+      "count_file='" +
+      kCheckupdatesCount.string() +
+      "'\n"
+      "n=0\n"
+      "if [ -f \"$count_file\" ]; then n=$(cat \"$count_file\"); fi\n"
+      "n=$((n + 1))\n"
+      "printf '%s\\n' \"$n\" > \"$count_file\"\n"
+      "if [ \"$n\" -eq 1 ]; then\n"
+      "  printf 'Cannot fetch updates\\n' >&2\n"
+      "  exit 1\n"
+      "fi\n"
+      "printf 'gamma 3.0-1 -> 3.1-1\\n'\n"
+      "exit 0\n";
   const std::vector<std::pair<std::string, std::string>> kStubs = {
-      {"pacman", kPacmanStub}, {"apt-get", kOkStub},
-      {"rpm", kOkStub},        {"dpkg", kOkStub},
-      {"dpkg-query", kOkStub}, {"pkexec", "#!/bin/sh\nexec \"$@\"\n"},
+      {"pacman", kPacmanStub},
+      {"checkupdates", kCheckupdatesStub},
+      {"apt-get", kOkStub},
+      {"rpm", kOkStub},
+      {"dpkg", kOkStub},
+      {"dpkg-query", kOkStub},
+      {"pkexec", "#!/bin/sh\nexec \"$@\"\n"},
   };
   for (const auto& [kName, kBody] : kStubs) {
     QFile out(QString::fromStdString((kStubBin / kName).string()));
@@ -1353,6 +1373,12 @@ exit 0
       dash->findChild<QTableWidget*>(QStringLiteral("updateTable"));
   CHECK(update_table != nullptr);
   CHECK(update_table->columnCount() == 4);
+  // First checkupdates attempt failed; pacman -Qu fallback supplied rows.
+  {
+    QFile count(QString::fromStdString(kCheckupdatesCount.string()));
+    CHECK(count.open(QIODevice::ReadOnly));
+    CHECK(count.readAll().trimmed() == "1");
+  }
   CHECK(update_table->item(0, 1)->text() == QStringLiteral("alpha"));
   CHECK(update_table->item(0, 2)->text() == QStringLiteral("1.0-1"));
   CHECK(update_table->item(0, 3)->text() == QStringLiteral("1.1-1"));
@@ -1393,14 +1419,24 @@ exit 0
   CHECK(update_log != nullptr);
   CHECK(WaitFor([&] {
     return update_log->toPlainText().contains(
-        QStringLiteral("updated -S --noconfirm alpha"));
+        QStringLiteral("updated -Sy --noconfirm alpha"));
   }));
   CHECK(!update_log->toPlainText().contains(
-      QStringLiteral("updated -S --noconfirm alpha beta")));
+      QStringLiteral("updated -Sy --noconfirm alpha beta")));
   CHECK(WaitFor([&] {
-    return update_btn->text() == QStringLiteral("2 UPDATES AVAILABLE") &&
+    return update_btn->text() == QStringLiteral("1 UPDATES AVAILABLE") &&
            !update_progress->isVisible();
   }));
+  // Re-check after upgrade used checkupdates again (second invocation) and
+  // parsed its fresh output instead of the cached pacman -Qu rows.
+  {
+    QFile count(QString::fromStdString(kCheckupdatesCount.string()));
+    CHECK(count.open(QIODevice::ReadOnly));
+    CHECK(count.readAll().trimmed() == "2");
+  }
+  CHECK(update_table->rowCount() == 1);
+  CHECK(update_table->item(0, 1)->text() == QStringLiteral("gamma"));
+  CHECK(update_table->item(0, 3)->text() == QStringLiteral("3.1-1"));
   auto* update_min =
       dash->findChild<QPushButton*>(QStringLiteral("updateMinimize"));
   CHECK(update_min != nullptr);
@@ -1408,7 +1444,7 @@ exit 0
   CHECK(update_dialog->isMinimized() || !update_dialog->isVisible());
   update_btn->click();
   CHECK(update_dialog->isVisible());
-  CHECK(update_btn->text() == QStringLiteral("2 UPDATES AVAILABLE"));
+  CHECK(update_btn->text() == QStringLiteral("1 UPDATES AVAILABLE"));
   update_hide->click();
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   CHECK(setenv("PATH", kOldPath.c_str(), 1) == 0);
