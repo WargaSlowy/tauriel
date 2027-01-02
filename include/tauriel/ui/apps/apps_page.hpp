@@ -1,110 +1,122 @@
-#ifndef TAURIEL_APPS_PAGE_HPP
-#define TAURIEL_APPS_PAGE_HPP
+#ifndef TAURIEL_APPLICATIONS_PACKAGE_MANAGER_HPP
+#define TAURIEL_APPLICATIONS_PACKAGE_MANAGER_HPP
 
-#include <QLabel>
-#include <QLineEdit>
-#include <QString>
-#include <QTableWidget>
-#include <QWidget>
 #include <cstdint>
-#include <set>
 #include <string>
+#include <string_view>
 #include <vector>
-
-#include "tauriel/applications/package_manager.hpp"
-#include "tauriel/applications/startup_manager.hpp"
-#include "tauriel/monitoring/process/process_monitor.hpp"
-
-class QCheckBox;
-class QDialog;
-class QPlainTextEdit;
-class QProcess;
-class QProgressBar;
-class QPushButton;
 
 namespace tauriel {
 
-class AppsPage : public QWidget {
-  Q_OBJECT
+struct DistroInfo {
+  std::string id;
+  std::string id_like;
+  std::string pretty_name;
+  std::string package_tool;  // "pacman" | "dpkg" | "rpm" | ""
+};
 
+struct PackageInfo {
+  std::string name;
+  std::string version;
+};
+
+struct PackageDetail {
+  std::string name;
+  std::string version;
+  std::string description;
+  std::string architecture;
+  std::string installed_size;
+  std::string install_date;
+  std::string license;
+};
+
+struct PackageUpdate {
+  std::string name;
+  std::string installed_version;
+  std::string available_version;
+};
+
+struct PackageCommand {
+  std::string program;
+  std::vector<std::string> args;
+};
+
+enum class UpdateCheckOutcome : std::uint8_t {
+  kFailed,
+  kNoUpdates,
+  kUpdatesAvailable,
+  kSucceeded,
+};
+
+class PackageManager {
  public:
-  explicit AppsPage(QWidget* parent = nullptr);
-  void Refresh();
-  void SetCompact(bool compact);
-  // Rebuilds the page content so every label re-evaluates tr() under the
-  // newly installed translator, re-applies the filter text and compact
-  // state, then re-renders. Member state (packages_, tables) survives.
-  void Retranslate();
-
- private:
-  enum class UpdateState : std::uint8_t {
-    kIdle,
-    kChecking,
-    kNoUpdates,
-    kAvailable,
-    kUpdating,
-    kFailed,
-  };
-
-  void Build();
-  void ShowProcessDetail(int row);
-  void ShowPackageDetail(int row);
-  void FillPackageTable(const QString& filter);
-  void FillStartupTable();
-  void ShowStartupEdit(int row);
-  void ConfirmStartupDelete(int row);
-  void UpdatePackagesCard();
-  void UpdateUpdateButton();
-  void EnsureUpdateProcess();
-  void StartUpdateCheck(bool clear_log);
-  void StartUpdate();
-  void HandleUpdateFinished(int exit_code, bool normal_exit);
-  void AppendUpdateOutput();
-  void ShowUpdateDialog();
-  void EnsureUpdateDialog();
-  void DestroyUpdateDialog();
-  void RefreshUpdateDialog();
-  void FillUpdateTable();
-  void RefreshUpdateSelectionControls();
-  void OnUpdateItemChanged(QTableWidgetItem* item);
-  void OnUpdateSelectAllToggled(bool checked);
-
-  QTableWidget* pkg_table_ = nullptr;
-  QLineEdit* pkg_filter_ = nullptr;
-  QLabel* pkg_sub_ = nullptr;
-  QPushButton* update_button_ = nullptr;
-  std::vector<tauriel::PackageInfo> packages_;
-  QTableWidget* proc_table_ = nullptr;
-  std::vector<tauriel::ProcessInfo> last_processes_;
-  QTableWidget* startup_table_ = nullptr;
-  QLabel* startup_sub_ = nullptr;
-  std::vector<tauriel::StartupApp> startup_apps_;
-  bool compact_ = false;
-
-  UpdateState update_state_ = UpdateState::kIdle;
-  std::string update_tool_;
-  std::vector<tauriel::PackageUpdate> updates_;
-  std::set<std::string> selected_updates_;
-  QString update_log_;
-  QString update_process_output_;
-  QString update_error_;
-  bool update_has_outcome_ = false;
-  bool update_outcome_ok_ = false;
-  QProcess* update_process_ = nullptr;
-  bool update_process_is_upgrade_ = false;
-  bool update_process_active_ = false;
-  QDialog* update_dialog_ = nullptr;
-  QLabel* update_status_ = nullptr;
-  QProgressBar* update_progress_ = nullptr;
-  QTableWidget* update_table_ = nullptr;
-  QCheckBox* update_select_all_ = nullptr;
-  QPlainTextEdit* update_log_view_ = nullptr;
-  QPushButton* update_selected_btn_ = nullptr;
-  QPushButton* update_minimize_btn_ = nullptr;
-  QPushButton* update_hide_btn_ = nullptr;
-  bool update_filling_ = false;
+  // Distro/package-manager detection: pure, no I/O.
+  static DistroInfo ParseOsRelease(const std::string& content);
+  static std::string_view SelectPackageManager(std::string_view id,
+                                               std::string_view id_like);
+  // Distro info from /etc/os-release with package_tool filled in.
+  // TAURIEL_OS_RELEASE_PATH overrides the file path for tests.
+  static DistroInfo GetDistro();
+  // All installed packages via the distro's package tool; cached until an
+  // uninstall invalidates it, empty when the tool is unknown or the query
+  // fails.
+  static std::vector<PackageInfo> GetInstalledPackages();
+  // Detail for a single installed package: description, size, date, etc.
+  // Returns all-empty fields when the tool is unknown or the package is not
+  // found; never fabricates values.
+  static PackageDetail GetPackageDetail(const std::string& name);
+  // Pure tool -> command mapping ("pacman -Rns --noconfirm", ...), "" for
+  // an unknown tool.
+  static std::string_view UninstallCommandPrefix(std::string_view tool);
+  // The exact line UninstallPackage would run, pkexec included when not
+  // root; "" when the name is invalid or the tool unknown. The confirm box
+  // shows this so display and execution cannot drift apart.
+  static std::string UninstallCommandLine(const std::string& name);
+  // Uninstall via the distro's native CLI. "" = success, otherwise the
+  // command's output; the package cache is invalidated after any executed
+  // attempt since even a failed one may have changed disk. Never runs an
+  // unvalidated name through the shell.
+  static std::string UninstallPackage(const std::string& name);
+  // Update backend for the distro's family ("pacman" | "apt" | "dnf" |
+  // "zypper" | "apk" | ""), never a cross-family guess.
+  static std::string_view SelectUpdateTool(std::string_view id,
+                                           std::string_view id_like);
+  static std::string_view GetUpdateTool();
+  // Update check argv, no shell; empty program when unsupported. Pacman
+  // checks against a fresh temporary sync database via checkupdates. Tools
+  // that can refresh metadata into a user cache use cache_dir when non-empty.
+  static PackageCommand UpdateCheckCommand(std::string_view tool,
+                                           std::string_view cache_dir = {});
+  // Metadata refresh step to run before the check, when the tool needs one
+  // (apt). Empty program means the check command refreshes by itself.
+  static PackageCommand UpdateRefreshCommand(std::string_view tool,
+                                             std::string_view cache_dir = {});
+  // Fallback check command for tools whose preferred metadata refresh can
+  // fail without root (pacman -Qu uses the local sync DB).
+  static PackageCommand UpdateCheckFallbackCommand(std::string_view tool);
+  // Whether a check result should retry with UpdateCheckFallbackCommand.
+  static bool ShouldFallbackUpdateCheck(std::string_view tool, int exit_code,
+                                        bool normal_exit, bool failed_to_start);
+  // Parse the detected tool's check output into upgradable packages.
+  static std::vector<PackageUpdate> ParseUpdates(std::string_view tool,
+                                                 const std::string& output);
+  // Upgrade command for selected names, pkexec-prefixed when not root. Empty
+  // program when the tool is unsupported or a name is invalid.
+  static PackageCommand UpdatePackagesCommand(
+      std::string_view tool, const std::vector<std::string>& names);
+  // Human-readable argv line for display/confirmation, "" when empty.
+  static std::string CommandLine(const PackageCommand& command);
+  // Map a check command's exit status to its UI outcome. kUpdatesAvailable
+  // requires parsed rows; kSucceeded covers tools whose exit 0 means either
+  // updates or none so an empty parse may mean up to date. local_db selects
+  // pacman -Qu's 0/1 exit convention.
+  static UpdateCheckOutcome ClassifyUpdateCheck(std::string_view tool,
+                                                int exit_code, bool normal_exit,
+                                                bool local_db = false);
+  // Drop the installed-package cache after an executed update attempt.
+  static void InvalidateInstalledPackages();
 };
 
 }  // namespace tauriel
 
-#endif  // TAURIEL_APPS_PAGE_HPP
+#endif  // TAURIEL_APPLICATIONS_PACKAGE_MANAGER_HPP

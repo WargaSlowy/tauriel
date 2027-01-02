@@ -51,8 +51,10 @@
 #include "tauriel/monitoring/cpu/cpu_monitor.hpp"
 #include "tauriel/monitoring/gpu/gpu_monitor.hpp"
 #include "tauriel/monitoring/network/network_monitor.hpp"
+#include "tauriel/monitoring/power/power_monitor.hpp"
 #include "tauriel/monitoring/process/process_monitor.hpp"
 #include "tauriel/monitoring/storage/storage_monitor.hpp"
+#include "tauriel/ui/apps/apps_page.hpp"
 #include "tauriel/ui/dashboard/chart.hpp"
 #include "tauriel/ui/dashboard/dashboard.hpp"
 #include "tauriel/ui/i18n/i18n_table.hpp"
@@ -104,6 +106,108 @@ bool WriteBytes(const std::filesystem::path& path, int size, char value) {
     return false;
   }
   return file.write(QByteArray(size, value)) == size;
+}
+
+bool WriteTextFile(const std::filesystem::path& path, const std::string& body) {
+  QFile file(QString::fromStdString(path.string()));
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    return false;
+  }
+  return file.write(body.data(), static_cast<qint64>(body.size())) ==
+         static_cast<qint64>(body.size());
+}
+
+bool WritePowerBatteryFixture(const std::filesystem::path& root) {
+  const std::filesystem::path kDir = root / "BAT0";
+  std::error_code ec;
+  std::filesystem::create_directories(kDir, ec);
+  if (ec) {
+    return false;
+  }
+  return WriteTextFile(kDir / "type", "Battery\n") &&
+         WriteTextFile(kDir / "present", "1\n") &&
+         WriteTextFile(kDir / "capacity", "82\n") &&
+         WriteTextFile(kDir / "status", "Charging\n") &&
+         WriteTextFile(kDir / "power_now", "10000000\n") &&
+         WriteTextFile(kDir / "voltage_now", "15800000\n") &&
+         WriteTextFile(kDir / "current_now", "780000\n") &&
+         WriteTextFile(kDir / "energy_now", "20000000\n") &&
+         WriteTextFile(kDir / "energy_full", "50000000\n");
+}
+
+bool WritePowerAcFixture(const std::filesystem::path& root) {
+  const std::filesystem::path kDir = root / "AC";
+  std::error_code ec;
+  std::filesystem::create_directories(kDir, ec);
+  if (ec) {
+    return false;
+  }
+  return WriteTextFile(kDir / "type", "Mains\n") &&
+         WriteTextFile(kDir / "online", "1\n") &&
+         WriteTextFile(kDir / "voltage_now", "20000000\n") &&
+         WriteTextFile(kDir / "current_now", "3250000\n") &&
+         WriteTextFile(kDir / "power_now", "65000000\n");
+}
+
+bool WritePowerHostLikeFixture(const std::filesystem::path& root) {
+  std::error_code ec;
+  std::filesystem::remove_all(root, ec);
+  if (ec) {
+    return false;
+  }
+  const std::filesystem::path kBatteryDir = root / "BAT0";
+  const std::filesystem::path kDcDir = root / "ADP1";
+  std::filesystem::create_directories(kBatteryDir, ec);
+  if (ec) {
+    return false;
+  }
+  std::filesystem::create_directories(kDcDir, ec);
+  if (ec) {
+    return false;
+  }
+  // Host-like HP battery: Full with voltage/energy only, no power_now or
+  // current_now. ADP1 carries only online=1, so its metrics stay unavailable
+  // and missing battery fields are omitted rather than fabricated as zero.
+  return WriteTextFile(kBatteryDir / "type", "Battery\n") &&
+         WriteTextFile(kBatteryDir / "present", "1\n") &&
+         WriteTextFile(kBatteryDir / "capacity", "100\n") &&
+         WriteTextFile(kBatteryDir / "status", "Full\n") &&
+         WriteTextFile(kBatteryDir / "voltage_now", "16227000\n") &&
+         WriteTextFile(kBatteryDir / "energy_now", "70070000\n") &&
+         WriteTextFile(kBatteryDir / "energy_full", "70070000\n") &&
+         WriteTextFile(kDcDir / "type", "Mains\n") &&
+         WriteTextFile(kDcDir / "online", "1\n");
+}
+
+bool RestorePowerFixtures(const std::filesystem::path& root) {
+  std::error_code ec;
+  std::filesystem::remove_all(root, ec);
+  if (ec) {
+    return false;
+  }
+  return WritePowerBatteryFixture(root) && WritePowerAcFixture(root);
+}
+
+QWidget* FindCardByTitle(QWidget* root, const QString& title) {
+  if (root == nullptr) {
+    return nullptr;
+  }
+  for (QWidget* card : root->findChildren<QWidget*>(QStringLiteral("card"))) {
+    auto* label = card->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    if (label != nullptr && label->text() == title) {
+      return card;
+    }
+  }
+  return nullptr;
+}
+
+bool LabelFits(const QLabel* label) {
+  if (label == nullptr || !label->isVisible()) {
+    return false;
+  }
+  return label->wordWrap() ||
+         label->width() >=
+             label->fontMetrics().horizontalAdvance(label->text());
 }
 
 bool WaitFor(const std::function<bool()>& predicate, int timeout_ms = 5000) {
@@ -233,6 +337,30 @@ bool CleanerLayoutFits(QWidget* page, bool expect_progress = false) {
   return true;
 }
 
+bool ValidNetSpeedText(const QString& text) {
+  const QString kSuffix = QStringLiteral(" MBIT/S");
+  if (!text.endsWith(kSuffix)) {
+    return false;
+  }
+  const QString kValue = text.left(text.size() - kSuffix.size());
+  const QStringList kParts = kValue.split(QLatin1Char('/'));
+  if (kParts.isEmpty() || kParts.size() > 2) {
+    return false;
+  }
+  for (const QString& part : kParts) {
+    const std::string kCanonical =
+        tauriel::NetworkMonitor::NormalizeLinkSpeed(part.toStdString());
+    if (kCanonical.empty() || QString::fromStdString(kCanonical) != part) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool ValidDisplayedNetSpeed(const QString& text) {
+  return text == QStringLiteral("n/a") || ValidNetSpeedText(text);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -304,6 +432,13 @@ int main(int argc, char** argv) {
     CHECK(root_d.write(QByteArray(256, 'd')) == 256);
     root_d.close();
   }
+
+  // Power fixture: host-independent battery + mains entries. The backend
+  // honors TAURIEL_POWER_SUPPLY_PATH as its /sys/class/power_supply root.
+  const std::filesystem::path kPowerSupplyRoot = kRoot / "power_supply";
+  CHECK(WritePowerBatteryFixture(kPowerSupplyRoot));
+  CHECK(WritePowerAcFixture(kPowerSupplyRoot));
+  CHECK(setenv("TAURIEL_POWER_SUPPLY_PATH", kPowerSupplyRoot.c_str(), 1) == 0);
 
   QApplication app(argc, argv);
   InstallThemeAndFont(app);
@@ -424,15 +559,220 @@ int main(int argc, char** argv) {
   CHECK(stack->widget(2)->objectName() == QStringLiteral("storagePage"));
   CHECK(stack->widget(3)->objectName() == QStringLiteral("cleanerPage"));
   CHECK(stack->widget(4)->objectName() == QStringLiteral("settingsPage"));
+
+  // Power card: top row directly right of Resources, with Battery and DC IN
+  // sub-sections fed by the fixture in TAURIEL_POWER_SUPPLY_PATH.
+  auto* dashboard_page =
+      dash->findChild<QWidget*>(QStringLiteral("dashboardPage"));
+  CHECK(dashboard_page != nullptr);
+  QWidget* resources_card = FindCardByTitle(dash, QStringLiteral("RESOURCES"));
+  CHECK(resources_card != nullptr);
+  QWidget* power_card = FindCardByTitle(dash, QStringLiteral("POWER"));
+  CHECK(power_card != nullptr);
+  auto* power_sub = power_card->findChild<QLabel*>(QStringLiteral("cardSub"));
+  CHECK(power_sub != nullptr);
+  CHECK(power_sub->text() == QStringLiteral("BATTERY & DC IN"));
+  auto* power_battery_section =
+      power_card->findChild<QWidget*>(QStringLiteral("powerBatterySection"));
+  auto* power_dc_section =
+      power_card->findChild<QWidget*>(QStringLiteral("powerDcInSection"));
+  CHECK(power_battery_section != nullptr);
+  CHECK(power_dc_section != nullptr);
+  CHECK(power_battery_section->isVisible());
+  CHECK(power_dc_section->isVisible());
+  auto* battery_title = power_battery_section->findChild<QLabel*>(
+      QStringLiteral("powerSectionTitle"));
+  auto* dc_title =
+      power_dc_section->findChild<QLabel*>(QStringLiteral("powerSectionTitle"));
+  CHECK(battery_title != nullptr);
+  CHECK(dc_title != nullptr);
+  CHECK(battery_title->text() == QStringLiteral("BATTERY"));
+  CHECK(dc_title->text() == QStringLiteral("DC IN"));
+  CHECK(battery_title->isVisible());
+  CHECK(dc_title->isVisible());
+  auto* power_battery_value = power_battery_section->findChild<QLabel*>(
+      QStringLiteral("powerBatteryValue"));
+  auto* power_battery_state = power_battery_section->findChild<QLabel*>(
+      QStringLiteral("powerBatteryState"));
+  auto* power_battery_metrics = power_battery_section->findChild<QLabel*>(
+      QStringLiteral("powerBatteryMetrics"));
+  auto* power_battery_energy = power_battery_section->findChild<QLabel*>(
+      QStringLiteral("powerBatteryEnergy"));
+  auto* power_dc_state =
+      power_dc_section->findChild<QLabel*>(QStringLiteral("powerDcState"));
+  auto* power_dc_metrics =
+      power_dc_section->findChild<QLabel*>(QStringLiteral("powerDcMetrics"));
+  CHECK(power_battery_value != nullptr);
+  CHECK(power_battery_state != nullptr);
+  CHECK(power_battery_metrics != nullptr);
+  CHECK(power_battery_energy != nullptr);
+  CHECK(power_dc_state != nullptr);
+  CHECK(power_dc_metrics != nullptr);
+
+  dashboard_page->layout()->activate();
+  QApplication::processEvents();
+  const QRect kPowerPageRect(QPoint(0, 0), dashboard_page->size());
+  const QRect kPowerCardRect(power_card->mapTo(dashboard_page, QPoint(0, 0)),
+                             power_card->size());
+  const QRect kResourcesCardRect(
+      resources_card->mapTo(dashboard_page, QPoint(0, 0)),
+      resources_card->size());
+  CHECK(kPowerPageRect.contains(kPowerCardRect));
+  CHECK(kPowerCardRect.left() > kResourcesCardRect.left());
+  CHECK(kPowerCardRect.left() >= kResourcesCardRect.right());
+  CHECK(kPowerCardRect.top() == kResourcesCardRect.top());
+
+  // Present fixture values at full size, including the energy row.
+  CHECK(power_battery_value->isVisible());
+  CHECK(power_battery_state->isVisible());
+  CHECK(power_battery_metrics->isVisible());
+  CHECK(power_battery_energy->isVisible());
+  CHECK(power_dc_state->isVisible());
+  CHECK(power_dc_metrics->isVisible());
+  CHECK(power_battery_value->text() == QStringLiteral("82%"));
+  CHECK(power_battery_state->text() == QStringLiteral("Charging"));
+  CHECK(power_battery_metrics->text() ==
+        QStringLiteral("10.0 W · 15.80 V · 0.78 A"));
+  CHECK(power_battery_energy->text() == QStringLiteral("20.0 Wh · 3h 0m"));
+  CHECK(power_dc_state->text() == QStringLiteral("Online"));
+  CHECK(power_dc_metrics->text() ==
+        QStringLiteral("20.00 V · 3.25 A · 65.0 W"));
+
+  {
+    auto* power_timer =
+        dash->findChild<QTimer*>(QString(), Qt::FindDirectChildrenOnly);
+    CHECK(power_timer != nullptr);
+    // Missing battery only: honest "No battery detected", never 0%.
+    std::error_code power_ec;
+    std::filesystem::remove_all(kPowerSupplyRoot / "BAT0", power_ec);
+    CHECK(!power_ec);
+    QMetaObject::invokeMethod(power_timer, "timeout", Qt::DirectConnection);
+    QApplication::processEvents();
+    CHECK(power_battery_state->text() == QStringLiteral("No battery detected"));
+    CHECK(power_battery_value->text() == QStringLiteral("n/a"));
+    CHECK(power_battery_metrics->text() == QStringLiteral("n/a"));
+    CHECK(power_battery_energy->text() == QStringLiteral("n/a"));
+    CHECK(power_dc_state->text() == QStringLiteral("Online"));
+    CHECK(power_dc_metrics->text() ==
+          QStringLiteral("20.00 V · 3.25 A · 65.0 W"));
+
+    // Missing DC entry as well.
+    power_ec.clear();
+    std::filesystem::remove_all(kPowerSupplyRoot / "AC", power_ec);
+    CHECK(!power_ec);
+    QMetaObject::invokeMethod(power_timer, "timeout", Qt::DirectConnection);
+    QApplication::processEvents();
+    CHECK(power_dc_state->text() == QStringLiteral("No DC input detected"));
+    CHECK(power_dc_metrics->text() == QStringLiteral("n/a"));
+    CHECK(power_battery_state->text() == QStringLiteral("No battery detected"));
+
+    // Restore the fixture so later checks see the present state.
+    CHECK(WritePowerBatteryFixture(kPowerSupplyRoot));
+    CHECK(WritePowerAcFixture(kPowerSupplyRoot));
+    QMetaObject::invokeMethod(power_timer, "timeout", Qt::DirectConnection);
+    QApplication::processEvents();
+    CHECK(power_battery_value->text() == QStringLiteral("82%"));
+    CHECK(power_battery_state->text() == QStringLiteral("Charging"));
+    CHECK(power_battery_metrics->text() ==
+          QStringLiteral("10.0 W · 15.80 V · 0.78 A"));
+    CHECK(power_battery_energy->text() == QStringLiteral("20.0 Wh · 3h 0m"));
+    CHECK(power_dc_state->text() == QStringLiteral("Online"));
+    CHECK(power_dc_metrics->text() ==
+          QStringLiteral("20.00 V · 3.25 A · 65.0 W"));
+
+    // Host-like fixture: a Full battery without power_now/current_now shows
+    // only measured voltage and energy (no fabricated 0 W/0 A/time), while a
+    // Mains entry with only online=1 keeps unavailable metrics as n/a.
+    CHECK(WritePowerHostLikeFixture(kPowerSupplyRoot));
+    QMetaObject::invokeMethod(power_timer, "timeout", Qt::DirectConnection);
+    QApplication::processEvents();
+    dashboard_page->layout()->activate();
+    QApplication::processEvents();
+    CHECK(power_battery_value->text() == QStringLiteral("100%"));
+    CHECK(power_battery_state->text() == QStringLiteral("Full"));
+    CHECK(power_battery_metrics->text() == QStringLiteral("16.23 V"));
+    CHECK(power_battery_energy->text() == QStringLiteral("70.1 Wh"));
+    CHECK(power_dc_state->text() == QStringLiteral("Online"));
+    CHECK(power_dc_metrics->text() == QStringLiteral("n/a"));
+    const std::array<QLabel*, 8> kHostLikePowerLabels = {
+        battery_title,         dc_title,
+        power_battery_value,   power_battery_state,
+        power_battery_metrics, power_battery_energy,
+        power_dc_state,        power_dc_metrics,
+    };
+    const auto kCheckHostLikePowerLabels = [&]() {
+      const QRect kCardRect(power_card->mapTo(dashboard_page, QPoint(0, 0)),
+                            power_card->size());
+      for (QLabel* label : kHostLikePowerLabels) {
+        if (!label->isVisible()) {
+          return false;
+        }
+        if (!LabelFits(label)) {
+          return false;
+        }
+        const QRect kLabelRect(label->mapTo(dashboard_page, QPoint(0, 0)),
+                               label->size());
+        if (!kCardRect.contains(kLabelRect)) {
+          return false;
+        }
+      }
+      return true;
+    };
+    CHECK(kCheckHostLikePowerLabels());
+    dash->resize(900, 720);
+    QApplication::processEvents();
+    QApplication::processEvents();
+    dashboard_page->layout()->activate();
+    QApplication::processEvents();
+    CHECK(kCheckHostLikePowerLabels());
+    CHECK(power_battery_energy->isVisible());
+    dash->resize(1180, 864);
+    QApplication::processEvents();
+    QApplication::processEvents();
+    dashboard_page->layout()->activate();
+    QApplication::processEvents();
+    CHECK(power_battery_energy->isVisible());
+
+    // Restore the original explicit-power fixture so subsequent compact,
+    // full-size, layout, and formatter checks stay deterministic.
+    CHECK(RestorePowerFixtures(kPowerSupplyRoot));
+    QMetaObject::invokeMethod(power_timer, "timeout", Qt::DirectConnection);
+    QApplication::processEvents();
+    dashboard_page->layout()->activate();
+    QApplication::processEvents();
+    CHECK(power_battery_value->text() == QStringLiteral("82%"));
+    CHECK(power_battery_state->text() == QStringLiteral("Charging"));
+    CHECK(power_battery_metrics->text() ==
+          QStringLiteral("10.0 W · 15.80 V · 0.78 A"));
+    CHECK(power_battery_energy->isVisible());
+    CHECK(power_battery_energy->text() == QStringLiteral("20.0 Wh · 3h 0m"));
+    CHECK(power_dc_state->text() == QStringLiteral("Online"));
+    CHECK(power_dc_metrics->text() ==
+          QStringLiteral("20.00 V · 3.25 A · 65.0 W"));
+  }
+
   const auto kDashSubs =
       stack->widget(0)->findChildren<QLabel*>(QStringLiteral("cardSub"));
   CHECK(!kDashSubs.isEmpty());
   dash->resize(900, 720);
   QApplication::processEvents();
   QApplication::processEvents();
+  dashboard_page->layout()->activate();
+  QApplication::processEvents();
   for (QLabel* sub : kDashSubs) {
-    CHECK(!sub->isVisible());
+    CHECK(sub->isVisible());
   }
+  // Compact mode is dense but complete: Power labels remain visible.
+  CHECK(power_battery_section->isVisible());
+  CHECK(power_dc_section->isVisible());
+  CHECK(battery_title->isVisible());
+  CHECK(dc_title->isVisible());
+  CHECK(power_battery_value->isVisible());
+  CHECK(power_battery_state->isVisible());
+  CHECK(power_battery_metrics->isVisible());
+  CHECK(power_dc_state->isVisible());
+  CHECK(power_dc_metrics->isVisible());
+  CHECK(power_battery_energy->isVisible());
   // The CPU card's Detail button must survive compact mode.
   auto* cpu_open =
       dash->findChild<QPushButton*>(QStringLiteral("cpuDetailOpen"));
@@ -455,6 +795,10 @@ int main(int argc, char** argv) {
   CHECK(net_conn->text() == QStringLiteral("CONNECTED") ||
         net_conn->text() == QStringLiteral("DISCONNECTED") ||
         net_conn->text() == QStringLiteral("n/a"));
+  auto* net_speed = dash->findChild<QLabel*>(QStringLiteral("netSpeed"));
+  CHECK(net_speed != nullptr);
+  CHECK(ValidDisplayedNetSpeed(net_speed->text()));
+  const QString kOriginalSpeed = net_speed->text();
   auto* net_chart_parent =
       dash->findChild<QWidget*>(QStringLiteral("netChart"));
   CHECK(net_chart_parent != nullptr);
@@ -470,9 +814,11 @@ int main(int argc, char** argv) {
     QApplication::processEvents();
     CHECK(net_select->currentText() == QStringLiteral("lo"));
     CHECK(net_sub_label->text() == QStringLiteral("LO"));
+    CHECK(net_speed->text() == QStringLiteral("n/a"));
     net_select->setCurrentIndex(net_select->findText(kOriginalIface));
     QApplication::processEvents();
     CHECK(net_sub_label->text() == kOriginalIface.toUpper());
+    CHECK(net_speed->text() == kOriginalSpeed);
   }
   // Compact must never clip text: legends keep their full advance width and
   // the button keeps its sizeHint, or the label renders mid-word ("SYSTE").
@@ -486,6 +832,15 @@ int main(int argc, char** argv) {
   }
   fits = fits && cpu_open->width() >= cpu_open->sizeHint().width();
   fits = fits && net_open->width() >= net_open->sizeHint().width();
+  const std::array<QLabel*, 7> kPowerLabels = {
+      battery_title,         dc_title,
+      power_battery_value,   power_battery_state,
+      power_battery_metrics, power_dc_state,
+      power_dc_metrics,
+  };
+  for (QLabel* label : kPowerLabels) {
+    fits = fits && LabelFits(label);
+  }
   // Heatmaps paint every column out to the right edge (axis "now"), not just
   // up to sizeHint; an unpainted edge leaves the card background showing.
   for (QWidget* widget : dash->findChildren<QWidget*>()) {
@@ -540,6 +895,11 @@ int main(int argc, char** argv) {
   accessor_chart.SetSeries({1.0, 2.5});
   accessor_chart.SetBadgeSuffix(QStringLiteral(" MB/s"));
   CHECK(accessor_chart.BadgeText() == QStringLiteral("2.5 MB/s"));
+  accessor_chart.SetSeries({0.002});
+  CHECK(accessor_chart.BadgeText() == QStringLiteral("0.002 MB/s"));
+  CHECK(tauriel::FormatChartNumber(0.0) == QStringLiteral("0.0"));
+  CHECK(tauriel::FormatChartNumber(0.04) == QStringLiteral("0.04"));
+  CHECK(tauriel::FormatChartNumber(2.5) == QStringLiteral("2.5"));
   tauriel::HeatmapGrid heat;
   CHECK(heat.sizeHint() == QSize(200, 14));
   heat.SetCellSize(10, 2);
@@ -549,6 +909,33 @@ int main(int argc, char** argv) {
   CHECK(donut.minimumSizeHint() == QSize(120, 120));
   donut.SetMinSide(80);
   CHECK(donut.minimumSizeHint() == QSize(80, 80));
+
+  // Power display formatters and sysfs parsers (deterministic helpers).
+  CHECK(tauriel::PowerMonitor::FormatWatts(12.345) == "12.3 W");
+  CHECK(tauriel::PowerMonitor::FormatWatts(-1.0) == "n/a");
+  CHECK(tauriel::PowerMonitor::FormatVolts(15.8) == "15.80 V");
+  CHECK(tauriel::PowerMonitor::FormatAmps(0.78) == "0.78 A");
+  CHECK(tauriel::PowerMonitor::FormatWattHours(45.2) == "45.2 Wh");
+  CHECK(tauriel::PowerMonitor::FormatRemainingHours(1.5) == "1h 30m");
+  CHECK(tauriel::PowerMonitor::FormatRemainingHours(0.5) == "30m");
+  CHECK(tauriel::PowerMonitor::FormatRemainingHours(-1.0) == "n/a");
+  CHECK(tauriel::PowerMonitor::ParseCapacity("82\n") == 82);
+  CHECK(tauriel::PowerMonitor::ParseCapacity("82") == 82);
+  CHECK(tauriel::PowerMonitor::ParseCapacity("") == -1);
+  CHECK(tauriel::PowerMonitor::ParseCapacity("garbage") == -1);
+  CHECK(tauriel::PowerMonitor::ParseStatus("Charging\n") ==
+        tauriel::PowerStatus::kCharging);
+  CHECK(tauriel::PowerMonitor::ParseStatus("Discharging") ==
+        tauriel::PowerStatus::kDischarging);
+  CHECK(tauriel::PowerMonitor::ParseStatus("Full") ==
+        tauriel::PowerStatus::kFull);
+  CHECK(tauriel::PowerMonitor::ParseStatus("Not charging") ==
+        tauriel::PowerStatus::kNotCharging);
+  CHECK(tauriel::PowerMonitor::ParseStatus("Unknown") ==
+        tauriel::PowerStatus::kUnknown);
+  CHECK(tauriel::PowerMonitor::ParseStatus("") ==
+        tauriel::PowerStatus::kUnknown);
+
   if (argc > 4) {
     dash->grab().save(QString::fromLocal8Bit(argv[4]));
   }
@@ -584,6 +971,86 @@ int main(int argc, char** argv) {
   CHECK(dash->grab().toImage().pixelColor(2, 2) == kRootBg);
   for (QLabel* sub : kDashSubs) {
     CHECK(sub->isVisible());
+  }
+  CHECK(net_speed->isVisible());
+  CHECK(ValidDisplayedNetSpeed(net_speed->text()));
+  CHECK(power_battery_energy->isVisible());
+  CHECK(power_battery_energy->text() == QStringLiteral("20.0 Wh · 3h 0m"));
+  const QRect kFullPowerPageRect(QPoint(0, 0), dashboard_page->size());
+  const QRect kFullPowerCardRect(
+      power_card->mapTo(dashboard_page, QPoint(0, 0)), power_card->size());
+  CHECK(kFullPowerPageRect.contains(kFullPowerCardRect));
+
+  QWidget* gpu_card = nullptr;
+  for (QWidget* card : dash->findChildren<QWidget*>(QStringLiteral("card"))) {
+    auto* title = card->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    if (title != nullptr && title->text() == QStringLiteral("GPU")) {
+      gpu_card = card;
+      break;
+    }
+  }
+  CHECK(gpu_card != nullptr);
+  auto* gpu_sub = gpu_card->findChild<QLabel*>(QStringLiteral("cardSub"));
+  CHECK(gpu_sub != nullptr);
+  CHECK(gpu_sub->isVisible());
+  // The Power fixture checks above forced extra dashboard refreshes, so
+  // refresh once more and sample immediately to keep the GPU comparison
+  // against the same tick instead of an older UI value.
+  auto* gpu_timer =
+      dash->findChild<QTimer*>(QString(), Qt::FindDirectChildrenOnly);
+  CHECK(gpu_timer != nullptr);
+  QMetaObject::invokeMethod(gpu_timer, "timeout", Qt::DirectConnection);
+  QApplication::processEvents();
+  const tauriel::GpuInfo kGpu = tauriel::GpuMonitor::GetGpuInfo();
+  QString expected_gpu_name = kGpu.model.empty()
+                                  ? QString::fromStdString(kGpu.driver)
+                                  : QString::fromStdString(kGpu.model);
+  expected_gpu_name = expected_gpu_name.isEmpty() ? QStringLiteral("n/a")
+                                                  : expected_gpu_name.toUpper();
+  if (expected_gpu_name.size() > 48) {
+    expected_gpu_name = expected_gpu_name.left(47) + QStringLiteral("…");
+  }
+  CHECK(gpu_sub->text() == expected_gpu_name);
+  CHECK(gpu_sub->width() >=
+        gpu_sub->fontMetrics().horizontalAdvance(gpu_sub->text()));
+  const QRect kDashRect(QPoint(0, 0), dashboard_page->size());
+  const QRect kGpuCardRect(gpu_card->mapTo(dashboard_page, QPoint(0, 0)),
+                           gpu_card->size());
+  CHECK(kDashRect.contains(kGpuCardRect));
+
+  const std::array<const char*, 6> kGpuLegendNames = {"UTIL", "VRAM",  "GTT",
+                                                      "TEMP", "CLOCK", "POWER"};
+  const auto kGpuNames =
+      gpu_card->findChildren<QLabel*>(QStringLiteral("legend"));
+  const auto kGpuValues =
+      gpu_card->findChildren<QLabel*>(QStringLiteral("legendValue"));
+  CHECK(kGpuNames.size() == static_cast<qsizetype>(kGpuLegendNames.size()));
+  CHECK(kGpuValues.size() == static_cast<qsizetype>(kGpuLegendNames.size()));
+  const std::array<QString, 6> kExpectedGpuValues = {
+      kGpu.util_percent < 0
+          ? QStringLiteral("n/a")
+          : QStringLiteral("%1%").arg(kGpu.util_percent, 0, 'f', 0),
+      kGpu.vram_percent < 0
+          ? QStringLiteral("n/a")
+          : QStringLiteral("%1%").arg(kGpu.vram_percent, 0, 'f', 0),
+      kGpu.gtt_percent < 0
+          ? QStringLiteral("n/a")
+          : QStringLiteral("%1%").arg(kGpu.gtt_percent, 0, 'f', 0),
+      kGpu.temp_c < 0 ? QStringLiteral("n/a")
+                      : QStringLiteral("%1°C").arg(kGpu.temp_c, 0, 'f', 0),
+      kGpu.clock_mhz < 0
+          ? QStringLiteral("n/a")
+          : QStringLiteral("%1 MHz").arg(kGpu.clock_mhz, 0, 'f', 0),
+      kGpu.power_w >= 0.0
+          ? QString::fromStdString(
+                tauriel::PowerMonitor::FormatWatts(kGpu.power_w))
+          : QStringLiteral("n/a"),
+  };
+  for (std::size_t i = 0; i < kGpuLegendNames.size(); ++i) {
+    const auto kIndex = static_cast<qsizetype>(i);
+    CHECK(kGpuNames.at(kIndex)->text() ==
+          QString::fromLatin1(kGpuLegendNames[i]));
+    CHECK(kGpuValues.at(kIndex)->text() == kExpectedGpuValues[i]);
   }
 
   if (argc > 1) {
@@ -623,11 +1090,11 @@ int main(int argc, char** argv) {
   CHECK(nav_apps != nullptr);
   CHECK(nav_cleaner != nullptr);
   CHECK(dash->height() == 864);  // ctor default
-  // Settled value is 1030 (fresh or after a round trip; the old 870/693
-  // readings were mid-transition cache). Guards bloat vs the pre-split
-  // 1502; the message page covers anything below the 900x720 floor.
-  CHECK(dash->minimumSizeHint().height() <=
-        1100);                // measured 1030; was 1502 pre-split
+  // A full Refresh settles the layout's true minimum height to 1127 (the
+  // older 947/1030 reads were mid-transition cache; the pre-power baseline
+  // also settles to 1127 after a refresh). Still guards bloat vs the
+  // pre-split 1502; the message page covers below the 900x720 floor.
+  CHECK(dash->minimumSizeHint().height() <= 1200);
   CHECK(!proc->isVisible());  // apps page starts hidden
   CHECK(nav_dash->objectName() == QStringLiteral("navOn"));
   CHECK(nav_apps->objectName() == QStringLiteral("navOff"));
@@ -1011,6 +1478,28 @@ int main(int argc, char** argv) {
       net_dialog->findChild<QTableWidget*>(QStringLiteral("netDetailTable"));
   CHECK(net_table != nullptr);
   CHECK(net_table->rowCount() == 11);  // spec row list, all present
+  bool has_speed_value = false;
+  bool has_duplex_value = false;
+  for (int r = 0; r < net_table->rowCount(); ++r) {
+    QTableWidgetItem* field_cell = net_table->item(r, 0);
+    QTableWidgetItem* value_cell = net_table->item(r, 1);
+    if (field_cell == nullptr || value_cell == nullptr) {
+      continue;
+    }
+    if (field_cell->text() == QStringLiteral("SPEED")) {
+      has_speed_value = true;
+      CHECK(value_cell->text() == QStringLiteral("(not available)") ||
+            ValidNetSpeedText(value_cell->text()));
+    }
+    if (field_cell->text() == QStringLiteral("DUPLEX")) {
+      has_duplex_value = true;
+      CHECK(value_cell->text() == QStringLiteral("(not available)") ||
+            value_cell->text() == QStringLiteral("full") ||
+            value_cell->text() == QStringLiteral("half"));
+    }
+  }
+  CHECK(has_speed_value);
+  CHECK(has_duplex_value);
   // System Info is a six-tile bento grid; values stay inside their tiles.
   const auto kBentoTiles =
       dash->findChildren<QWidget*>(QStringLiteral("sysBentoTile"));
@@ -1100,10 +1589,30 @@ int main(int argc, char** argv) {
   CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::CleanerPage",
                               "+%1 more warnings") ==
         QStringLiteral("+%1 avertissements supplémentaires"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::DashboardPage",
+                              "Power") == QStringLiteral("Daya"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::DashboardPage",
+                              "No battery detected") ==
+        QStringLiteral("Tidak ada baterai terdeteksi"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::DashboardPage",
+                              "No DC input detected") ==
+        QStringLiteral("Aucune entrée CC détectée"));
+  for (const char* source :
+       {"Battery", "DC IN", "Online", "Offline", "Charging", "Discharging",
+        "Full", "Not charging", "Unknown"}) {
+    for (const char* lang : {"id", "ar", "fr", "nl", "es"}) {
+      CHECK(!tauriel::i18n::Lookup(QString::fromLatin1(lang),
+                                   "tauriel::DashboardPage", source)
+                 .isEmpty());
+    }
+  }
   CHECK(tauriel::i18n::Lookup(QStringLiteral("zz"), "tauriel::AppsPage",
                               "ARCHITECTURE")
             .isNull());
   CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::AppsPage",
+                              "NO SUCH STRING")
+            .isNull());
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::DashboardPage",
                               "NO SUCH STRING")
             .isNull());
   CHECK(tauriel::ApplyLanguage(QStringLiteral("fr")));
@@ -1114,43 +1623,90 @@ int main(int argc, char** argv) {
   CHECK(tauriel::ApplyLanguage(QStringLiteral("en")));
   CHECK(QGuiApplication::layoutDirection() == Qt::LeftToRight);
 
-  // Uninstall flow behind PATH stubs: no real package manager, no polkit.
+  // Uninstall/update flow behind PATH stubs and an Arch os-release fixture:
+  // no real package manager, no polkit, and host-distro independent.
   const char* env_path = std::getenv("PATH");
   const std::string kOldPath = env_path != nullptr ? env_path : "";
+  const char* env_os_release = std::getenv("TAURIEL_OS_RELEASE_PATH");
+  const bool kHadOsRelease = env_os_release != nullptr;
+  const std::string kOldOsRelease =
+      kHadOsRelease ? env_os_release : std::string{};
+  const std::filesystem::path kOsRelease = kRoot / "os-release";
+  {
+    QFile out(QString::fromStdString(kOsRelease.string()));
+    CHECK(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    const std::string kBody =
+        "ID=arch\nID_LIKE=arch\nPRETTY_NAME=\"Arch Linux\"\n";
+    CHECK(out.write(kBody.c_str(), static_cast<qint64>(kBody.size())) > 0);
+    out.close();
+  }
+  CHECK(setenv("TAURIEL_OS_RELEASE_PATH", kOsRelease.c_str(), 1) == 0);
   const std::filesystem::path kStubBin = kRoot / "stub-bin";
   std::filesystem::create_directories(kStubBin, ec);
   CHECK(!ec);
+  auto write_stub = [&kStubBin](const std::string& name,
+                                const std::string& body) {
+    QFile out(QString::fromStdString((kStubBin / name).string()));
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      return false;
+    }
+    if (out.write(body.c_str(), static_cast<qint64>(body.size())) <= 0) {
+      return false;
+    }
+    out.close();
+    std::error_code perm_ec;
+    std::filesystem::permissions(
+        kStubBin / name,
+        std::filesystem::perms::owner_exec | std::filesystem::perms::owner_read,
+        std::filesystem::perm_options::add, perm_ec);
+    return !perm_ec;
+  };
   const std::string kOkStub = "#!/bin/sh\nexit 0\n";
   const std::string kPacmanStub = R"(#!/bin/sh
 case "$1" in
-  -Qu)
-    printf 'alpha 1.0-1 -> 1.1-1\nbeta 2.0-1 -> 2.1-1\n'
+  -Sy)
+    /bin/sleep 0.4
+    printf 'updated %s\n' "$*"
     exit 0
     ;;
-  -S)
-    sleep 0.4
-    printf 'updated %s\n' "$*"
+  -Qu)
+    printf 'cached 0.9-1 -> 1.0-1\n'
     exit 0
     ;;
 esac
 exit 0
 )";
+  const std::filesystem::path kCheckupdatesCount = kRoot / "checkupdates-count";
+  const std::string kCheckupdatesStub =
+      "#!/bin/sh\n"
+      "count_file='" +
+      kCheckupdatesCount.string() +
+      "'\n"
+      "n=0\n"
+      "if [ -r \"$count_file\" ]; then\n"
+      "  read -r n < \"$count_file\"\n"
+      "fi\n"
+      "n=$((n + 1))\n"
+      "printf '%s\\n' \"$n\" > \"$count_file\"\n"
+      "if [ \"$n\" -eq 1 ]; then\n"
+      "  printf 'alpha 1.0-1 -> 1.1-1\\nbeta 2.0-1 -> 2.1-1\\n'\n"
+      "  exit 0\n"
+      "fi\n"
+      "printf 'gamma 3.0-1 -> 3.1-1\\n'\n"
+      "exit 0\n";
   const std::vector<std::pair<std::string, std::string>> kStubs = {
-      {"pacman", kPacmanStub}, {"apt-get", kOkStub},
-      {"rpm", kOkStub},        {"dpkg", kOkStub},
-      {"dpkg-query", kOkStub}, {"pkexec", "#!/bin/sh\nexec \"$@\"\n"},
+      {"pacman", kPacmanStub},
+      {"checkupdates", kCheckupdatesStub},
+      {"apt-get", kOkStub},
+      {"rpm", kOkStub},
+      {"dpkg", kOkStub},
+      {"dpkg-query", kOkStub},
+      {"pkexec", "#!/bin/sh\nexec \"$@\"\n"},
   };
   for (const auto& [kName, kBody] : kStubs) {
-    QFile out(QString::fromStdString((kStubBin / kName).string()));
-    CHECK(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    CHECK(out.write(kBody.c_str(), static_cast<qint64>(kBody.size())) > 0);
-    out.close();
-    std::filesystem::permissions(
-        kStubBin / kName,
-        std::filesystem::perms::owner_exec | std::filesystem::perms::owner_read,
-        std::filesystem::perm_options::add);
+    CHECK(write_stub(kName, kBody));
   }
-  CHECK(setenv("PATH", (kStubBin.string() + ":" + kOldPath).c_str(), 1) == 0);
+  CHECK(setenv("PATH", kStubBin.c_str(), 1) == 0);
 
   nav_apps->click();
   QCoreApplication::processEvents();
@@ -1209,8 +1765,9 @@ exit 0
   CHECK(pkg->rowCount() == 0);  // cache invalidated, stub query is empty
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 
-  // Update flow behind PATH stubs: check, pick a subset, run async, hide,
-  // reopen for live progress, and re-check when done.
+  // Update flow behind PATH stubs: fresh checkupdates metadata, per-package
+  // pacman upgrade of only the selected rows, async progress, and a fresh
+  // re-check when done.
   auto* update_btn =
       dash->findChild<QPushButton*>(QStringLiteral("updateAvailable"));
   CHECK(update_btn != nullptr);
@@ -1223,6 +1780,11 @@ exit 0
     return dlg != nullptr && dlg->isVisible() && table != nullptr &&
            table->rowCount() == 2;
   }));
+  {
+    QFile count(QString::fromStdString(kCheckupdatesCount.string()));
+    CHECK(count.open(QIODevice::ReadOnly));
+    CHECK(count.readAll().trimmed() == "1");
+  }
   auto* update_dialog =
       dash->findChild<QDialog*>(QStringLiteral("updateDialog"));
   CHECK(update_dialog != nullptr);
@@ -1241,23 +1803,30 @@ exit 0
   auto* update_status =
       dash->findChild<QLabel*>(QStringLiteral("updateStatus"));
   CHECK(update_status != nullptr);
-  CHECK(!update_status->text().isEmpty());
+  CHECK(update_status->text() == QStringLiteral("2 updates available"));
   auto* update_progress =
       dash->findChild<QProgressBar*>(QStringLiteral("updateProgress"));
   CHECK(update_progress != nullptr);
   CHECK(!update_progress->isVisible());
-  update_table->item(1, 0)->setCheckState(Qt::Unchecked);
-  QCoreApplication::processEvents();
   auto* update_select_all =
       dash->findChild<QCheckBox*>(QStringLiteral("updateSelectAll"));
   CHECK(update_select_all != nullptr);
+  CHECK(update_select_all->isChecked());
+  CHECK(update_select_all->isEnabled());
+  // Pacman now upgrades only the checked packages.
+  update_table->item(1, 0)->setCheckState(Qt::Unchecked);
+  QCoreApplication::processEvents();
+  CHECK(update_table->item(1, 0)->checkState() == Qt::Unchecked);
   CHECK(!update_select_all->isChecked());
+  CHECK(update_select_all->isEnabled());
   auto* update_selected =
       dash->findChild<QPushButton*>(QStringLiteral("updateSelected"));
   CHECK(update_selected != nullptr);
+  CHECK(update_selected->text() == QStringLiteral("UPDATE SELECTED"));
   update_selected->click();
   CHECK(update_progress->isVisible());
   CHECK(update_btn->text() == QStringLiteral("UPDATING…"));
+  CHECK(update_status->text() == QStringLiteral("Updating 1 packages…"));
   auto* update_hide =
       dash->findChild<QPushButton*>(QStringLiteral("updateHide"));
   CHECK(update_hide != nullptr);
@@ -1269,16 +1838,27 @@ exit 0
   auto* update_log =
       dash->findChild<QPlainTextEdit*>(QStringLiteral("updateLog"));
   CHECK(update_log != nullptr);
+  CHECK(update_log->toPlainText().contains(
+      QStringLiteral("pacman -Sy --noconfirm alpha")));
+  CHECK(!update_log->toPlainText().contains(
+      QStringLiteral("pacman -Sy --noconfirm alpha beta")));
   CHECK(WaitFor([&] {
     return update_log->toPlainText().contains(
-        QStringLiteral("updated -S --noconfirm alpha"));
+        QStringLiteral("updated -Sy --noconfirm alpha"));
   }));
-  CHECK(!update_log->toPlainText().contains(
-      QStringLiteral("updated -S --noconfirm alpha beta")));
   CHECK(WaitFor([&] {
-    return update_btn->text() == QStringLiteral("2 UPDATES AVAILABLE") &&
+    return update_btn->text() == QStringLiteral("1 UPDATES AVAILABLE") &&
            !update_progress->isVisible();
   }));
+  {
+    QFile count(QString::fromStdString(kCheckupdatesCount.string()));
+    CHECK(count.open(QIODevice::ReadOnly));
+    CHECK(count.readAll().trimmed() == "2");
+  }
+  CHECK(update_table->rowCount() == 1);
+  CHECK(update_table->item(0, 1)->text() == QStringLiteral("gamma"));
+  CHECK(update_table->item(0, 2)->text() == QStringLiteral("3.0-1"));
+  CHECK(update_table->item(0, 3)->text() == QStringLiteral("3.1-1"));
   auto* update_min =
       dash->findChild<QPushButton*>(QStringLiteral("updateMinimize"));
   CHECK(update_min != nullptr);
@@ -1286,10 +1866,229 @@ exit 0
   CHECK(update_dialog->isMinimized() || !update_dialog->isVisible());
   update_btn->click();
   CHECK(update_dialog->isVisible());
-  CHECK(update_btn->text() == QStringLiteral("2 UPDATES AVAILABLE"));
+  CHECK(update_btn->text() == QStringLiteral("1 UPDATES AVAILABLE"));
   update_hide->click();
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+  // A failed upgrade must surface diagnostics, clear stale rows, and let a
+  // fresh check recover instead of staying stuck in the failed state.
+  CHECK(write_stub("pacman",
+                   "#!/bin/sh\n"
+                   "/bin/sleep 0.2\n"
+                   "printf 'error: failed to commit transaction\\n' >&2\n"
+                   "exit 1\n"));
+  update_btn->click();
+  CHECK(update_dialog->isVisible());
+  CHECK(update_selected->text() == QStringLiteral("UPDATE SELECTED"));
+  update_selected->click();
+  CHECK(WaitFor(
+      [&] { return update_btn->text() == QStringLiteral("UPDATE FAILED"); }));
+  CHECK(update_status->text() ==
+        QStringLiteral("Update failed: error: failed to commit transaction"));
+  CHECK(update_table->rowCount() == 0);
+  CHECK(update_log->toPlainText().contains(
+      QStringLiteral("error: failed to commit transaction")));
+  CHECK(write_stub("pacman", kPacmanStub));
+  update_btn->click();
+  CHECK(WaitFor([&] {
+    return update_btn->text() == QStringLiteral("1 UPDATES AVAILABLE");
+  }));
+  CHECK(update_table->rowCount() == 1);
+  CHECK(update_table->item(0, 1)->text() == QStringLiteral("gamma"));
+  update_hide->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+  // checkupdates exit 1 falls back to the local pacman sync DB.
+  const std::filesystem::path kPacmanCalls = kRoot / "pacman-calls";
+  const std::string kQuStub =
+      "#!/bin/sh\n"
+      "printf '%s\\n' \"$*\" >> '" +
+      kPacmanCalls.string() +
+      "'\n"
+      "case \"$1\" in\n"
+      "  -Qu) printf 'delta 4.0-1 -> 4.1-1\\n'; exit 0 ;;\n"
+      "esac\n"
+      "exit 0\n";
+  CHECK(write_stub("checkupdates",
+                   "#!/bin/sh\n"
+                   "printf '==> ERROR: Cannot fetch updates\\n' >&2\n"
+                   "exit 1\n"));
+  CHECK(write_stub("pacman", kQuStub));
+  {
+    tauriel::AppsPage fallback_page;
+    fallback_page.show();
+    QCoreApplication::processEvents();
+    auto* fallback_btn = fallback_page.findChild<QPushButton*>(
+        QStringLiteral("updateAvailable"));
+    CHECK(fallback_btn != nullptr);
+    fallback_btn->click();
+    CHECK(WaitFor([&] {
+      return fallback_btn->text() == QStringLiteral("1 UPDATES AVAILABLE");
+    }));
+    auto* fallback_table =
+        fallback_page.findChild<QTableWidget*>(QStringLiteral("updateTable"));
+    CHECK(fallback_table != nullptr);
+    CHECK(fallback_table->rowCount() == 1);
+    CHECK(fallback_table->item(0, 1)->text() == QStringLiteral("delta"));
+    auto* fallback_status =
+        fallback_page.findChild<QLabel*>(QStringLiteral("updateStatus"));
+    CHECK(fallback_status != nullptr);
+    CHECK(fallback_status->text() == QStringLiteral("1 updates available"));
+    auto* fallback_log =
+        fallback_page.findChild<QPlainTextEdit*>(QStringLiteral("updateLog"));
+    CHECK(fallback_log != nullptr);
+    CHECK(fallback_log->toPlainText().contains(
+        QStringLiteral("Cannot fetch updates")));
+    QFile calls(QString::fromStdString(kPacmanCalls.string()));
+    CHECK(calls.open(QIODevice::ReadOnly));
+    CHECK(calls.readAll().contains("-Qu"));
+  }
+
+  // checkupdates exit 1 with a failing fallback surfaces diagnostics rather
+  // than a false up-to-date.
+  CHECK(write_stub("checkupdates",
+                   "#!/bin/sh\n"
+                   "printf '==> ERROR: Cannot fetch updates\\n' >&2\n"
+                   "exit 1\n"));
+  CHECK(write_stub("pacman",
+                   "#!/bin/sh\n"
+                   "if [ \"$1\" = \"-Qu\" ]; then\n"
+                   "  printf 'error: database locked\\n' >&2\n"
+                   "  exit 2\n"
+                   "fi\n"
+                   "exit 0\n"));
+  {
+    tauriel::AppsPage error_page;
+    error_page.show();
+    QCoreApplication::processEvents();
+    auto* error_btn =
+        error_page.findChild<QPushButton*>(QStringLiteral("updateAvailable"));
+    CHECK(error_btn != nullptr);
+    error_btn->click();
+    CHECK(WaitFor([&] {
+      return error_btn->text() == QStringLiteral("UPDATE CHECK FAILED");
+    }));
+    auto* error_status =
+        error_page.findChild<QLabel*>(QStringLiteral("updateStatus"));
+    CHECK(error_status != nullptr);
+    CHECK(error_status->text().contains(QStringLiteral("Update check failed")));
+    CHECK(error_status->text().contains(QStringLiteral("database locked")));
+    auto* error_table =
+        error_page.findChild<QTableWidget*>(QStringLiteral("updateTable"));
+    CHECK(error_table != nullptr);
+    CHECK(error_table->rowCount() == 0);
+    auto* error_log =
+        error_page.findChild<QPlainTextEdit*>(QStringLiteral("updateLog"));
+    CHECK(error_log != nullptr);
+    CHECK(error_log->toPlainText().contains(
+        QStringLiteral("Cannot fetch updates")));
+    CHECK(error_log->toPlainText().contains(QStringLiteral("database locked")));
+  }
+
+  // A successful check exit with no parseable rows is also a failure.
+  CHECK(write_stub("checkupdates",
+                   "#!/bin/sh\n"
+                   "printf 'unexpected output without package rows\\n'\n"
+                   "exit 0\n"));
+  {
+    tauriel::AppsPage bad_output_page;
+    bad_output_page.show();
+    QCoreApplication::processEvents();
+    auto* bad_output_btn = bad_output_page.findChild<QPushButton*>(
+        QStringLiteral("updateAvailable"));
+    CHECK(bad_output_btn != nullptr);
+    bad_output_btn->click();
+    CHECK(WaitFor([&] {
+      return bad_output_btn->text() == QStringLiteral("UPDATE CHECK FAILED");
+    }));
+    auto* bad_output_status =
+        bad_output_page.findChild<QLabel*>(QStringLiteral("updateStatus"));
+    CHECK(bad_output_status != nullptr);
+    CHECK(bad_output_status->text().contains(
+        QStringLiteral("Update check failed")));
+    CHECK(bad_output_status->text().contains(
+        QStringLiteral("unexpected output")));
+    auto* bad_output_table =
+        bad_output_page.findChild<QTableWidget*>(QStringLiteral("updateTable"));
+    CHECK(bad_output_table != nullptr);
+    CHECK(bad_output_table->rowCount() == 0);
+  }
+
+  // checkupdates exit 2 is a genuine up-to-date result.
+  CHECK(write_stub("checkupdates", "#!/bin/sh\nexit 2\n"));
+  {
+    tauriel::AppsPage up_to_date_page;
+    up_to_date_page.show();
+    QCoreApplication::processEvents();
+    auto* up_to_date_btn = up_to_date_page.findChild<QPushButton*>(
+        QStringLiteral("updateAvailable"));
+    CHECK(up_to_date_btn != nullptr);
+    up_to_date_btn->click();
+    CHECK(WaitFor([&] {
+      return up_to_date_btn->text() == QStringLiteral("UP TO DATE");
+    }));
+    auto* up_to_date_status =
+        up_to_date_page.findChild<QLabel*>(QStringLiteral("updateStatus"));
+    CHECK(up_to_date_status != nullptr);
+    CHECK(up_to_date_status->text() == QStringLiteral("System is up to date"));
+  }
+
+  // A missing checkupdates binary also falls back to pacman -Qu.
+  CHECK(write_stub("pacman",
+                   "#!/bin/sh\n"
+                   "case \"$1\" in\n"
+                   "  -Qu) printf 'epsilon 5.0-1 -> 5.1-1\\n'; exit 0 ;;\n"
+                   "esac\n"
+                   "exit 0\n"));
+  std::filesystem::remove(kStubBin / "checkupdates", ec);
+  CHECK(!ec);
+  {
+    tauriel::AppsPage missing_binary_page;
+    missing_binary_page.show();
+    QCoreApplication::processEvents();
+    auto* missing_binary_btn = missing_binary_page.findChild<QPushButton*>(
+        QStringLiteral("updateAvailable"));
+    CHECK(missing_binary_btn != nullptr);
+    missing_binary_btn->click();
+    CHECK(WaitFor([&] {
+      return missing_binary_btn->text() ==
+             QStringLiteral("1 UPDATES AVAILABLE");
+    }));
+    auto* missing_binary_table = missing_binary_page.findChild<QTableWidget*>(
+        QStringLiteral("updateTable"));
+    CHECK(missing_binary_table != nullptr);
+    CHECK(missing_binary_table->rowCount() == 1);
+    CHECK(missing_binary_table->item(0, 1)->text() ==
+          QStringLiteral("epsilon"));
+  }
+
+  // Missing both checkupdates and pacman is a visible failed check.
+  std::filesystem::remove(kStubBin / "pacman", ec);
+  CHECK(!ec);
+  {
+    tauriel::AppsPage no_pm_page;
+    no_pm_page.show();
+    QCoreApplication::processEvents();
+    auto* no_pm_btn =
+        no_pm_page.findChild<QPushButton*>(QStringLiteral("updateAvailable"));
+    CHECK(no_pm_btn != nullptr);
+    no_pm_btn->click();
+    CHECK(WaitFor([&] {
+      return no_pm_btn->text() == QStringLiteral("UPDATE CHECK FAILED");
+    }));
+    auto* no_pm_status =
+        no_pm_page.findChild<QLabel*>(QStringLiteral("updateStatus"));
+    CHECK(no_pm_status != nullptr);
+    CHECK(no_pm_status->text().contains(QStringLiteral("Update check failed")));
+    CHECK(no_pm_status->text().contains(QStringLiteral("pacman -Qu")));
+  }
+
   CHECK(setenv("PATH", kOldPath.c_str(), 1) == 0);
+  if (kHadOsRelease) {
+    CHECK(setenv("TAURIEL_OS_RELEASE_PATH", kOldOsRelease.c_str(), 1) == 0);
+  } else {
+    CHECK(unsetenv("TAURIEL_OS_RELEASE_PATH") == 0);
+  }
 
   // Storage section: nav entry between Apps and Settings, first section
   // = all mounted filesystems (kernel mount table, distro-agnostic).

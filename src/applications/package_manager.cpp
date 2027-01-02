@@ -122,26 +122,86 @@ std::string_view PackageManager::GetUpdateTool() {
   return SelectUpdateTool(kDistro.id, kDistro.id_like);
 }
 
-PackageCommand PackageManager::UpdateCheckCommand(std::string_view tool) {
+PackageCommand PackageManager::UpdateCheckCommand(std::string_view tool,
+                                                  std::string_view cache_dir) {
+  if (tool == "pacman") {
+    // pacman -Qu only sees the local sync DB, which can be stale until
+    // pacman -Sy. checkupdates refreshes a temporary DB without root.
+    return {.program = "checkupdates", .args = {"--nocolor"}};
+  }
+  if (tool == "apt") {
+    std::vector<std::string> args;
+    if (!cache_dir.empty()) {
+      const std::string kCache{cache_dir};
+      args.emplace_back("-o");
+      args.emplace_back("Dir::State::lists=" + kCache + "/lists/");
+      args.emplace_back("-o");
+      args.emplace_back("Dir::Cache=" + kCache + "/cache/");
+    }
+    args.insert(args.end(), {"list", "--upgradable"});
+    return {.program = "apt", .args = std::move(args)};
+  }
+  if (tool == "dnf") {
+    return {.program = "dnf", .args = {"-q", "--refresh", "check-update"}};
+  }
+  if (tool == "zypper") {
+    std::vector<std::string> args = {"--non-interactive"};
+    if (!cache_dir.empty()) {
+      args.emplace_back("--cache-dir");
+      args.emplace_back(cache_dir);
+    } else {
+      args.emplace_back("--no-refresh");
+    }
+    args.emplace_back("list-updates");
+    return {.program = "zypper", .args = std::move(args)};
+  }
+  if (tool == "apk") {
+    std::vector<std::string> args;
+    if (!cache_dir.empty()) {
+      args.emplace_back("--cache-dir");
+      args.emplace_back(cache_dir);
+    }
+    args.insert(args.end(), {"version", "-l", "<"});
+    return {.program = "apk", .args = std::move(args)};
+  }
+  return {};
+}
+
+PackageCommand PackageManager::UpdateRefreshCommand(
+    std::string_view tool, std::string_view cache_dir) {
+  if (tool != "apt") {
+    return {};
+  }
+  std::vector<std::string> args;
+  if (!cache_dir.empty()) {
+    const std::string kCache{cache_dir};
+    args.emplace_back("-o");
+    args.emplace_back("Dir::State::lists=" + kCache + "/lists/");
+    args.emplace_back("-o");
+    args.emplace_back("Dir::Cache=" + kCache + "/cache/");
+  }
+  args.emplace_back("update");
+  return {.program = "apt-get", .args = std::move(args)};
+}
+
+PackageCommand PackageManager::UpdateCheckFallbackCommand(
+    std::string_view tool) {
   if (tool == "pacman") {
     return {.program = "pacman", .args = {"-Qu"}};
   }
-  if (tool == "apt") {
-    return {.program = "apt", .args = {"list", "--upgradable"}};
-  }
-  if (tool == "dnf") {
-    return {.program = "dnf", .args = {"-q", "check-update"}};
-  }
-  if (tool == "zypper") {
-    return {
-        .program = "zypper",
-        .args = {"--non-interactive", "--no-refresh", "list-updates"},
-    };
-  }
-  if (tool == "apk") {
-    return {.program = "apk", .args = {"version", "-l", "<"}};
-  }
   return {};
+}
+
+bool PackageManager::ShouldFallbackUpdateCheck(std::string_view tool,
+                                               int exit_code, bool normal_exit,
+                                               bool failed_to_start) {
+  if (tool != "pacman") {
+    return false;
+  }
+  if (failed_to_start) {
+    return true;
+  }
+  return normal_exit && exit_code == 1;
 }
 
 namespace {
@@ -225,24 +285,27 @@ bool ParseZypperUpdate(const std::string& line, PackageUpdate& update) {
   return true;
 }
 
-// Split "name-1.2-r0" at the '-' before the version's leading digit.
+// Split "name-1.2-r0" at the last '-' before a digit, so names that carry
+// their own version-like suffix still split correctly ("gcc-13-13.2.1-r0").
 bool SplitApkNameVersion(const std::string& token, std::string& name,
                          std::string& version) {
-  for (std::size_t i = 1; i + 1 < token.size(); ++i) {
-    if (token[i] == '-' &&
-        std::isdigit(static_cast<unsigned char>(token[i + 1])) != 0) {
-      name = token.substr(0, i);
-      version = token.substr(i + 1);
-      return true;
+  for (std::size_t i = token.size(); i > 2; --i) {
+    const std::size_t kPos = i - 2;
+    if (token[kPos] == '-' &&
+        std::isdigit(static_cast<unsigned char>(token[kPos + 1])) != 0) {
+      name = token.substr(0, kPos);
+      version = token.substr(kPos + 1);
+      return !name.empty();
     }
   }
   return false;
 }
 
-// Parse apk version -l '<' lines: "name-ver < available".
+// Parse apk version -l '<' rows: "name-ver < available [repo_tag]". The
+// table header ("Installed: Available:") does not have "<" as token 2.
 bool ParseApkUpdate(const std::string& line, PackageUpdate& update) {
   const std::vector<std::string> kTokens = Tokenize(line);
-  if (kTokens.size() != 3 || kTokens[1] != "<") {
+  if (kTokens.size() < 3 || kTokens[1] != "<") {
     return false;
   }
   std::string name;
@@ -273,9 +336,11 @@ std::vector<PackageUpdate> PackageManager::ParseUpdates(
     PackageUpdate update;
     bool ok = false;
     if (tool == "pacman") {
-      // "name installed -> available" splits into four whitespace tokens.
+      // "name installed -> available" with an optional "[ignored]" suffix.
       const std::vector<std::string> kTokens = Tokenize(line);
-      if (kTokens.size() == 4 && kTokens[2] == "->") {
+      const bool kIgnoredSuffix =
+          kTokens.size() == 5 && kTokens[4] == "[ignored]";
+      if ((kTokens.size() == 4 || kIgnoredSuffix) && kTokens[2] == "->") {
         update = {
             .name = kTokens[0],
             .installed_version = kTokens[1],
@@ -310,7 +375,9 @@ PackageCommand PackageManager::UpdatePackagesCommand(
   std::vector<std::string> args;
   if (tool == "pacman") {
     program = "pacman";
-    args = {"-S", "--noconfirm"};
+    // Refresh the sync DB before installing selected packages so the local
+    // DB is not stale relative to the fresh check.
+    args = {"-Sy", "--noconfirm"};
   } else if (tool == "apt") {
     program = "apt-get";
     args = {"install", "--only-upgrade", "-y"};
@@ -348,21 +415,48 @@ std::string PackageManager::CommandLine(const PackageCommand& command) {
   return line;
 }
 
-bool PackageManager::UpdateCheckSucceeded(std::string_view tool, int exit_code,
-                                          bool normal_exit) {
+UpdateCheckOutcome PackageManager::ClassifyUpdateCheck(std::string_view tool,
+                                                       int exit_code,
+                                                       bool normal_exit,
+                                                       bool local_db) {
   if (!normal_exit) {
-    return false;
+    return UpdateCheckOutcome::kFailed;
   }
   if (tool == "pacman") {
-    return exit_code == 0 || exit_code == 1;
+    if (local_db) {
+      // pacman -Qu: 0 = updates, 1 = no updates, anything else = failure.
+      if (exit_code == 0) {
+        return UpdateCheckOutcome::kUpdatesAvailable;
+      }
+      if (exit_code == 1) {
+        return UpdateCheckOutcome::kNoUpdates;
+      }
+      return UpdateCheckOutcome::kFailed;
+    }
+    // checkupdates: 0 = updates, 2 = up to date, 1 = sync/error failure.
+    if (exit_code == 0) {
+      return UpdateCheckOutcome::kUpdatesAvailable;
+    }
+    if (exit_code == 2) {
+      return UpdateCheckOutcome::kNoUpdates;
+    }
+    return UpdateCheckOutcome::kFailed;
   }
   if (tool == "dnf") {
-    return exit_code == 0 || exit_code == 100;
+    // dnf check-update: 100 = updates, 0 = up to date, 1 = error.
+    if (exit_code == 100) {
+      return UpdateCheckOutcome::kUpdatesAvailable;
+    }
+    if (exit_code == 0) {
+      return UpdateCheckOutcome::kNoUpdates;
+    }
+    return UpdateCheckOutcome::kFailed;
   }
   if (tool == "apt" || tool == "zypper" || tool == "apk") {
-    return exit_code == 0;
+    return exit_code == 0 ? UpdateCheckOutcome::kSucceeded
+                          : UpdateCheckOutcome::kFailed;
   }
-  return false;
+  return UpdateCheckOutcome::kFailed;
 }
 
 void PackageManager::InvalidateInstalledPackages() {
@@ -418,7 +512,11 @@ std::vector<PackageInfo> QueryInstalledPackages(const std::string& tool) {
 }
 
 DistroInfo PackageManager::GetDistro() {
-  std::ifstream os_release("/etc/os-release");
+  const char* const kOverride = std::getenv("TAURIEL_OS_RELEASE_PATH");
+  const std::string kPath = kOverride != nullptr && kOverride[0] != '\0'
+                                ? std::string{kOverride}
+                                : std::string{"/etc/os-release"};
+  std::ifstream os_release(kPath);
   std::ostringstream buffer;
   buffer << os_release.rdbuf();
   DistroInfo distro = ParseOsRelease(buffer.str());
