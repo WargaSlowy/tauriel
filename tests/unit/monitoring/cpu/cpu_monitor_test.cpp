@@ -134,4 +134,78 @@ TEST(CpuReaders, TemperatureFixtureSkipsSentinelAndKeepsValid) {
   std::filesystem::remove_all(kRoot);
 }
 
+TEST(CpuPower, ComputePowerWattsFromEnergyDelta) {
+  EXPECT_DOUBLE_EQ(
+      tauriel::CpuMonitor::ComputePowerWatts(1000000, 2000000, 1.0), 1.0);
+  EXPECT_DOUBLE_EQ(tauriel::CpuMonitor::ComputePowerWatts(0, 5000000, 0.5),
+                   10.0);
+  EXPECT_DOUBLE_EQ(tauriel::CpuMonitor::ComputePowerWatts(100, 100, 1.0), 0.0);
+  EXPECT_DOUBLE_EQ(tauriel::CpuMonitor::ComputePowerWatts(100, 50, 1.0, 0),
+                   -1.0);
+  EXPECT_DOUBLE_EQ(tauriel::CpuMonitor::ComputePowerWatts(900, 100, 1.0, 1000),
+                   0.0002);
+  EXPECT_DOUBLE_EQ(tauriel::CpuMonitor::ComputePowerWatts(100, 200, 0.0), -1.0);
+}
+
+TEST(CpuPower, FindRaplPackageEnergyPathPrefersPackage) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  std::filesystem::create_directories(kRoot + "/intel-rapl:0:0");
+  std::filesystem::create_directories(kRoot + "/intel-rapl:0");
+  WriteTextFile(kRoot + "/intel-rapl:0:0/name", "core\n");
+  WriteTextFile(kRoot + "/intel-rapl:0:0/energy_uj", "100\n");
+  WriteTextFile(kRoot + "/intel-rapl:0/name", "package-0\n");
+  WriteTextFile(kRoot + "/intel-rapl:0/energy_uj", "200\n");
+
+  const std::string kPath =
+      tauriel::CpuMonitor::FindRaplPackageEnergyPath(kRoot);
+  EXPECT_EQ(kPath, kRoot + "/intel-rapl:0/energy_uj");
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(CpuPower, NonPackageDomainsDoNotFallbackToPackagePower) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  std::filesystem::create_directories(kRoot + "/intel-rapl:0:0");
+  std::filesystem::create_directories(kRoot + "/intel-rapl:0:1");
+  WriteTextFile(kRoot + "/intel-rapl:0:0/name", "core\n");
+  WriteTextFile(kRoot + "/intel-rapl:0:0/energy_uj", "1000000\n");
+  WriteTextFile(kRoot + "/intel-rapl:0:0/max_energy_range_uj",
+                "262143328850\n");
+  WriteTextFile(kRoot + "/intel-rapl:0:1/name", "uncore\n");
+  WriteTextFile(kRoot + "/intel-rapl:0:1/energy_uj", "2000000\n");
+  WriteTextFile(kRoot + "/intel-rapl:0:1/max_energy_range_uj",
+                "262143328850\n");
+
+  EXPECT_TRUE(tauriel::CpuMonitor::FindRaplPackageEnergyPath(kRoot).empty());
+
+  tauriel::CpuMonitor monitor;
+  EXPECT_LT(monitor.GetPackagePowerWatts(kRoot),
+            0.0);  // unavailable, no package
+  usleep(110000);
+  WriteTextFile(kRoot + "/intel-rapl:0:0/energy_uj", "5000000\n");
+  WriteTextFile(kRoot + "/intel-rapl:0:1/energy_uj", "7000000\n");
+  EXPECT_LT(monitor.GetPackagePowerWatts(kRoot), 0.0);  // still unavailable
+  std::filesystem::remove_all(kRoot);
+}
+
+TEST(CpuPower, GetPackagePowerWattsSamplesDelta) {
+  const std::string kRoot = MakeTempRoot();
+  ASSERT_FALSE(kRoot.empty());
+  std::filesystem::create_directories(kRoot + "/intel-rapl:0");
+  WriteTextFile(kRoot + "/intel-rapl:0/name", "package-0\n");
+  WriteTextFile(kRoot + "/intel-rapl:0/max_energy_range_uj", "262143328850\n");
+  WriteTextFile(kRoot + "/intel-rapl:0/energy_uj", "1000000\n");
+
+  tauriel::CpuMonitor monitor;
+  EXPECT_LT(monitor.GetPackagePowerWatts(kRoot), 0.0);  // baseline
+
+  usleep(110000);
+  WriteTextFile(kRoot + "/intel-rapl:0/energy_uj", "2000000\n");
+  const double kWatts = monitor.GetPackagePowerWatts(kRoot);
+  EXPECT_GT(kWatts, 0.0);
+  EXPECT_LT(kWatts, 100.0);
+  std::filesystem::remove_all(kRoot);
+}
+
 }  // namespace

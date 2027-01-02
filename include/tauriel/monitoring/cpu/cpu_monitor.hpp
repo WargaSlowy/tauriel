@@ -1,6 +1,7 @@
 #ifndef TAURIEL_MONITORING_CPU_CPU_MONITOR_HPP
 #define TAURIEL_MONITORING_CPU_CPU_MONITOR_HPP
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -42,6 +43,19 @@ class CpuMonitor {
   static std::vector<double> GetPerCoreFrequency();
   static ThrottlingInfo GetThrottling();
 
+  // Package CPU power from RAPL energy_uj delta sampling. Returns -1 when
+  // unavailable (no readable RAPL package domain, first sample, or bad data).
+  double GetPackagePowerWatts(
+      const std::string& powercap_root = "/sys/class/powercap");
+  // Finds a package RAPL energy_uj file (prefers name "package-0").
+  static std::string FindRaplPackageEnergyPath(
+      const std::string& powercap_root = "/sys/class/powercap");
+  // Pure watts computation from two energy samples; handles counter wrap.
+  static double ComputePowerWatts(std::uint64_t prev_energy_uj,
+                                  std::uint64_t cur_energy_uj,
+                                  double delta_seconds,
+                                  std::uint64_t max_energy_range_uj = 0);
+
  private:
   struct CpuJiffies {
     std::uint64_t total = 0;
@@ -52,6 +66,14 @@ class CpuMonitor {
 
   CpuJiffies previous_{};
   std::vector<CpuJiffies> previous_cores_;
+
+  // RAPL package power sampling state.
+  bool rapl_path_resolved_ = false;
+  std::string rapl_energy_path_;
+  std::uint64_t rapl_max_energy_range_uj_ = 0;
+  bool has_energy_baseline_ = false;
+  std::uint64_t previous_energy_uj_ = 0;
+  std::chrono::steady_clock::time_point previous_energy_time_;
 };
 
 }  // namespace tauriel

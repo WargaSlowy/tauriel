@@ -15,6 +15,7 @@ struct GpuInfo {
   double gtt_percent = -1;
   double temp_c = -1;
   double clock_mhz = -1;
+  double power_w = -1;
   std::string driver;
   std::string model;
 };
@@ -27,6 +28,7 @@ struct NvidiaReading {
   std::uint64_t vram_total_bytes = 0;
   double temp_c = -1;
   double clock_mhz = -1;
+  double power_mw = -1;
 };
 
 class GpuMonitor {

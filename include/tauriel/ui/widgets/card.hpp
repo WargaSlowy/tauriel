@@ -1,6 +1,7 @@
 #ifndef TAURIEL_CARD_HPP
 #define TAURIEL_CARD_HPP
 
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QString>
 #include <QVBoxLayout>

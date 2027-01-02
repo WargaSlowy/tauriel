@@ -1476,6 +1476,18 @@ constexpr std::array
             },
             Entry{
                 .context = "tauriel::DashboardPage",
+                .source = "STATE",
+                .tr =
+                    {
+                        "STATUS",
+                        "الحالة",
+                        "ÉTAT",
+                        "STATUS",
+                        "ESTADO",
+                    },
+            },
+            Entry{
+                .context = "tauriel::DashboardPage",
                 .source = "Shell",
                 .tr =
                     {
@@ -3349,6 +3361,162 @@ constexpr std::array kTableExtra = {
                 "avertissements : %1",
                 "waarschuwingen: %1",
                 "advertencias: %1",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "Power",
+        .tr =
+            {
+                "Daya",
+                "الطاقة",
+                "Énergie",
+                "Energie",
+                "Energía",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "battery & dc in",
+        .tr =
+            {
+                "baterai & dc in",
+                "البطارية ومدخل التيار المستمر",
+                "batterie & entrée cc",
+                "batterij & gelijkstroomingang",
+                "batería & entrada cc",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "Battery",
+        .tr =
+            {
+                "Baterai",
+                "البطارية",
+                "Batterie",
+                "Batterij",
+                "Batería",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "DC IN",
+        .tr =
+            {
+                "DC IN",
+                "دخل التيار المستمر",
+                "ENTRÉE CC",
+                "GELIJKSTROOMINGANG",
+                "ENTRADA CC",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "No battery detected",
+        .tr =
+            {
+                "Tidak ada baterai terdeteksi",
+                "لم يتم العثور على بطارية",
+                "Aucune batterie détectée",
+                "Geen batterij gedetecteerd",
+                "No se detectó batería",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "No DC input detected",
+        .tr =
+            {
+                "Tidak ada input DC terdeteksi",
+                "لم يتم العثور على دخل تيار مستمر",
+                "Aucune entrée CC détectée",
+                "Geen gelijkstroomingang gedetecteerd",
+                "No se detectó entrada CC",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "Online",
+        .tr =
+            {
+                "Aktif",
+                "متصل",
+                "En ligne",
+                "Online",
+                "En línea",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "Offline",
+        .tr =
+            {
+                "Tidak aktif",
+                "غير متصل",
+                "Hors ligne",
+                "Offline",
+                "Desconectado",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "Charging",
+        .tr =
+            {
+                "Mengisi",
+                "قيد الشحن",
+                "En charge",
+                "Opladen",
+                "Cargando",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "Discharging",
+        .tr =
+            {
+                "Mengosongkan",
+                "قيد التفريغ",
+                "Décharge",
+                "Ontladen",
+                "Descargando",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "Full",
+        .tr =
+            {
+                "Penuh",
+                "ممتلئة",
+                "Pleine",
+                "Vol",
+                "Llena",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "Not charging",
+        .tr =
+            {
+                "Tidak mengisi",
+                "لا يشحن",
+                "Ne charge pas",
+                "Laadt niet",
+                "Sin carga",
+            },
+    },
+    Entry{
+        .context = "tauriel::DashboardPage",
+        .source = "Unknown",
+        .tr =
+            {
+                "Tidak diketahui",
+                "غير معروف",
+                "Inconnu",
+                "Onbekend",
+                "Desconocido",
             },
     },
 };

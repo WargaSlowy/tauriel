@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -58,6 +59,47 @@ constexpr int kCompactMinHeight = 720;
 constexpr int kFullMinWidth = 1159;
 constexpr int kFullMinHeight = 864;
 
+constexpr int kCompactMarginHorizontal = 10;
+constexpr int kCompactMarginTop = 8;
+constexpr int kCompactMarginBottom = 10;
+constexpr int kCompactSpacing = 8;
+constexpr int kFullMarginHorizontal = 20;
+constexpr int kFullMarginTop = 16;
+constexpr int kFullMarginBottom = 20;
+constexpr int kFullSpacing = 14;
+constexpr int kCompactHeaderSpacing = 16;
+constexpr int kFullHeaderSpacing = 28;
+constexpr int kCompactNavSpacing = 14;
+constexpr int kFullNavSpacing = 22;
+
+// QStackedWidget reports the largest minimum size across every page, even
+// hidden ones, and its minimum width would force horizontal scrolling at the
+// compact floor. The shell scrolls only vertically: width follows the
+// viewport, height follows whichever page is currently visible.
+class PageStack : public QStackedWidget {
+ public:
+  explicit PageStack(QWidget* parent = nullptr) : QStackedWidget(parent) {}
+
+  [[nodiscard]] QSize minimumSizeHint() const override {
+    return CurrentPageSizeHint(&QWidget::minimumSizeHint);
+  }
+
+  [[nodiscard]] QSize sizeHint() const override {
+    return CurrentPageSizeHint(&QWidget::sizeHint);
+  }
+
+ private:
+  [[nodiscard]] QSize CurrentPageSizeHint(QSize (QWidget::*hint)()
+                                              const) const {
+    const QWidget* current = currentWidget();
+    if (current == nullptr) {
+      return {0, 0};
+    }
+    const QSize kPageHint = (current->*hint)();
+    return {0, kPageHint.height()};
+  }
+};
+
 }  // namespace
 
 class Dashboard : public QWidget {
@@ -77,13 +119,23 @@ class Dashboard : public QWidget {
     shell_ = new QStackedLayout(this);
     shell_->setContentsMargins(0, 0, 0, 0);
     auto* content = new QWidget(this);
-    auto* root = new QVBoxLayout(content);
-    root->setContentsMargins(20, 16, 20, 20);
-    root->setSpacing(14);
+    root_layout_ = new QVBoxLayout(content);
+    root_layout_->setContentsMargins(kFullMarginHorizontal, kFullMarginTop,
+                                     kFullMarginHorizontal, kFullMarginBottom);
+    root_layout_->setSpacing(kFullSpacing);
 
-    root->addLayout(BuildHeader());
+    root_layout_->addLayout(BuildHeader());
 
-    stack_ = new QStackedWidget(content);
+    auto* page_scroll = new QScrollArea(content);
+    page_scroll->setObjectName(QStringLiteral("dashboardScroll"));
+    page_scroll->setFrameShape(QFrame::NoFrame);
+    page_scroll->setWidgetResizable(true);
+    page_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    page_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    page_scroll->setAutoFillBackground(false);
+    page_scroll->viewport()->setAutoFillBackground(false);
+
+    stack_ = new PageStack(content);
     dash_page_ = new DashboardPage;
     stack_->addWidget(dash_page_);
 
@@ -104,7 +156,8 @@ class Dashboard : public QWidget {
               Retranslate();
             });
 
-    root->addWidget(stack_, 1);
+    page_scroll->setWidget(stack_);
+    root_layout_->addWidget(page_scroll, 1);
 
     too_small_ = new QLabel(tr("WINDOW TOO SMALL"), this);
     too_small_->setObjectName(QStringLiteral("tooSmallText"));
@@ -160,13 +213,43 @@ class Dashboard : public QWidget {
       return;
     }
     const bool kCompact = width() < kFullMinWidth || height() < kFullMinHeight;
+    ApplyChrome(kCompact);
     dash_page_->SetCompact(kCompact);
     apps_page_->SetCompact(kCompact);
   }
 
+  void ApplyChrome(bool compact) {
+    if (root_layout_ == nullptr || header_layout_ == nullptr ||
+        nav_layout_ == nullptr) {
+      return;
+    }
+    const QMargins kMargins(
+        compact ? kCompactMarginHorizontal : kFullMarginHorizontal,
+        compact ? kCompactMarginTop : kFullMarginTop,
+        compact ? kCompactMarginHorizontal : kFullMarginHorizontal,
+        compact ? kCompactMarginBottom : kFullMarginBottom);
+    const int kRootSpacing = compact ? kCompactSpacing : kFullSpacing;
+    const int kHeaderSpacing =
+        compact ? kCompactHeaderSpacing : kFullHeaderSpacing;
+    const int kNavSpacing = compact ? kCompactNavSpacing : kFullNavSpacing;
+    if (root_layout_->contentsMargins() != kMargins) {
+      root_layout_->setContentsMargins(kMargins);
+    }
+    if (root_layout_->spacing() != kRootSpacing) {
+      root_layout_->setSpacing(kRootSpacing);
+    }
+    if (header_layout_->spacing() != kHeaderSpacing) {
+      header_layout_->setSpacing(kHeaderSpacing);
+    }
+    if (nav_layout_->spacing() != kNavSpacing) {
+      nav_layout_->setSpacing(kNavSpacing);
+    }
+  }
+
   QHBoxLayout* BuildHeader() {
-    auto* header = new QHBoxLayout;
-    header->setSpacing(28);
+    header_layout_ = new QHBoxLayout;
+    auto* header = header_layout_;
+    header->setSpacing(kFullHeaderSpacing);
 
     auto* brand = new QHBoxLayout;
     brand->setSpacing(8);
@@ -179,8 +262,9 @@ class Dashboard : public QWidget {
     brand->addWidget(name);
     header->addLayout(brand);
 
-    auto* nav = new QHBoxLayout;
-    nav->setSpacing(22);
+    nav_layout_ = new QHBoxLayout;
+    auto* nav = nav_layout_;
+    nav->setSpacing(kFullNavSpacing);
     for (int i = 0; i < 5; ++i) {
       auto* nav_button = new QPushButton(NavText(i));
       nav_button->setObjectName(i == 0 ? "navOn" : "navOff");
@@ -204,6 +288,7 @@ class Dashboard : public QWidget {
 
   void SwitchPage(int index) {
     stack_->setCurrentIndex(index);
+    stack_->updateGeometry();
     for (int i = 0; i < nav_buttons_.size(); ++i) {
       QPushButton* nav_button = nav_buttons_.at(i);
       nav_button->setObjectName(i == index ? "navOn" : "navOff");
@@ -254,6 +339,9 @@ class Dashboard : public QWidget {
 
   QLabel* too_small_ = nullptr;
   QStackedLayout* shell_ = nullptr;
+  QVBoxLayout* root_layout_ = nullptr;
+  QHBoxLayout* header_layout_ = nullptr;
+  QHBoxLayout* nav_layout_ = nullptr;
   QLabel* meta_ = nullptr;
   QTimer* timer_ = nullptr;
 

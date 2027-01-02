@@ -1,5 +1,7 @@
 #include "tauriel/ui/dashboard/chart.hpp"
 
+#include <QFont>
+#include <QFontMetricsF>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -94,7 +96,11 @@ void AreaChart::paintEvent(QPaintEvent* event) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing);
 
-  const QRectF kArea = rect().adjusted(2, 10, -2, -4);
+  const QRectF kArea = QRectF(rect()).adjusted(2, 10, -2, -4);
+  if (kArea.width() <= 0.0 || kArea.height() <= 0.0) {
+    event->accept();
+    return;
+  }
 
   painter.setPen(QPen(QColor("#2d3437"), 1));
   for (int i = 1; i <= 3; ++i) {
@@ -164,11 +170,13 @@ void AreaChart::paintEvent(QPaintEvent* event) {
   // "now" badge pinned to the right edge at the current value.
   const QString kBadgeText = BadgeText();
   const QFontMetricsF kFm(painter.font());
-  const double kBadgeW = kFm.horizontalAdvance(kBadgeText) + 16;
-  const double kBadgeH = 22;
+  const double kBadgeW =
+      std::min(kFm.horizontalAdvance(kBadgeText) + 16.0, kArea.width());
+  const double kBadgeH = std::min(22.0, kArea.height());
   const double kBadgeX = kArea.right() - kBadgeW;
-  const double kBadgeY = std::clamp(kCurrentY - kBadgeH - 6, kArea.top(),
-                                    kArea.bottom() - kBadgeH);
+  const double kMaxBadgeY = std::max(kArea.top(), kArea.bottom() - kBadgeH);
+  const double kBadgeY =
+      std::clamp(kCurrentY - kBadgeH - 6.0, kArea.top(), kMaxBadgeY);
 
   painter.setPen(QPen(QColor("#404749")));
   painter.setBrush(QColor("#141b1e"));
@@ -191,19 +199,22 @@ void HeatmapGrid::SetCells(const std::vector<std::vector<double>>& cells) {
 }
 
 void HeatmapGrid::SetCellSize(int cell, int gap) {
-  cell_ = cell;
-  gap_ = gap;
+  cell_ = std::max(1, cell);
+  gap_ = std::max(0, gap);
   updateGeometry();
   update();
 }
 
 QSize HeatmapGrid::sizeHint() const {
   const int kRows = static_cast<int>(cells_.size());
-  const int kCols = cells_.empty() ? 0 : static_cast<int>(cells_[0].size());
-  if (kRows == 0 || kCols == 0) {
+  int cols = 0;
+  for (const auto& line : cells_) {
+    cols = std::max(cols, static_cast<int>(line.size()));
+  }
+  if (kRows == 0 || cols == 0) {
     return {200, cell_};
   }
-  return {(kCols * (cell_ + gap_)) - gap_, (kRows * (cell_ + gap_)) - gap_};
+  return {(cols * (cell_ + gap_)) - gap_, (kRows * (cell_ + gap_)) - gap_};
 }
 
 void HeatmapGrid::paintEvent(QPaintEvent* event) {
@@ -211,7 +222,11 @@ void HeatmapGrid::paintEvent(QPaintEvent* event) {
   painter.setRenderHint(QPainter::Antialiasing);
   painter.setPen(Qt::NoPen);
 
-  const int kCols = cells_.empty() ? 0 : static_cast<int>(cells_[0].size());
+  int cols = 0;
+  for (const auto& line : cells_) {
+    cols = std::max(cols, static_cast<int>(line.size()));
+  }
+  const int kCols = cols;
   const int kRows = static_cast<int>(cells_.size());
   if (kRows == 0 || kCols == 0 || width() <= 0 || height() <= 0) {
     event->accept();
@@ -239,8 +254,8 @@ void HeatmapGrid::paintEvent(QPaintEvent* event) {
 DonutChart::DonutChart(QWidget* parent) : QWidget(parent) { SetMinSide(120); }
 
 void DonutChart::SetMinSide(int px) {
-  min_side_ = px;
-  setMinimumSize(px, px);
+  min_side_ = std::max(1, px);
+  setMinimumSize(min_side_, min_side_);
   updateGeometry();
 }
 
@@ -255,7 +270,13 @@ void DonutChart::paintEvent(QPaintEvent* event) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing);
 
-  const double kSide = std::min(width(), height()) - 12;
+  constexpr double kRingInset = 7.0;
+  constexpr double kRingWidth = 14.0;
+  const double kSide = std::min(width(), height()) - (2.0 * kRingInset);
+  if (kSide <= 0.0) {
+    event->accept();
+    return;
+  }
   QRectF ring(0, 0, kSide, kSide);
   ring.moveCenter(QPointF(width() / 2.0, height() / 2.0));
 
@@ -264,16 +285,39 @@ void DonutChart::paintEvent(QPaintEvent* event) {
   painter.drawEllipse(ring);
 
   const double kSpan = 360.0 * 16.0 * percent_ / 100.0;
-  painter.setPen(QPen(QColor("#8ccf7e"), 14, Qt::SolidLine, Qt::FlatCap));
+  painter.setPen(
+      QPen(QColor("#8ccf7e"), kRingWidth, Qt::SolidLine, Qt::FlatCap));
   painter.drawArc(ring, 90 * 16, static_cast<int>(-kSpan));
 
   painter.setPen(QColor("#dadada"));
+  const QString kText = QStringLiteral("%1%").arg(percent_, 0, 'f', 0);
   QFont font = painter.font();
-  font.setPointSizeF(font.pointSizeF() * 1.4);
+  if (font.pixelSize() > 0) {
+    font.setPixelSize(
+        std::max(1, static_cast<int>(std::lround(font.pixelSize() * 1.4))));
+  } else if (font.pointSizeF() > 0.0) {
+    font.setPointSizeF(font.pointSizeF() * 1.4);
+  }
   font.setBold(true);
+  const double kTextLimit = std::max(0.0, kSide - kRingWidth - 4.0);
+  if (kTextLimit > 0.0) {
+    for (int i = 0; i < 8; ++i) {
+      const QFontMetricsF kMetrics(font);
+      if (std::max(kMetrics.horizontalAdvance(kText), kMetrics.height()) <=
+          kTextLimit) {
+        break;
+      }
+      if (font.pixelSize() > 1) {
+        font.setPixelSize(font.pixelSize() - 1);
+      } else if (font.pointSizeF() > 1.0) {
+        font.setPointSizeF(font.pointSizeF() - 0.5);
+      } else {
+        break;
+      }
+    }
+  }
   painter.setFont(font);
-  painter.drawText(ring, Qt::AlignCenter,
-                   QStringLiteral("%1%").arg(percent_, 0, 'f', 0));
+  painter.drawText(ring, Qt::AlignCenter, kText);
   event->accept();
 }
 
@@ -287,13 +331,19 @@ void HairBar::SetValues(double used, double cached, double free) {
 }
 
 void HairBar::paintEvent(QPaintEvent* event) {
+  if (width() <= 0 || height() <= 0) {
+    event->accept();
+    return;
+  }
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing);
   painter.setPen(Qt::NoPen);
 
   const double kWidthTotal = width();
+  const double kHeightTotal = height();
   const double kUsedW = kWidthTotal * used_;
   const double kCachedW = kWidthTotal * cached_;
+  const double kBarHeight = std::max(1.0, kHeightTotal - 2.0);
 
   for (int x = 0; x < width(); x += 5) {
     QColor color;
@@ -305,11 +355,13 @@ void HairBar::paintEvent(QPaintEvent* event) {
       color = QColor("#2d3437");
     }
     painter.setBrush(color);
-    painter.drawRect(QRectF(x, 0, 2, height() - 2));
+    painter.drawRect(QRectF(
+        x, 0, std::min(2.0, kWidthTotal - static_cast<double>(x)), kBarHeight));
   }
 
   painter.setBrush(QColor("#141b1e"));
-  painter.drawRect(QRectF(0, height() - 2, kWidthTotal, 2));
+  painter.drawRect(QRectF(0, std::max(0.0, kHeightTotal - 2.0), kWidthTotal,
+                          std::min(2.0, kHeightTotal)));
   event->accept();
 }
 

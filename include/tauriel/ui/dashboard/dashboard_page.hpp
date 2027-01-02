@@ -5,6 +5,7 @@
 #include <QGridLayout>
 #include <QLabel>
 #include <QWidget>
+#include <array>
 #include <deque>
 #include <map>
 #include <vector>
@@ -39,6 +40,7 @@ class DashboardPage : public QWidget {
   void RefreshNetwork();
   void UpdateNetworkDisplay();
   void RefreshGpu();
+  void RefreshPower();
   void RefreshSystem();
   void ShowCpuDetail();
   void ShowNetDetail();
@@ -69,11 +71,11 @@ class DashboardPage : public QWidget {
   QLabel* cpu_temp_ = nullptr;
   QLabel* cpu_throttle_ = nullptr;
   QLabel* cpu_freq_ = nullptr;
-  // Hidden at the 800x600 floor: the CPU card can't fit Temp/Throttle next to
-  // the DETAIL button; the detail dialog carries every sensor.
+  QLabel* cpu_power_ = nullptr;
   QLabel* cpu_temp_name_ = nullptr;
   QLabel* cpu_throttle_name_ = nullptr;
   QLabel* cpu_freq_name_ = nullptr;
+  QLabel* cpu_power_name_ = nullptr;
   QLabel* mem_value_ = nullptr;
   QLabel* mem_meta_ = nullptr;
   QLabel* mem_used_meta_ = nullptr;
@@ -107,8 +109,6 @@ class DashboardPage : public QWidget {
   QLabel* net_conn_ = nullptr;
   QLabel* rx_value_ = nullptr;
   QLabel* tx_value_ = nullptr;
-  // Hidden at the 800x600 floor like the CPU legend names: the network
-  // card can't fit Download/Upload names next to the DETAIL button.
   QLabel* rx_name_ = nullptr;
   QLabel* tx_name_ = nullptr;
   QLabel* system_sub_ = nullptr;
@@ -124,13 +124,30 @@ class DashboardPage : public QWidget {
   QLabel* gpu_gtt_ = nullptr;
   QLabel* gpu_temp_ = nullptr;
   QLabel* gpu_clock_ = nullptr;
+  QLabel* gpu_power_ = nullptr;
   QLabel* gpu_util_name_ = nullptr;
   QLabel* gpu_vram_name_ = nullptr;
   QLabel* gpu_gtt_name_ = nullptr;
   QLabel* gpu_temp_name_ = nullptr;
   QLabel* gpu_clock_name_ = nullptr;
+  QLabel* gpu_power_name_ = nullptr;
+  QLabel* power_battery_value_ = nullptr;
+  QLabel* power_battery_state_ = nullptr;
+  QLabel* power_battery_metrics_ = nullptr;
+  QLabel* power_battery_energy_ = nullptr;
+  QLabel* power_dc_state_ = nullptr;
+  QLabel* power_dc_metrics_ = nullptr;
 
   QComboBox* net_select_ = nullptr;
+  QGridLayout* top_row_ = nullptr;
+  QGridLayout* middle_row_ = nullptr;
+  QGridLayout* bottom_row_ = nullptr;
+  QGridLayout* storage_stats_grid_ = nullptr;
+  QGridLayout* net_meta_grid_ = nullptr;
+  QWidget* net_meta_type_ = nullptr;
+  QWidget* net_meta_state_ = nullptr;
+  QWidget* net_meta_speed_ = nullptr;
+  QWidget* net_meta_conn_ = nullptr;
   AreaChart* cpu_chart_ = nullptr;
   AreaChart* net_chart_ = nullptr;
   HeatmapGrid* core_heat_ = nullptr;

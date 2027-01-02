@@ -51,6 +51,7 @@
 #include "tauriel/monitoring/cpu/cpu_monitor.hpp"
 #include "tauriel/monitoring/gpu/gpu_monitor.hpp"
 #include "tauriel/monitoring/network/network_monitor.hpp"
+#include "tauriel/monitoring/power/power_monitor.hpp"
 #include "tauriel/monitoring/process/process_monitor.hpp"
 #include "tauriel/monitoring/storage/storage_monitor.hpp"
 #include "tauriel/ui/apps/apps_page.hpp"
@@ -105,6 +106,108 @@ bool WriteBytes(const std::filesystem::path& path, int size, char value) {
     return false;
   }
   return file.write(QByteArray(size, value)) == size;
+}
+
+bool WriteTextFile(const std::filesystem::path& path, const std::string& body) {
+  QFile file(QString::fromStdString(path.string()));
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    return false;
+  }
+  return file.write(body.data(), static_cast<qint64>(body.size())) ==
+         static_cast<qint64>(body.size());
+}
+
+bool WritePowerBatteryFixture(const std::filesystem::path& root) {
+  const std::filesystem::path kDir = root / "BAT0";
+  std::error_code ec;
+  std::filesystem::create_directories(kDir, ec);
+  if (ec) {
+    return false;
+  }
+  return WriteTextFile(kDir / "type", "Battery\n") &&
+         WriteTextFile(kDir / "present", "1\n") &&
+         WriteTextFile(kDir / "capacity", "82\n") &&
+         WriteTextFile(kDir / "status", "Charging\n") &&
+         WriteTextFile(kDir / "power_now", "10000000\n") &&
+         WriteTextFile(kDir / "voltage_now", "15800000\n") &&
+         WriteTextFile(kDir / "current_now", "780000\n") &&
+         WriteTextFile(kDir / "energy_now", "20000000\n") &&
+         WriteTextFile(kDir / "energy_full", "50000000\n");
+}
+
+bool WritePowerAcFixture(const std::filesystem::path& root) {
+  const std::filesystem::path kDir = root / "AC";
+  std::error_code ec;
+  std::filesystem::create_directories(kDir, ec);
+  if (ec) {
+    return false;
+  }
+  return WriteTextFile(kDir / "type", "Mains\n") &&
+         WriteTextFile(kDir / "online", "1\n") &&
+         WriteTextFile(kDir / "voltage_now", "20000000\n") &&
+         WriteTextFile(kDir / "current_now", "3250000\n") &&
+         WriteTextFile(kDir / "power_now", "65000000\n");
+}
+
+bool WritePowerHostLikeFixture(const std::filesystem::path& root) {
+  std::error_code ec;
+  std::filesystem::remove_all(root, ec);
+  if (ec) {
+    return false;
+  }
+  const std::filesystem::path kBatteryDir = root / "BAT0";
+  const std::filesystem::path kDcDir = root / "ADP1";
+  std::filesystem::create_directories(kBatteryDir, ec);
+  if (ec) {
+    return false;
+  }
+  std::filesystem::create_directories(kDcDir, ec);
+  if (ec) {
+    return false;
+  }
+  // Host-like HP battery: Full with voltage/energy only, no power_now or
+  // current_now. ADP1 carries only online=1, so its metrics stay unavailable
+  // and missing battery fields are omitted rather than fabricated as zero.
+  return WriteTextFile(kBatteryDir / "type", "Battery\n") &&
+         WriteTextFile(kBatteryDir / "present", "1\n") &&
+         WriteTextFile(kBatteryDir / "capacity", "100\n") &&
+         WriteTextFile(kBatteryDir / "status", "Full\n") &&
+         WriteTextFile(kBatteryDir / "voltage_now", "16227000\n") &&
+         WriteTextFile(kBatteryDir / "energy_now", "70070000\n") &&
+         WriteTextFile(kBatteryDir / "energy_full", "70070000\n") &&
+         WriteTextFile(kDcDir / "type", "Mains\n") &&
+         WriteTextFile(kDcDir / "online", "1\n");
+}
+
+bool RestorePowerFixtures(const std::filesystem::path& root) {
+  std::error_code ec;
+  std::filesystem::remove_all(root, ec);
+  if (ec) {
+    return false;
+  }
+  return WritePowerBatteryFixture(root) && WritePowerAcFixture(root);
+}
+
+QWidget* FindCardByTitle(QWidget* root, const QString& title) {
+  if (root == nullptr) {
+    return nullptr;
+  }
+  for (QWidget* card : root->findChildren<QWidget*>(QStringLiteral("card"))) {
+    auto* label = card->findChild<QLabel*>(QStringLiteral("cardTitle"));
+    if (label != nullptr && label->text() == title) {
+      return card;
+    }
+  }
+  return nullptr;
+}
+
+bool LabelFits(const QLabel* label) {
+  if (label == nullptr || !label->isVisible()) {
+    return false;
+  }
+  return label->wordWrap() ||
+         label->width() >=
+             label->fontMetrics().horizontalAdvance(label->text());
 }
 
 bool WaitFor(const std::function<bool()>& predicate, int timeout_ms = 5000) {
@@ -330,6 +433,13 @@ int main(int argc, char** argv) {
     root_d.close();
   }
 
+  // Power fixture: host-independent battery + mains entries. The backend
+  // honors TAURIEL_POWER_SUPPLY_PATH as its /sys/class/power_supply root.
+  const std::filesystem::path kPowerSupplyRoot = kRoot / "power_supply";
+  CHECK(WritePowerBatteryFixture(kPowerSupplyRoot));
+  CHECK(WritePowerAcFixture(kPowerSupplyRoot));
+  CHECK(setenv("TAURIEL_POWER_SUPPLY_PATH", kPowerSupplyRoot.c_str(), 1) == 0);
+
   QApplication app(argc, argv);
   InstallThemeAndFont(app);
   CHECK(!app.styleSheet().isEmpty());  // theme must be loaded
@@ -449,15 +559,220 @@ int main(int argc, char** argv) {
   CHECK(stack->widget(2)->objectName() == QStringLiteral("storagePage"));
   CHECK(stack->widget(3)->objectName() == QStringLiteral("cleanerPage"));
   CHECK(stack->widget(4)->objectName() == QStringLiteral("settingsPage"));
+
+  // Power card: top row directly right of Resources, with Battery and DC IN
+  // sub-sections fed by the fixture in TAURIEL_POWER_SUPPLY_PATH.
+  auto* dashboard_page =
+      dash->findChild<QWidget*>(QStringLiteral("dashboardPage"));
+  CHECK(dashboard_page != nullptr);
+  QWidget* resources_card = FindCardByTitle(dash, QStringLiteral("RESOURCES"));
+  CHECK(resources_card != nullptr);
+  QWidget* power_card = FindCardByTitle(dash, QStringLiteral("POWER"));
+  CHECK(power_card != nullptr);
+  auto* power_sub = power_card->findChild<QLabel*>(QStringLiteral("cardSub"));
+  CHECK(power_sub != nullptr);
+  CHECK(power_sub->text() == QStringLiteral("BATTERY & DC IN"));
+  auto* power_battery_section =
+      power_card->findChild<QWidget*>(QStringLiteral("powerBatterySection"));
+  auto* power_dc_section =
+      power_card->findChild<QWidget*>(QStringLiteral("powerDcInSection"));
+  CHECK(power_battery_section != nullptr);
+  CHECK(power_dc_section != nullptr);
+  CHECK(power_battery_section->isVisible());
+  CHECK(power_dc_section->isVisible());
+  auto* battery_title = power_battery_section->findChild<QLabel*>(
+      QStringLiteral("powerSectionTitle"));
+  auto* dc_title =
+      power_dc_section->findChild<QLabel*>(QStringLiteral("powerSectionTitle"));
+  CHECK(battery_title != nullptr);
+  CHECK(dc_title != nullptr);
+  CHECK(battery_title->text() == QStringLiteral("BATTERY"));
+  CHECK(dc_title->text() == QStringLiteral("DC IN"));
+  CHECK(battery_title->isVisible());
+  CHECK(dc_title->isVisible());
+  auto* power_battery_value = power_battery_section->findChild<QLabel*>(
+      QStringLiteral("powerBatteryValue"));
+  auto* power_battery_state = power_battery_section->findChild<QLabel*>(
+      QStringLiteral("powerBatteryState"));
+  auto* power_battery_metrics = power_battery_section->findChild<QLabel*>(
+      QStringLiteral("powerBatteryMetrics"));
+  auto* power_battery_energy = power_battery_section->findChild<QLabel*>(
+      QStringLiteral("powerBatteryEnergy"));
+  auto* power_dc_state =
+      power_dc_section->findChild<QLabel*>(QStringLiteral("powerDcState"));
+  auto* power_dc_metrics =
+      power_dc_section->findChild<QLabel*>(QStringLiteral("powerDcMetrics"));
+  CHECK(power_battery_value != nullptr);
+  CHECK(power_battery_state != nullptr);
+  CHECK(power_battery_metrics != nullptr);
+  CHECK(power_battery_energy != nullptr);
+  CHECK(power_dc_state != nullptr);
+  CHECK(power_dc_metrics != nullptr);
+
+  dashboard_page->layout()->activate();
+  QApplication::processEvents();
+  const QRect kPowerPageRect(QPoint(0, 0), dashboard_page->size());
+  const QRect kPowerCardRect(power_card->mapTo(dashboard_page, QPoint(0, 0)),
+                             power_card->size());
+  const QRect kResourcesCardRect(
+      resources_card->mapTo(dashboard_page, QPoint(0, 0)),
+      resources_card->size());
+  CHECK(kPowerPageRect.contains(kPowerCardRect));
+  CHECK(kPowerCardRect.left() > kResourcesCardRect.left());
+  CHECK(kPowerCardRect.left() >= kResourcesCardRect.right());
+  CHECK(kPowerCardRect.top() == kResourcesCardRect.top());
+
+  // Present fixture values at full size, including the energy row.
+  CHECK(power_battery_value->isVisible());
+  CHECK(power_battery_state->isVisible());
+  CHECK(power_battery_metrics->isVisible());
+  CHECK(power_battery_energy->isVisible());
+  CHECK(power_dc_state->isVisible());
+  CHECK(power_dc_metrics->isVisible());
+  CHECK(power_battery_value->text() == QStringLiteral("82%"));
+  CHECK(power_battery_state->text() == QStringLiteral("Charging"));
+  CHECK(power_battery_metrics->text() ==
+        QStringLiteral("10.0 W · 15.80 V · 0.78 A"));
+  CHECK(power_battery_energy->text() == QStringLiteral("20.0 Wh · 3h 0m"));
+  CHECK(power_dc_state->text() == QStringLiteral("Online"));
+  CHECK(power_dc_metrics->text() ==
+        QStringLiteral("20.00 V · 3.25 A · 65.0 W"));
+
+  {
+    auto* power_timer =
+        dash->findChild<QTimer*>(QString(), Qt::FindDirectChildrenOnly);
+    CHECK(power_timer != nullptr);
+    // Missing battery only: honest "No battery detected", never 0%.
+    std::error_code power_ec;
+    std::filesystem::remove_all(kPowerSupplyRoot / "BAT0", power_ec);
+    CHECK(!power_ec);
+    QMetaObject::invokeMethod(power_timer, "timeout", Qt::DirectConnection);
+    QApplication::processEvents();
+    CHECK(power_battery_state->text() == QStringLiteral("No battery detected"));
+    CHECK(power_battery_value->text() == QStringLiteral("n/a"));
+    CHECK(power_battery_metrics->text() == QStringLiteral("n/a"));
+    CHECK(power_battery_energy->text() == QStringLiteral("n/a"));
+    CHECK(power_dc_state->text() == QStringLiteral("Online"));
+    CHECK(power_dc_metrics->text() ==
+          QStringLiteral("20.00 V · 3.25 A · 65.0 W"));
+
+    // Missing DC entry as well.
+    power_ec.clear();
+    std::filesystem::remove_all(kPowerSupplyRoot / "AC", power_ec);
+    CHECK(!power_ec);
+    QMetaObject::invokeMethod(power_timer, "timeout", Qt::DirectConnection);
+    QApplication::processEvents();
+    CHECK(power_dc_state->text() == QStringLiteral("No DC input detected"));
+    CHECK(power_dc_metrics->text() == QStringLiteral("n/a"));
+    CHECK(power_battery_state->text() == QStringLiteral("No battery detected"));
+
+    // Restore the fixture so later checks see the present state.
+    CHECK(WritePowerBatteryFixture(kPowerSupplyRoot));
+    CHECK(WritePowerAcFixture(kPowerSupplyRoot));
+    QMetaObject::invokeMethod(power_timer, "timeout", Qt::DirectConnection);
+    QApplication::processEvents();
+    CHECK(power_battery_value->text() == QStringLiteral("82%"));
+    CHECK(power_battery_state->text() == QStringLiteral("Charging"));
+    CHECK(power_battery_metrics->text() ==
+          QStringLiteral("10.0 W · 15.80 V · 0.78 A"));
+    CHECK(power_battery_energy->text() == QStringLiteral("20.0 Wh · 3h 0m"));
+    CHECK(power_dc_state->text() == QStringLiteral("Online"));
+    CHECK(power_dc_metrics->text() ==
+          QStringLiteral("20.00 V · 3.25 A · 65.0 W"));
+
+    // Host-like fixture: a Full battery without power_now/current_now shows
+    // only measured voltage and energy (no fabricated 0 W/0 A/time), while a
+    // Mains entry with only online=1 keeps unavailable metrics as n/a.
+    CHECK(WritePowerHostLikeFixture(kPowerSupplyRoot));
+    QMetaObject::invokeMethod(power_timer, "timeout", Qt::DirectConnection);
+    QApplication::processEvents();
+    dashboard_page->layout()->activate();
+    QApplication::processEvents();
+    CHECK(power_battery_value->text() == QStringLiteral("100%"));
+    CHECK(power_battery_state->text() == QStringLiteral("Full"));
+    CHECK(power_battery_metrics->text() == QStringLiteral("16.23 V"));
+    CHECK(power_battery_energy->text() == QStringLiteral("70.1 Wh"));
+    CHECK(power_dc_state->text() == QStringLiteral("Online"));
+    CHECK(power_dc_metrics->text() == QStringLiteral("n/a"));
+    const std::array<QLabel*, 8> kHostLikePowerLabels = {
+        battery_title,         dc_title,
+        power_battery_value,   power_battery_state,
+        power_battery_metrics, power_battery_energy,
+        power_dc_state,        power_dc_metrics,
+    };
+    const auto kCheckHostLikePowerLabels = [&]() {
+      const QRect kCardRect(power_card->mapTo(dashboard_page, QPoint(0, 0)),
+                            power_card->size());
+      for (QLabel* label : kHostLikePowerLabels) {
+        if (!label->isVisible()) {
+          return false;
+        }
+        if (!LabelFits(label)) {
+          return false;
+        }
+        const QRect kLabelRect(label->mapTo(dashboard_page, QPoint(0, 0)),
+                               label->size());
+        if (!kCardRect.contains(kLabelRect)) {
+          return false;
+        }
+      }
+      return true;
+    };
+    CHECK(kCheckHostLikePowerLabels());
+    dash->resize(900, 720);
+    QApplication::processEvents();
+    QApplication::processEvents();
+    dashboard_page->layout()->activate();
+    QApplication::processEvents();
+    CHECK(kCheckHostLikePowerLabels());
+    CHECK(power_battery_energy->isVisible());
+    dash->resize(1180, 864);
+    QApplication::processEvents();
+    QApplication::processEvents();
+    dashboard_page->layout()->activate();
+    QApplication::processEvents();
+    CHECK(power_battery_energy->isVisible());
+
+    // Restore the original explicit-power fixture so subsequent compact,
+    // full-size, layout, and formatter checks stay deterministic.
+    CHECK(RestorePowerFixtures(kPowerSupplyRoot));
+    QMetaObject::invokeMethod(power_timer, "timeout", Qt::DirectConnection);
+    QApplication::processEvents();
+    dashboard_page->layout()->activate();
+    QApplication::processEvents();
+    CHECK(power_battery_value->text() == QStringLiteral("82%"));
+    CHECK(power_battery_state->text() == QStringLiteral("Charging"));
+    CHECK(power_battery_metrics->text() ==
+          QStringLiteral("10.0 W · 15.80 V · 0.78 A"));
+    CHECK(power_battery_energy->isVisible());
+    CHECK(power_battery_energy->text() == QStringLiteral("20.0 Wh · 3h 0m"));
+    CHECK(power_dc_state->text() == QStringLiteral("Online"));
+    CHECK(power_dc_metrics->text() ==
+          QStringLiteral("20.00 V · 3.25 A · 65.0 W"));
+  }
+
   const auto kDashSubs =
       stack->widget(0)->findChildren<QLabel*>(QStringLiteral("cardSub"));
   CHECK(!kDashSubs.isEmpty());
   dash->resize(900, 720);
   QApplication::processEvents();
   QApplication::processEvents();
+  dashboard_page->layout()->activate();
+  QApplication::processEvents();
   for (QLabel* sub : kDashSubs) {
-    CHECK(!sub->isVisible());
+    CHECK(sub->isVisible());
   }
+  // Compact mode is dense but complete: Power labels remain visible.
+  CHECK(power_battery_section->isVisible());
+  CHECK(power_dc_section->isVisible());
+  CHECK(battery_title->isVisible());
+  CHECK(dc_title->isVisible());
+  CHECK(power_battery_value->isVisible());
+  CHECK(power_battery_state->isVisible());
+  CHECK(power_battery_metrics->isVisible());
+  CHECK(power_dc_state->isVisible());
+  CHECK(power_dc_metrics->isVisible());
+  CHECK(power_battery_energy->isVisible());
   // The CPU card's Detail button must survive compact mode.
   auto* cpu_open =
       dash->findChild<QPushButton*>(QStringLiteral("cpuDetailOpen"));
@@ -517,6 +832,15 @@ int main(int argc, char** argv) {
   }
   fits = fits && cpu_open->width() >= cpu_open->sizeHint().width();
   fits = fits && net_open->width() >= net_open->sizeHint().width();
+  const std::array<QLabel*, 7> kPowerLabels = {
+      battery_title,         dc_title,
+      power_battery_value,   power_battery_state,
+      power_battery_metrics, power_dc_state,
+      power_dc_metrics,
+  };
+  for (QLabel* label : kPowerLabels) {
+    fits = fits && LabelFits(label);
+  }
   // Heatmaps paint every column out to the right edge (axis "now"), not just
   // up to sizeHint; an unpainted edge leaves the card background showing.
   for (QWidget* widget : dash->findChildren<QWidget*>()) {
@@ -585,6 +909,33 @@ int main(int argc, char** argv) {
   CHECK(donut.minimumSizeHint() == QSize(120, 120));
   donut.SetMinSide(80);
   CHECK(donut.minimumSizeHint() == QSize(80, 80));
+
+  // Power display formatters and sysfs parsers (deterministic helpers).
+  CHECK(tauriel::PowerMonitor::FormatWatts(12.345) == "12.3 W");
+  CHECK(tauriel::PowerMonitor::FormatWatts(-1.0) == "n/a");
+  CHECK(tauriel::PowerMonitor::FormatVolts(15.8) == "15.80 V");
+  CHECK(tauriel::PowerMonitor::FormatAmps(0.78) == "0.78 A");
+  CHECK(tauriel::PowerMonitor::FormatWattHours(45.2) == "45.2 Wh");
+  CHECK(tauriel::PowerMonitor::FormatRemainingHours(1.5) == "1h 30m");
+  CHECK(tauriel::PowerMonitor::FormatRemainingHours(0.5) == "30m");
+  CHECK(tauriel::PowerMonitor::FormatRemainingHours(-1.0) == "n/a");
+  CHECK(tauriel::PowerMonitor::ParseCapacity("82\n") == 82);
+  CHECK(tauriel::PowerMonitor::ParseCapacity("82") == 82);
+  CHECK(tauriel::PowerMonitor::ParseCapacity("") == -1);
+  CHECK(tauriel::PowerMonitor::ParseCapacity("garbage") == -1);
+  CHECK(tauriel::PowerMonitor::ParseStatus("Charging\n") ==
+        tauriel::PowerStatus::kCharging);
+  CHECK(tauriel::PowerMonitor::ParseStatus("Discharging") ==
+        tauriel::PowerStatus::kDischarging);
+  CHECK(tauriel::PowerMonitor::ParseStatus("Full") ==
+        tauriel::PowerStatus::kFull);
+  CHECK(tauriel::PowerMonitor::ParseStatus("Not charging") ==
+        tauriel::PowerStatus::kNotCharging);
+  CHECK(tauriel::PowerMonitor::ParseStatus("Unknown") ==
+        tauriel::PowerStatus::kUnknown);
+  CHECK(tauriel::PowerMonitor::ParseStatus("") ==
+        tauriel::PowerStatus::kUnknown);
+
   if (argc > 4) {
     dash->grab().save(QString::fromLocal8Bit(argv[4]));
   }
@@ -623,6 +974,12 @@ int main(int argc, char** argv) {
   }
   CHECK(net_speed->isVisible());
   CHECK(ValidDisplayedNetSpeed(net_speed->text()));
+  CHECK(power_battery_energy->isVisible());
+  CHECK(power_battery_energy->text() == QStringLiteral("20.0 Wh · 3h 0m"));
+  const QRect kFullPowerPageRect(QPoint(0, 0), dashboard_page->size());
+  const QRect kFullPowerCardRect(
+      power_card->mapTo(dashboard_page, QPoint(0, 0)), power_card->size());
+  CHECK(kFullPowerPageRect.contains(kFullPowerCardRect));
 
   QWidget* gpu_card = nullptr;
   for (QWidget* card : dash->findChildren<QWidget*>(QStringLiteral("card"))) {
@@ -636,6 +993,14 @@ int main(int argc, char** argv) {
   auto* gpu_sub = gpu_card->findChild<QLabel*>(QStringLiteral("cardSub"));
   CHECK(gpu_sub != nullptr);
   CHECK(gpu_sub->isVisible());
+  // The Power fixture checks above forced extra dashboard refreshes, so
+  // refresh once more and sample immediately to keep the GPU comparison
+  // against the same tick instead of an older UI value.
+  auto* gpu_timer =
+      dash->findChild<QTimer*>(QString(), Qt::FindDirectChildrenOnly);
+  CHECK(gpu_timer != nullptr);
+  QMetaObject::invokeMethod(gpu_timer, "timeout", Qt::DirectConnection);
+  QApplication::processEvents();
   const tauriel::GpuInfo kGpu = tauriel::GpuMonitor::GetGpuInfo();
   QString expected_gpu_name = kGpu.model.empty()
                                   ? QString::fromStdString(kGpu.driver)
@@ -648,23 +1013,20 @@ int main(int argc, char** argv) {
   CHECK(gpu_sub->text() == expected_gpu_name);
   CHECK(gpu_sub->width() >=
         gpu_sub->fontMetrics().horizontalAdvance(gpu_sub->text()));
-  auto* dashboard_page =
-      dash->findChild<QWidget*>(QStringLiteral("dashboardPage"));
-  CHECK(dashboard_page != nullptr);
   const QRect kDashRect(QPoint(0, 0), dashboard_page->size());
   const QRect kGpuCardRect(gpu_card->mapTo(dashboard_page, QPoint(0, 0)),
                            gpu_card->size());
   CHECK(kDashRect.contains(kGpuCardRect));
 
-  const std::array<const char*, 5> kGpuLegendNames = {"UTIL", "VRAM", "GTT",
-                                                      "TEMP", "CLOCK"};
+  const std::array<const char*, 6> kGpuLegendNames = {
+      "UTIL", "VRAM", "GTT", "TEMP", "CLOCK", "POWER"};
   const auto kGpuNames =
       gpu_card->findChildren<QLabel*>(QStringLiteral("legend"));
   const auto kGpuValues =
       gpu_card->findChildren<QLabel*>(QStringLiteral("legendValue"));
   CHECK(kGpuNames.size() == static_cast<qsizetype>(kGpuLegendNames.size()));
   CHECK(kGpuValues.size() == static_cast<qsizetype>(kGpuLegendNames.size()));
-  const std::array<QString, 5> kExpectedGpuValues = {
+  const std::array<QString, 6> kExpectedGpuValues = {
       kGpu.util_percent < 0
           ? QStringLiteral("n/a")
           : QStringLiteral("%1%").arg(kGpu.util_percent, 0, 'f', 0),
@@ -679,6 +1041,9 @@ int main(int argc, char** argv) {
       kGpu.clock_mhz < 0
           ? QStringLiteral("n/a")
           : QStringLiteral("%1 MHz").arg(kGpu.clock_mhz, 0, 'f', 0),
+      kGpu.power_w >= 0.0
+          ? QString::fromStdString(tauriel::PowerMonitor::FormatWatts(kGpu.power_w))
+          : QStringLiteral("n/a"),
   };
   for (std::size_t i = 0; i < kGpuLegendNames.size(); ++i) {
     const auto kIndex = static_cast<qsizetype>(i);
@@ -724,11 +1089,11 @@ int main(int argc, char** argv) {
   CHECK(nav_apps != nullptr);
   CHECK(nav_cleaner != nullptr);
   CHECK(dash->height() == 864);  // ctor default
-  // Settled value is 1030 (fresh or after a round trip; the old 870/693
-  // readings were mid-transition cache). Guards bloat vs the pre-split
-  // 1502; the message page covers anything below the 900x720 floor.
-  CHECK(dash->minimumSizeHint().height() <=
-        1100);                // measured 1030; was 1502 pre-split
+  // A full Refresh settles the layout's true minimum height to 1127 (the
+  // older 947/1030 reads were mid-transition cache; the pre-power baseline
+  // also settles to 1127 after a refresh). Still guards bloat vs the
+  // pre-split 1502; the message page covers below the 900x720 floor.
+  CHECK(dash->minimumSizeHint().height() <= 1200);
   CHECK(!proc->isVisible());  // apps page starts hidden
   CHECK(nav_dash->objectName() == QStringLiteral("navOn"));
   CHECK(nav_apps->objectName() == QStringLiteral("navOff"));
@@ -1223,10 +1588,30 @@ int main(int argc, char** argv) {
   CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::CleanerPage",
                               "+%1 more warnings") ==
         QStringLiteral("+%1 avertissements supplémentaires"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::DashboardPage",
+                              "Power") == QStringLiteral("Daya"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("id"), "tauriel::DashboardPage",
+                              "No battery detected") ==
+        QStringLiteral("Tidak ada baterai terdeteksi"));
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::DashboardPage",
+                              "No DC input detected") ==
+        QStringLiteral("Aucune entrée CC détectée"));
+  for (const char* source :
+       {"Battery", "DC IN", "Online", "Offline", "Charging", "Discharging",
+        "Full", "Not charging", "Unknown"}) {
+    for (const char* lang : {"id", "ar", "fr", "nl", "es"}) {
+      CHECK(!tauriel::i18n::Lookup(QString::fromLatin1(lang),
+                                   "tauriel::DashboardPage", source)
+                 .isEmpty());
+    }
+  }
   CHECK(tauriel::i18n::Lookup(QStringLiteral("zz"), "tauriel::AppsPage",
                               "ARCHITECTURE")
             .isNull());
   CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::AppsPage",
+                              "NO SUCH STRING")
+            .isNull());
+  CHECK(tauriel::i18n::Lookup(QStringLiteral("fr"), "tauriel::DashboardPage",
                               "NO SUCH STRING")
             .isNull());
   CHECK(tauriel::ApplyLanguage(QStringLiteral("fr")));

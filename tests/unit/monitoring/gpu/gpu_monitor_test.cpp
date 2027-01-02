@@ -400,6 +400,53 @@ TEST(GpuInfoFixture, NvidiaVendorOnlyInvokesProbe) {
   EXPECT_DOUBLE_EQ(kInfo.gtt_percent, -1.0);
   EXPECT_DOUBLE_EQ(kInfo.temp_c, 51.0);
   EXPECT_DOUBLE_EQ(kInfo.clock_mhz, 210.0);
+  EXPECT_DOUBLE_EQ(kInfo.power_w, -1.0);
+}
+
+TEST(GpuInfo, MapsNvidiaReadingPower) {
+  tauriel::NvidiaReading reading;
+  reading.power_mw = 45500.0;
+
+  const tauriel::GpuInfo kInfo = GpuMonitor::MapNvidiaReading(reading);
+  EXPECT_TRUE(kInfo.available);
+  EXPECT_DOUBLE_EQ(kInfo.power_w, 45.5);
+}
+
+TEST(GpuInfo, MapsNvidiaReadingInvalidPower) {
+  tauriel::NvidiaReading reading;
+  reading.power_mw = -1.0;
+
+  const tauriel::GpuInfo kInfo = GpuMonitor::MapNvidiaReading(reading);
+  EXPECT_FALSE(kInfo.available);
+  EXPECT_DOUBLE_EQ(kInfo.power_w, -1.0);
+}
+
+TEST(GpuInfoFixture, ReadsAmdSysfsPowerFromHwmonAverage) {
+  GpuSysfsFixture fx;
+  std::filesystem::create_directories(fx.Path("card0/device/hwmon/hwmon0"));
+  WriteTextFile(fx.Path("card0/device/gpu_busy_percent"), "10\n");
+  WriteTextFile(fx.Path("card0/device/hwmon/hwmon0/name"), "amdgpu\n");
+  WriteTextFile(fx.Path("card0/device/hwmon/hwmon0/power1_average"),
+                "35000000\n");
+  WriteTextFile(fx.Path("card0/device/hwmon/hwmon0/power1_input"),
+                "99000000\n");
+
+  const tauriel::GpuInfo kInfo = GpuMonitor::GetGpuInfoFrom(fx.root);
+  EXPECT_TRUE(kInfo.available);
+  EXPECT_DOUBLE_EQ(kInfo.power_w, 35.0);
+}
+
+TEST(GpuInfoFixture, ReadsAmdSysfsPowerFromInputFallback) {
+  GpuSysfsFixture fx;
+  std::filesystem::create_directories(fx.Path("card0/device/hwmon/hwmon0"));
+  WriteTextFile(fx.Path("card0/device/gpu_busy_percent"), "10\n");
+  WriteTextFile(fx.Path("card0/device/hwmon/hwmon0/name"), "amdgpu\n");
+  WriteTextFile(fx.Path("card0/device/hwmon/hwmon0/power1_input"),
+                "12500000\n");
+
+  const tauriel::GpuInfo kInfo = GpuMonitor::GetGpuInfoFrom(fx.root);
+  EXPECT_TRUE(kInfo.available);
+  EXPECT_DOUBLE_EQ(kInfo.power_w, 12.5);
 }
 
 }  // namespace

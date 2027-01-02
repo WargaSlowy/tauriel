@@ -70,6 +70,7 @@ set(TAURIEL_BACKEND_SOURCES
   src/monitoring/gpu/gpu_monitor.cpp
   src/monitoring/memory/memory_monitor.cpp
   src/monitoring/network/network_monitor.cpp
+  src/monitoring/power/power_monitor.cpp
   src/monitoring/process/process_monitor.cpp
   src/monitoring/storage/storage_monitor.cpp
   src/applications/package_manager.cpp
@@ -130,6 +131,7 @@ if(TAURIEL_BUILD_TESTS)
     tests/unit/monitoring/gpu/gpu_monitor_test.cpp
     tests/unit/monitoring/memory/memory_monitor_test.cpp
     tests/unit/monitoring/network/network_monitor_test.cpp
+    tests/unit/monitoring/power/power_monitor_test.cpp
     tests/unit/monitoring/process/process_monitor_test.cpp
     tests/unit/monitoring/storage/storage_monitor_test.cpp
     tests/unit/services/cleaner_service_test.cpp

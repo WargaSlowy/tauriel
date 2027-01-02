@@ -112,6 +112,34 @@ QLabel#sysBentoValueHero {
   font-weight: 700;
 }
 
+QWidget#powerBatterySection,
+QWidget#powerDcInSection {
+  background: #1b2326;
+  border: 1px solid #303a3d;
+}
+QLabel#powerSectionTitle {
+  color: #8ccf7e;
+  font-size: 10px;
+  font-weight: 600;
+}
+QLabel#powerBatteryValue {
+  color: #dadada;
+  font-size: 20px;
+  font-weight: 650;
+}
+QLabel#powerBatteryState,
+QLabel#powerDcState {
+  color: #dadada;
+  font-size: 11px;
+  font-weight: 600;
+}
+QLabel#powerBatteryMetrics,
+QLabel#powerBatteryEnergy,
+QLabel#powerDcMetrics {
+  color: #b3b9b8;
+  font-size: 10px;
+}
+
 QLabel#cardNote {
   color: #b3b9b8;
   font-size: 10px;
@@ -168,6 +196,8 @@ QComboBox {
   font-size: 11px;
 }
 QComboBox:focus { border-color: #8ccf7e; }
+/* Dashboard interface picker: one-line dense field, same palette. */
+QComboBox#netIfaceSelect { padding: 2px 7px; }
 QComboBox QAbstractItemView {
   background: #141b1e;
   color: #dadada;
@@ -303,6 +333,12 @@ QPushButton#updateHide:hover {
   background: #8ccf7e;
   color: #141b1e;
   border-color: #8ccf7e;
+}
+/* Dashboard legend buttons stay on the legend line at dense sizes. */
+QPushButton#cpuDetailOpen,
+QPushButton#netDetailOpen {
+  padding: 4px 10px;
+  font-size: 11px;
 }
 QLabel#procDetailStatus {
   color: #dadada;
